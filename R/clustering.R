@@ -16,11 +16,18 @@
 identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', method = inv_manhattan, min_size = 5, seed = 1234, min_readCount = 1e5, column_name = 'subclone'){
   set.seed(seed)
   # Cluster the cells using the changepoint matrix and sce
+
+  counts <- SummarizedExperiment::assay(sbird_sce, 'counts')
+  bin_mask <- (rowMeans(counts, na.rm = T)>30) #& SummarizedExperiment::rowData(sbird_sce)$overlap_use)
+  bin_mask <- which(!bin_mask)
+  bin_mask <- unique(c(bin_mask - 2, bin_mask, bin_mask + 2))
+  bin_mask <- !seq(1, nrow(counts)) %in% bin_mask
+
   change_mtx <- generate_changepoint_matrix(SummarizedExperiment::assay(sbird_sce, assay),
-                                            bin_mask = SummarizedExperiment::rowData(sbird_sce)$overlap_use,
+                                            bin_mask = bin_mask,
                                             cell_mask = sbird_sce$total_reads > min_readCount)
   change_mtx[is.na(change_mtx)] <- 0  # Replace NAs with 0s
-  change_mtx <- sign(change_mtx)
+  #change_mtx <- sign(change_mtx)
   SingleCellExperiment::reducedDim(sbird_sce, paste0(assay, '_changepoint')) <- change_mtx
 
   # Make graph using euclidean distance of the change matrix
@@ -81,18 +88,33 @@ gauss_kernel <- function(matrix, n_neighbors){
 #' @param cell_mask cells to use
 #'
 #' @return a matrix of changepoints
-generate_changepoint_matrix <- function(matrix, bin_mask, cell_mask){
+generate_changepoint_matrix <- function(matrix, bin_mask, cell_mask, window = 2){
+
   # Find the change points in the mixed matrix
-  matrix <- t(matrix)#[,bin_mask]
+  matrix <- t(matrix)[,bin_mask]
   change_mtx <- t(apply(matrix, 1, diff))
 
-  # Smooth the change matrix by applying a gaussian kernel
-  kernel_mtx <- round(gauss_kernel(change_mtx, 7), 2)
+  # Identify common bins with a box kernel
+  kernel <- c(1,1,1)
+  binarized_mtx <- abs(change_mtx) > 0.1
+  binarized_mtx[is.na(binarized_mtx)] <- 0
+  binarized_mtx <- t(apply(binarized_mtx, 1, function(row){
+    as.numeric(stats::filter(row, kernel, sides = 2))
+  }))
+  binarized_mtx[,1] <- abs(change_mtx)[,1] > 0.1
+  binarized_mtx[,ncol(change_mtx)] <- abs(change_mtx)[,ncol(change_mtx)] > 0.1
+  # Select changepoints observed in more than 5% of cells and fewer than 75% of cells
+  prop_obs <- colMeans(binarized_mtx > 1)
 
-  # Select change points observed in more than 10% of cells
-  highq_mtx <- kernel_mtx[cell_mask,,drop=F]
-  bins_to_use <- which(colSums(abs(highq_mtx)>0.1)>(nrow(highq_mtx)*0.1))
-  kernel_mtx <- kernel_mtx[,bins_to_use,drop=F]
+  # Select change points observed in more than 10% of cells & fewer than 80% of cells
+  #highq_mtx <- kernel_mtx[cell_mask,,drop=F]
+  #prop_obs <- colSums(abs(highq_mtx)>0.1)/nrow(highq_mtx)
+  bins_to_use <- which((prop_obs > 0.05) & (prop_obs < 0.9))
+
+  # Grab neighboring bins too
+  bins_to_use <- unique(c(bins_to_use - window, bins_to_use, bins_to_use + window))
+  bins_to_use <- bins_to_use[(bins_to_use > 0) & (bins_to_use) <= ncol(change_mtx)]
+  kernel_mtx <- change_mtx[,bins_to_use,drop=F]
   return(kernel_mtx)
 }
 
