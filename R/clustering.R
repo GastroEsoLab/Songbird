@@ -23,13 +23,13 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
   change_mtx <- sign(change_mtx)
   SingleCellExperiment::reducedDim(sbird_sce, paste0(assay, '_changepoint')) <- change_mtx
 
-  # Make graph
+  # Make graph using euclidean distance of the change matrix
   knn_graph <- RANN::nn2(change_mtx, k = k)
   knn_matrix <- knn_graph$nn.idx
-  #knn_matrix[,1] <- 1:nrow(knn_matrix)  # Set the first column to be the cell index - if two cells have identical brake points, they will be overwritten
 
   # perform clustering
-  membership <- clustering(knn_matrix = knn_matrix, feat_matrix = change_mtx, method = method, res = res)
+  membership <- clustering(knn_matrix = knn_matrix, res = res)
+
   # Clusters under min_size are marked as 0
   subclones <- unique(membership)
   subclone_counts <- sapply(subclones, function(x) sum(membership == x))
@@ -96,40 +96,6 @@ generate_changepoint_matrix <- function(matrix, bin_mask, cell_mask){
   return(kernel_mtx)
 }
 
-#' inv_manhattan
-#'
-#' @param x a vector of changepoints
-#' @param y a vector of changepoints
-#'
-#' @return the inverse distance between the two changepoints
-#' @export
-inv_manhattan <- function(x, y){
- # x and y are vectors of the same length
- l1_dist <- sum(abs(x-y))
- return(1/(1+l1_dist))
-}
-
-#' inv_wasserstein
-#'
-#'
-#' @param x a vector of changepoints
-#' @param y a vector of changepoints
-#'
-#' @return the inverse Wasserstein distance between the two changepoints
-#' @export
-inv_wasserstein <- function(x, y){
-  # x and y are vectors of the same length
-  if(length(x) != length(y)){
-    stop('x and y must be of the same length')
-  }
-
-  # Calculate the Wasserstein distance
-  wasserstein_dist <- sum(abs(cumsum(x) - cumsum(y)))
-
-  # Return the inverse distance
-  return(1/(1 + wasserstein_dist))
-}
-
 #' convert_mtxlong
 #'
 #' @param mtx a matrix to convert to long format
@@ -162,109 +128,52 @@ leiden <- function(graph, res, return_modularity = TRUE){
   }
 }
 
-
 #' clustering
 #'
 #' @param knn_matrix a matrix of k-nearest neighbors
-#' @param feat_matrix a matrix of features for each cell
-#' @param method a function to calculate the affinity between cells
+#' @param res resolution to use or whether to tune the resolution
+#' @param symmetrize method to symmetrize the jaccard weighted graph
 #'
 #' @return a vector of cluster membership for each cell
-clustering <- function(knn_matrix, feat_matrix, method, res = 'auto'){
-  affy_matrix <- matrix(0, nrow = nrow(knn_matrix), ncol = ncol(knn_matrix))
-  for(i in 1:nrow(knn_matrix)){
-    for(j in 2:ncol(knn_matrix)){
-      neigh_idx <- knn_matrix[i, j]
-      affy_matrix[i,j] <- method(feat_matrix[i,], feat_matrix[neigh_idx,])
-    }
-  }
+clustering <- function(knn_matrix, res = 'auto', symmetrize = c('mean', 'prod')){
+  symmetrize <- match.arg(symmetrize)
+  n_cells <- nrow(knn_matrix)
+  k       <- ncol(knn_matrix)
 
-  affy_long <- convert_mtxlong(affy_matrix)
-  knn_long <- convert_mtxlong(knn_matrix)
-  relations <- data.frame(from = knn_long$from, to = knn_long$value, weight = affy_long$value)
-  relations <- relations[relations$from!=relations$to, ]  # Remove self-loops
-  graph <- igraph::graph_from_data_frame(relations, directed = F)
-  if(res == 'auto'){
-    # Automatically determine the resolution parameter based on modularity
-    optim_res <- stats::optim(par = 1, fn = leiden, graph = graph, return_modularity = TRUE, method = 'L-BFGS-B', lower = 0.0001, upper = 10)
-    optim_res <- optim_res$par
+  # Build neighbor sets (excluding self, col 1)
+  neighbor_sets <- lapply(1:n_cells, function(i) knn_matrix[i, 2:k])
+
+  # Jaccard edge weighting + leiden community detection - native R implementation of the phenograph algo.
+  relations <- do.call(rbind, lapply(1:n_cells, function(i) {
+    neighbors_i <- neighbor_sets[[i]]
+    do.call(rbind, lapply(neighbors_i, function(j) {
+      neighbors_j <- neighbor_sets[[j]]
+      intersection <- length(intersect(neighbors_i, neighbors_j))
+      union        <- length(union(neighbors_i, neighbors_j))
+      data.frame(from = i, to = j, weight = intersection / union)
+    }))
+  }))
+
+  # Remove self-loops & enforce symmetry
+  relations <- relations[relations$from != relations$to, ]
+  relations$key <- paste(pmin(relations$from, relations$to),
+                         pmax(relations$from, relations$to), sep = "_")
+  agg_fn <- if (symmetrize == 'mean') mean else prod
+  relations <- aggregate(weight ~ key, data = relations, FUN = agg_fn)
+  parts <- strsplit(relations$key, "_")
+  relations$from <- paste0('Cell_', sapply(parts, `[`, 1))
+  relations$to   <- paste0('Cell_', sapply(parts, `[`, 2))
+
+  graph <- igraph::graph_from_data_frame(relations[, c('from', 'to', 'weight')],
+                                         directed = FALSE)
+  if (res == 'auto') {
+    optim_res <- stats::optim(par = 1, fn = leiden, graph = graph,
+                              return_modularity = TRUE, method = 'L-BFGS-B',
+                              lower = 0.0001, upper = 10)$par
     message(paste0('Optimized resolution parameter: ', round(optim_res, 3)))
-  }
-  else {
+  } else {
     optim_res <- res
   }
-  membership <- leiden(graph, optim_res, return_modularity = FALSE)
-  return(membership)
+
+  return(leiden(graph, optim_res, return_modularity = FALSE))
 }
-# clustering <- function(knn_matrix, feat_matrix, method, res = 1) {
-#
-#   n <- nrow(knn_matrix)
-#   k <- ncol(knn_matrix)
-#
-#   from <- integer(n * (k - 1))
-#   to   <- integer(n * (k - 1))
-#   wts  <- numeric(n * (k - 1))
-#
-#   idx <- 1L
-#
-#   for (i in seq_len(n)) {
-#     xi <- feat_matrix[i, ]
-#     for (j in 2:k) {
-#       nb <- knn_matrix[i, j]
-#       #d  <- sum(abs(xi - feat_matrix[nb, ]))
-#
-#       from[idx] <- i
-#       to[idx]   <- nb
-#       #wts[idx]  <- d
-#       wts[idx] <- sum(xi != feat_matrix[nb, ])
-#       idx <- idx + 1L
-#     }
-#   }
-#
-#   # Trim
-#   from <- from[1:(idx - 1)]
-#   to   <- to[1:(idx - 1)]
-#   dists <- wts[1:(idx - 1)]
-#
-#   # Robust distance scaling
-#   sigma <- stats::median(dists[dists > 0])
-#   if (!is.finite(sigma) || sigma <= 0)
-#     sigma <- 1
-#
-#   weights <- exp(-dists / sigma)
-#
-#   edges <- data.frame(
-#     from = from,
-#     to   = to,
-#     weight = weights
-#   )
-#
-#   # Remove self-loops only
-#   edges <- edges[edges$from != edges$to, ]
-#
-#   # Build graph WITH ALL VERTICES
-#   graph <- igraph::graph_from_data_frame(
-#     edges,
-#     directed = FALSE,
-#     vertices = data.frame(name = seq_len(n))
-#   )
-#
-#   if(res == 'auto'){
-#     # Automatically determine the resolution parameter based on modularity
-#     optim_res <- stats::optim(par = 1, fn = leiden, graph = graph, return_modularity = TRUE, method = 'L-BFGS-B', lower = 0.0001, upper = 10)
-#     optim_res <- optim_res$par
-#     message(paste0('Optimized resolution parameter: ', round(optim_res, 3)))
-#   }
-#   else {
-#     optim_res <- res
-#   }
-#
-#   membership <- igraph::cluster_leiden(
-#     graph,
-#     resolution = optim_res,
-#     objective_function = "modularity",
-#     n_iterations = 5
-#   )$membership
-#
-#   membership
-# }

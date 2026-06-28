@@ -14,7 +14,7 @@
 #'
 #' @examples
 
-process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, focal_amps = TRUE){
+process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, dup_window = 0){
   if(is.null(n_cpu)){
     n_cpu <- parallel::detectCores() - 1
   }
@@ -27,134 +27,61 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
     stop('Genome must be one of hg38, hg19, or hs1')
   }
 
-  if(is.null(bedpes)){
-    res <- mclapply(1:length(bams), function(i)
-      process.bam(bams[i],
-                  genome = genome,
-                  bin.size = bin.size,
-                  min_length = min_length,
-                  tag_overlap = tag_overlap,
-                  focal_amps = focal_amps),
-      mc.cores = n_cpu)
-  }else if(is.null(bams)){
-    res <- parallel::mclapply(1:length(bedpes), function(i)
-      process.bedpe(genome = genome,
-                    bedpe = bedpes[i],
-                    bin.size = bin.size,
-                    min_length = min_length,
-                    tag_overlap = tag_overlap,
-                    focal_amps = focal_amps),
-      mc.cores = n_cpu)
-  }else{
-    res <- parallel::mclapply(1:length(bams), function(i)
-      process.bam.bedpe(bam = bams[i],
-                        genome = genome,
-                        bedpe = bedpes[i],
-                        bin.size = bin.size,
-                        min_length = min_length,
-                        tag_overlap = tag_overlap,
-                        focal_amps = focal_amps),
-      mc.cores = n_cpu)
-  }
+  n_files <- max(length(bams), length(bedpes))
+  res <- parallel::mclapply(1:n_files, function(i)
+    #res <- lapply(1:n_files, function(i)
+    process.cell(bam = bams[i],
+                 genome = genome,
+                 bedpe = bedpes[i],
+                 bin.size = bin.size,
+                 min_length = min_length,
+                 tag_overlap = tag_overlap,
+                 dup_window = dup_window),
+    mc.cores = n_cpu)
   return(create_sce(res))
 }
 
-#' process.bam.bedpe
+#' process.cell
 #'
-#' @param bam path to a bam file
+#' @param bam path to a bam file. If NULL, bin annotations are loaded from QDNAseq instead.
 #' @param genome genome assembly to use (e.g. hg38, hg19)
-#' @param bedpe path to the accompanying bedfile
+#' @param bedpe path to the accompanying bedpe file. If NULL, ploidy estimation is skipped.
 #' @param bin.size number of nucleotides per bin
 #' @param min_length minimum length for reads
 #' @param max_length maximum length for reads
 #' @param tag_overlap size of the read overlap created by a tagmentation event
+#' @param dup_window deduplication window size
 #'
 #' @return corrected reads
 #' @export
-process.bam.bedpe <- function(bam, genome, bedpe, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, focal_amps = TRUE){
-  reads <- load_cell(bam, binSize = bin.size, genome)
-  reads.cor <- convert_long(reads)
-  reads.cor$reads <- (reads.cor$reads/sum(reads.cor$reads, na.rm = T))*10000
-  num_reads <- c()
+process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0) {
+
+  # Load bin data — from BAM or from QDNAseq annotations
+  if (!is.null(bam)) {
+    reads <- load_cell(bam, binSize = bin.size, genome)
+    reads.cor <- convert_long(reads)
+    reads.cor$reads <- (reads.cor$reads / sum(reads.cor$reads, na.rm = TRUE)) * 10000
+    reads.cor$bam_file <- bam
+  } else {
+    bins <- QDNAseq::getBinAnnotations(binSize = bin.size / 1000, genome = genome, verbose = FALSE)
+    bins@data$mappability <- as.numeric(bins@data$mappability)
+    reads.cor <- bins
+    #reads.cor <- bins
+    #reads.cor$bam_file <- NA
+  }
+
+  # Estimate ploidy from BEDPE, or mark as absent
+  if (!is.null(bedpe)) {
+    reads.cor <- estimate.ploidy(bedpe, reads.cor, min_length, max_length, tag_overlap, dup_window)
+    reads.cor$bedpe_file <- bedpe
+  } else {
+    reads.cor$bedpe_file <- NA
+    reads.cor$est_ploidy <- NA
+  }
 
   reads.cor$ubh_tx <- ubh_segment(reads.cor$reads)
-  reads.cor$bin.depth <- reads.cor$reads/reads.cor$ubh_tx
-  reads.cor$bam_file <- bam
-  reads.cor$bedpe_file <- bedpe
-  reads.cor <- estimate.ploidy(bedpe = bedpe, bin_data = reads.cor, min_length = min_length, max_length = max_length, tag_overlap = tag_overlap, focal_amps)
+  reads.cor$bin.depth <- reads.cor$reads / reads.cor$ubh_tx
   return(reads.cor)
-}
-
-#' process.bam
-#'
-#' @param bam path to a bam file
-#' @param genome genome assembly to use (e.g. hg38, hg19)
-#' @param bedpe path to the accompanying bedfile
-#' @param bin.size number of nucleotides per bin
-#' @param min_length minimum length for reads
-#' @param max_length maximum length for reads
-#' @param tag_overlap size of the read overlap created by a tagmentation event
-#'
-#' @return corrected reads
-process.bam <- function(bam, genome, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, focal_amps = TRUE){
-  reads <- load_cell(bam, binSize = bin.size, genome)
-  reads.cor <- convert_long(reads)
-  reads.cor$reads <- (reads.cor$reads/sum(reads.cor$reads, na.rm = T))*10000
-  num_reads <- c()
-
-  reads.cor$ubh_tx <- ubh_segment(reads.cor$reads)
-  reads.cor$bin.depth <- reads.cor$reads/reads.cor$ubh_tx
-  reads.cor$bam_file <- bam
-  reads.cor$bedpe_file <- NA
-  reads.cor$est_ploidy <- NA
-  return(reads.cor)
-}
-
-
-#' process.bedpe
-#'
-#' @param bam path to a bam file
-#' @param genome genome assembly to use (e.g. hg38, hg19)
-#' @param bedpe path to the accompanying bedfile
-#' @param bin.size number of nucleotides per bin
-#' @param min_length minimum length for reads
-#' @param max_length maximum length for reads
-#' @param tag_overlap size of the read overlap created by a tagmentation event
-#'
-#' @return corrected reads
-process.bedpe <- function(genome, bedpe, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, focal_amps = TRUE){
-  bins <- QDNAseq::getBinAnnotations(binSize = bin.size/1000, genome = genome, verbose = F)
-  bins@data$mappability <- as.numeric(bins@data$mappability)
-  reads.cor <- estimate.ploidy(bedpe = bedpe, bin_data = bins, min_length = min_length, max_length = max_length, tag_overlap = tag_overlap, focal_amps)
-
-  reads.cor$ubh_tx <- ubh_segment(reads.cor$reads)
-  reads.cor$bin.depth <- reads.cor$reads/reads.cor$ubh_tx
-  reads.cor$bedpe_file <- bedpe
-  return(reads.cor)
-}
-
-#' poisson_nll
-#'
-#' @param log_n parameter to optimize
-#' @param over_counts vector of binned overlapping counts
-#' @param upstream_counts vector of binned upstream counts
-#' @param w_over size of the overlapping region
-#' @param w_upstream size of the upstream window
-#'
-#' @return a data frame with observations derived from the bedpe file
-poisson_nll <- function(log_n, over_counts, upstream_counts, w_over, w_upstream) {
-  n <- exp(log_n)
-  total <- over_counts + upstream_counts
-  # Profile out lambda_i with window size correction
-  lambda_hat <- total / (n * w_upstream + (n-1) * w_over)
-  lambda_hat[lambda_hat <= 0] <- 1e-10
-
-  nll <- -sum(
-    dpois(upstream_counts, n * lambda_hat * w_upstream, log = TRUE) +
-      dpois(over_counts, (n-1) * lambda_hat * w_over, log = TRUE),
-    na.rm = TRUE
-  )
-  return(nll)
 }
 
 #' estimate.ploidy
@@ -168,7 +95,7 @@ poisson_nll <- function(log_n, over_counts, upstream_counts, w_over, w_upstream)
 #' @param tag_overlap number of nucleotides that the Tn5 overlaps (default 9 nt)
 #'
 #' @return a data frame with observations derived from the bedpe file
-estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap, focal_amps, genome = NULL){
+estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap, focal_amps, dup_window = 0){
   no_bam <- FALSE
   if(typeof(bin_data)=='S4'){
     bins <- bin_data
@@ -179,21 +106,28 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   bin_data$binName <- paste0('chr', bin_data$chromosome, '_', bin_data$start)
 
   # Load bed and get QC and Ploidy Estimation Metrics
-  bed <- load.preprocess.bed(bedpe, bin_data, tag_overlap)
-  if(nrow(bed)==0){
-    out <- data.frame(ratio = NA, breadth = NA, coverage = NA, prop_doublet_tags = NA,
-                      avg_length = NA, overlap_genome_size = NA, ploidy_readCount = NA)
-    return(out)
-  }
+  bed <- load.preprocess.bed(bedpe, tag_overlap, dup_window)
 
   if(is.null(max_length)){
     max_length <- min(max(bed$Length, na.rm = T), quantile(bed$Length, .99)) # Strip out any extremely long reads (misaligns)
   }
   bed <- bed[(bed$Length>min_length) & (bed$Length<max_length),]
 
+  if(nrow(bed)< 100){
+    missing_cols <- c("binName", "Bin.Reads", "Count.Upstream", "Norm.Count.Upstream",
+                      "Count.Over", "Norm.Count.Over", "Bin.Coverage", "Avg.Length",
+                      "Num.Doublets", "Olap.Count", "Bin.Prop.Doublets", "Bin.Quality",
+                      "bin_ratio", "est_ploidy")
+    bin_data[missing_cols] <- NA
+    return(bin_data)
+  }
+
   # Count overlaps & strip the outliers to correct for focal amplifications
   bed <- count.overlaps(bed, min.size = min_length, max.size = max_length)
   bed[, OlapCount := Count.Over + Count.Upstream]
+  bounds <- quantile(bed$OlapCount, c(0.001, 0.999), na.rm = T)
+
+  bed <- bed[(OlapCount >= bounds[1]) & (OlapCount < bounds[2]),]
 
   # Merge the bed data with the bin data
   binSize <- max(bin_data$end-bin_data$start) + 1
@@ -222,10 +156,8 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     counts <- matrix(bin_data$Bin.Reads, ncol = 1)
     is.na(counts) <- 0
     pheno_data <- data.frame(
-      name = bedpe,
       reads = sum(bin_data$Bin.Reads, na.rm = T),
       used.reads = sum(bin_data$Bin.Reads, na.rm = T),
-      row.names = bedpe,
       stringsAsFactors = FALSE
     )
     pheno_data_anno <- Biobase::AnnotatedDataFrame(pheno_data)
@@ -239,6 +171,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     reads <- QDNAseq::applyFilters(reads, chromosomes = NA, verbose = F)
     reads <- QDNAseq::correctBins(reads)
     bin_data$reads <- reads@assayData$copynumber
+    bin_data$reads <- (bin_data$reads/sum(bin_data$reads, na.rm = T))*10000
     bin_data$uncorrected.reads <- bin_data$Bin.Reads
   }
 
@@ -248,36 +181,20 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   bin_data$Bin.Quality <- bin_data$Bin.Coverage/bin_data$Bin.Prop.Doublets
 
   # Estimate the ploidy using high quality bins
-  bin_selection <-  (bin_data$mappability >= 90) & (bin_data$bases >= 90) & bin_data$use
+  bin_selection <- (bin_data$mappability >= 90) & (bin_data$bases >= 90) & bin_data$use
+  #depth_selection <- (bin_data$Olap.Count > quantile(bin_data$Olap.Count, 0.1, na.rm = T)) & (bin_data$Olap.Count < quantile(bin_data$Olap.Count, 0.9, na.rm = T))
 
-  # If we suspect that there are focal amplifications, we will try to strip those
-  if(focal_amps){
-    depth_selection <- (bin_data$Olap.Count > quantile(bin_data$Olap.Count, 0.1, na.rm = T)) & (bin_data$Olap.Count < quantile(bin_data$Olap.Count, 0.9, na.rm = T))
-    if(sum(depth_selection, na.rm = T) < 50){
-      depth_selection <- rep(TRUE, nrow(bin_data))
-    }
-  }else{ # Otherwise, look for bins with a higher depth than median for a more stable estimate
-    depth_selection <- (bin_data$bin.depth > median(bin_data$bin.depth, na.rm = T)) & bin_selection
-  }
-
-  selector <- depth_selection & bin_selection
+  selector <- bin_selection #depth_selection & bin_selection
   selector[is.na(selector)] <- FALSE
-
-  # Resorting to this hybrid method until we can figure the math for this a bit better
-  if(mean(bin_data$Bin.Coverage, na.rm = T) < 0.075){
-    over_counts <- bin_data$Norm.Count.Over[selector]
-    upstream_counts <- bin_data$Norm.Count.Upstream[selector]
-    over_counts[!is.finite(over_counts)] <- NA
-    upstream_counts[!is.finite(upstream_counts)] <- NA
-    ratios <- mean(over_counts, na.rm = T) / mean(upstream_counts, na.rm = T)
-  }else{
-    ratios <- bin_data$Norm.Count.Over / bin_data$Norm.Count.Upstream
-    ratios[!selector] <- NA
-    ratios[!is.finite(ratios)] <- NA
-  }
+  ratios <- bin_data$Norm.Count.Over / bin_data$Norm.Count.Upstream
+  ratios[!selector] <- NA
+  ratios[!is.finite(ratios)] <- NA
 
   bin_data$bin_ratio <- ratios
   bin_data$est_ploidy <- 1/(1-(mean(bin_data$bin_ratio, na.rm = T)))
+
+  rm(list = setdiff(ls(), "bin_data"))
+  gc()
   return(bin_data)
 }
 
@@ -396,7 +313,7 @@ calc_madOffset <- function(values){
 #' @param max_length maximum read length (default 1000 nt)
 #'
 #' @return a data frame set up as a traditional bed file
-load.preprocess.bed <- function(bedpe_file, bin_data, tag_overlap){
+load.preprocess.bed <- function(bedpe_file, tag_overlap, tolerance){
   # Load bed and get QC and Ploidy Estimation Metrics
   bedpe <- tryCatch({data.table::fread(bedpe_file, sep = '\t')},
                     error = function(e) {
@@ -409,8 +326,31 @@ load.preprocess.bed <- function(bedpe_file, bin_data, tag_overlap){
   colnames(bedpe) <-  c("Chr1", "Start1", "End1", "Chr2", "Start2", "End2",
                         "Name", "Score", "R1_direction", "R2_direction")
 
-  # Create bed format
-  bed <- bedpe[, .(Chr   = Chr1, Start = pmin(Start1, Start2), End = pmax(End1, End2), Name  = paste0(Name, ":", R1_direction, "/", R2_direction))]
+  # Remove the FF and RR reads before creating the bed file
+  bedpe <- bedpe[R1_direction!=R2_direction,]
+
+  # Only grab the 5' end of the fragments for the most reliable start and end positions
+  bed <- bedpe[, {
+    plus_minus  <- R1_direction == "+" & R2_direction == "-"
+    minus_plus  <- R1_direction == "-" & R2_direction == "+"
+
+    frag_start <- fcase(
+      plus_minus,  pmin(Start1, End2),    # both 5' ends: Start1 and End2
+      minus_plus,  pmin(End1,   Start2),  # both 5' ends: End1 and Start2
+      default =     NA_integer_
+    )
+
+    frag_end <- fcase(
+      plus_minus,  pmax(Start1, End2),
+      minus_plus,  pmax(End1,   Start2),
+      default =    NA_integer_
+    )
+
+    .(Chr   = Chr1,
+      Start = frag_start,
+      End   = frag_end,
+      Name  = paste0(Name, ":", R1_direction, "/", R2_direction))
+  }]
 
   # Grab the first three characters of the chromosome names to see if its prefixed properly. If not add chr
   chr_prefix <- substr(bed$Chr, 1, 3)
@@ -427,7 +367,7 @@ load.preprocess.bed <- function(bedpe_file, bin_data, tag_overlap){
   bed[, Strandedness := extractStrandedness(Name, 3)]
 
   # Remove the artifactual duplications
-  bed <- filter.bed(bed, bin_data)
+  bed <- filter.bed(bed, tol = tolerance)
   return(bed)
 }
 
@@ -437,15 +377,24 @@ load.preprocess.bed <- function(bedpe_file, bin_data, tag_overlap){
 #' @param bin_data the metadata generated by QDNAseq for the bins
 #'
 #' @return a data frame with duplicate reads (identical start or end sites) removed
-filter.bed <- function(bed, bin_data) {
-  # Remove duplicated reads that aren't caught by the standard dedup tools
-  bed <- bed[with(bed, order(Chr, Start, End, Strandedness)),]
-  tmp.start <- paste(bed$Chr, bed$Start, bed$Strandedness)
-  tmp.end <- paste(bed$Chr, bed$End, bed$Strandedness)
 
-  are.duplicated <- duplicated(tmp.start, fromLast = TRUE) | duplicated(tmp.end)
-  bed <- bed[!are.duplicated,]
-  return(bed)
+filter.bed <- function(bed, tol) {
+  # Remove duplicated reads that aren't caught by the standard dedup tools
+  setorder(bed, Chr, Start, End, Strandedness)
+
+  bed[, is_duplicate := {
+    if (.N == 1) {
+      FALSE
+    } else {
+      # For each read, check if it's within 1bp of the previous read
+      # (which is guaranteed to be the nearest earlier read after sorting)
+      start_diff <- c(Inf, abs(diff(Start)))
+      end_diff <- c(Inf, abs(diff(End)))
+      diffs <- (start_diff <= tol) | (end_diff <= tol)
+      c(diffs[-1], FALSE) # Retain the longest of each pair
+    }
+  }, by = .(Chr, Strandedness)]
+  return(bed[(!is_duplicate)])
 }
 
 #' extractStrandedness
@@ -507,7 +456,7 @@ count.overlaps <- function(bed, min.size, max.size) {
   data.out <- data.frame(Count.Upstream = counted.upstream.overlaps,
                          Count.Over = counted.over.overlaps,
                          Norm.Count.Upstream = counted.upstream.overlaps / (max.size),
-                         Norm.Count.Over = counted.over.overlaps / (min.size))
+                         Norm.Count.Over = counted.over.overlaps / (min.size - 1))
   data.out <- cbind(bed, data.out)
   return(data.out)
 }

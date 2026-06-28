@@ -45,8 +45,15 @@ sanitize_ploidy <- function(expected_ploidy){
     }else if(expected_ploidy > 15){
       expected_ploidy <- 15
     }
-    # main detected peak could be any one of 1,2,3,4,5 state - modeled by a poisson mean 2
-    modeState <- seq(floor(expected_ploidy), round(expected_ploidy*1.75))
+    # propose a set of true ploidies around the expected ploidy
+    modeState <- seq(round(expected_ploidy*0.75), round(expected_ploidy*1.5))
+
+    # Catch any proposed ploidies which are WGD (ie CN1 or CN4 for a CN2 cell) as they will be non-identifiable
+    wgh <- round(expected_ploidy)/2 # Whole genome halving
+    wgd <- round(expected_ploidy)*2 # Whole genome doubling
+    modeState <- modeState[(modeState > wgh) & (modeState < wgd)]
+
+    # Make sure there's nothing else goofy going on
     modeState <- modeState[modeState>0]
 
   }else{ # If skipping the overlap calling pipeline, assume ploidies from 2 to 8
@@ -94,9 +101,6 @@ est_cn <- function(values, rpcn, sigma, return_cn = F){
 #' @return negative log likelihood (for minimization by an optimizer)
 #'
 tune_rpcn <- function(values, null, uniploid, sigma){
-  #res <- est_cn(values, uniploid, sigma, return_cn = T)
-  #complex <- 0.5 * log(length(values)) * length(unique(res$states))
-  #score <- sum(res$fit) - est_cn(null, uniploid, sigma) + complex
   score <- est_cn(values, uniploid, sigma) - est_cn(null, uniploid, sigma)
   return(-score)
 }
@@ -139,10 +143,10 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
   nBins <- length(means)
 
   # Identify largest peak and propose CN state
-  peak <- median(means, na.rm = TRUE)
+  peak <- get_peak(means)
   if(peak < 0){
     means <- abs(means)
-    peak <- median(means, na.rm = TRUE)
+    peak <- get_peak(means)
   }
 
   best_states <- NULL
@@ -156,8 +160,7 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
   if(sum(mid_means) < 100){
     mid_means <- rep(TRUE, length(means))
   }
-  #null_means <- rnorm(length(means), mean = mean(means[mid_means]), sd = sigma)
-  null_means <- runif(length(means), min = min(means), max = max(means))
+  null_means <- runif(length(means), min = quantile(means, 0.1), max = quantile(means, 0.9))
 
   for(i in 1:length(modeState)){
     # Given mode state - find uniploid state
@@ -221,10 +224,15 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
     est_ploidies <- sbird_sce$est_ploidy[clone]
     readCounts <- sbird_sce$total_reads[clone]
 
-    high_qPloidies <- est_ploidies[est_ploidies > 0 & est_ploidies < 10 & is.finite(est_ploidies) & readCounts > min_reads]
+    high_qPloidies <- est_ploidies > 0 & est_ploidies < 10 & is.finite(est_ploidies) & readCounts > min_reads
     if(length(high_qPloidies) > 10){
-      sbird_sce$corr.ploidy[clone] <- mean(high_qPloidies, na.rm = T)
-      sbird_sce$wgd[clone] <- detect_wgd(high_qPloidies, est_ploidies)
+      wgd <- detect_wgd(est_ploidies[high_qPloidies], est_ploidies)
+      corr.ploidies <- rep(NA, length(est_ploidies))
+      corr.ploidies[!wgd] <- mean(est_ploidies[high_qPloidies & !wgd], na.rm = T)
+      corr.ploidies[wgd] <- mean(est_ploidies[high_qPloidies & wgd], na.rm = T)
+
+      sbird_sce$wgd[clone] <- wgd
+      sbird_sce$corr.ploidy[clone] <- corr.ploidies
     }else{
       warning(paste0("Not enough high quality cells to estimate ploidy for subclone: ", subclone, '\nDefaulting to a range from 2-8'))
       sbird_sce$corr.ploidy[clone] <- NA
@@ -233,14 +241,6 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
 
   if(!callWGD){
     sbird_sce$wgd = FALSE
-  }
-
-  # Adjust ploidy estimates for WGD
-  for(i in 1:length(sbird_sce$corr.ploidy)){
-    wgd_status <- sbird_sce$wgd[i]
-    if(wgd_status & !is.na(wgd_status)){
-      sbird_sce$corr.ploidy[i] <- sbird_sce$corr.ploidy[i]*2
-    }
   }
   return(sbird_sce)
 }
@@ -294,7 +294,6 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0])
 
   cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])}, mc.cores = n_cpu)
-  #cn_matrix <- lapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])})
   cn_matrix <- do.call(cbind, cn_matrix)
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix
@@ -365,7 +364,6 @@ create_sce_from_res <- function(res, n_cpu=NULL){
   reads <- reads_to_matrix(res, 'reads')
   counts <- reads_to_matrix(res, 'uncorrected.reads')
   segmented <- pbmcapply::pbmclapply(res, function(x) ubh_segment(x$reads), mc.cores = n_cpu)
-  #segmented <- lapply(res, function(x) ubh_segment(x$reads))
   segmented <- do.call(rbind, segmented)
 
   sbird_sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = t(counts), reads = t(reads), segmented = t(segmented)))
