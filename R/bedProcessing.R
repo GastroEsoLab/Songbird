@@ -29,7 +29,7 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
 
   n_files <- max(length(bams), length(bedpes))
   res <- parallel::mclapply(1:n_files, function(i)
-    #res <- lapply(1:n_files, function(i)
+#    res <- lapply(1:n_files, function(i)
     process.cell(bam = bams[i],
                  genome = genome,
                  bedpe = bedpes[i],
@@ -123,7 +123,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   }
 
   # Count overlaps & strip the outliers to correct for focal amplifications
-  bed <- count.overlaps(bed, min.size = min_length, max.size = max_length, excl.window = excl.window)
+  bed <- count.overlaps(bed, min.size = min_length, max.size = max_length)
   bed[, OlapCount := Count.Over + Count.Upstream]
   bounds <- quantile(bed$OlapCount, c(0.001, 0.999), na.rm = T)
 
@@ -457,7 +457,7 @@ count.overlaps <- function(bed, min.size, max.size, excl.window = 1) {
   data.out <- data.frame(Count.Upstream = counted.upstream.overlaps,
                          Count.Over = counted.over.overlaps,
                          Norm.Count.Upstream = counted.upstream.overlaps / (max.size),
-                         Norm.Count.Over = counted.over.overlaps / (min.size - 1))
+                         Norm.Count.Over = counted.over.overlaps / (min.size - excl.window))
   data.out <- cbind(bed, data.out)
   return(data.out)
 }
