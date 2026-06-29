@@ -131,6 +131,10 @@ get_peak <- function(vals){
 #' @return The final CN state for each bin
 #' @export
 fitMeans <- function(means, use, sigma, expected_ploidy = NA){
+  # If more than half the bins are na (ie empty) return NAs
+  if(sum(is.na(means))>(length(means)/2)){
+    return(rep(NA, length(means)))
+  }
   # If expected ploidy is not provided, assume a range of possible ploidies
   modeState <- sanitize_ploidy(expected_ploidy)
 
@@ -157,7 +161,7 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
   mu <- mean(means, na.rm = T)
   z_means <- (means - mu)/sigma
   mid_means <- abs(z_means) < 3
-  if(sum(mid_means) < 100){
+  if(sum(mid_means, na.rm = T) < 100){
     mid_means <- rep(TRUE, length(means))
   }
   null_means <- runif(length(means), min = quantile(means, 0.1), max = quantile(means, 0.9))
@@ -225,7 +229,7 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
     readCounts <- sbird_sce$total_reads[clone]
 
     high_qPloidies <- est_ploidies > 0 & est_ploidies < 10 & is.finite(est_ploidies) & readCounts > min_reads
-    if(length(high_qPloidies) > 10){
+    if(sum(high_qPloidies, na.rm = T) > 10){
       wgd <- detect_wgd(est_ploidies[high_qPloidies], est_ploidies)
       corr.ploidies <- rep(NA, length(est_ploidies))
       corr.ploidies[!wgd] <- mean(est_ploidies[high_qPloidies & !wgd], na.rm = T)
@@ -254,6 +258,10 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
 #'
 #' @examples
 detect_wgd <- function(high_qPloidies, all_ploidies){
+  if(length(high_qPloidies) <= 2){
+    return(rep(FALSE, length(all_ploidies)))
+  }
+
   wgd_clustering <- stats::kmeans(high_qPloidies, centers = 2)
   wgd_index <- which.max(wgd_clustering$centers)
 
@@ -291,7 +299,8 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
   use <- TRUE
   var_matrix <- segmented_matrix[use,] - reads_matrix[use,]
   sigmas <- apply(var_matrix, 2, function(x) stats::sd(x, na.rm = T)) * 0.9
-  sigmas[sigmas == 0] <- min(sigmas[sigmas > 0])
+  sigmas[is.na(sigmas)] <- min(sigmas[sigmas > 0], na.rm = T)
+  sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 
   cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])}, mc.cores = n_cpu)
   cn_matrix <- do.call(cbind, cn_matrix)
@@ -322,7 +331,7 @@ create_sce <- function(res){
   sbird_sce$cell_id <- sapply(res, function(x) x$cell_id[1])
 
   # Global Cell Quantified Information
-  sbird_sce$total_reads <- sapply(res, function(x) sum(x$uncorrected.reads))
+  sbird_sce$total_reads <- sapply(res, function(x) sum(x$uncorrected.reads, na.rm = T))
   sbird_sce$state_variance <- sapply(res, function(x) sqrt(sum((x$reads - x$ubh_tx)^2, na.rm = T)/nrow(x)))
 
   # Cell information derived from just the high quality regions

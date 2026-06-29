@@ -29,7 +29,9 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
 
   n_files <- max(length(bams), length(bedpes))
   res <- parallel::mclapply(1:n_files, function(i)
-#    res <- lapply(1:n_files, function(i)
+  #res <- lapply(1:n_files, function(i)
+  #  for(i in 1:n_files){
+  #    print(paste0('Running cell', i, ' now'))
     process.cell(bam = bams[i],
                  genome = genome,
                  bedpe = bedpes[i],
@@ -38,7 +40,8 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
                  tag_overlap = tag_overlap,
                  dup_window = dup_window),
     mc.cores = n_cpu)
-  return(create_sce(res))
+
+return(create_sce(res))
 }
 
 #' process.cell
@@ -77,8 +80,13 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
     reads.cor$est_ploidy <- NA
   }
 
-  reads.cor$ubh_tx <- ubh_segment(reads.cor$reads)
-  reads.cor$bin.depth <- reads.cor$reads / reads.cor$ubh_tx
+  if(sum(!is.na(reads.cor$reads))>100){
+    reads.cor$ubh_tx <- ubh_segment(reads.cor$reads)
+    reads.cor$bin.depth <- reads.cor$reads / reads.cor$ubh_tx
+  }else{
+    reads.cor$ubh_tx <- NA
+    reads.cor$bin.depth <- NA
+  }
   return(reads.cor)
 }
 
@@ -95,7 +103,7 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
 #' @param window the exclusion window to look for
 #'
 #' @return a data frame with observations derived from the bedpe file
-estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap, focal_amps, dup_window = 0){
+estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap, dup_window = 0){
   no_bam <- FALSE
   if(typeof(bin_data)=='S4'){
     bins <- bin_data
@@ -113,30 +121,36 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   }
   bed <- bed[(bed$Length>min_length) & (bed$Length<max_length),]
 
-  if(nrow(bed)< 100){
-    missing_cols <- c("binName", "Bin.Reads", "Count.Upstream", "Norm.Count.Upstream",
-                      "Count.Over", "Norm.Count.Over", "Bin.Coverage", "Avg.Length",
-                      "Num.Doublets", "Olap.Count", "Bin.Prop.Doublets", "Bin.Quality",
-                      "bin_ratio", "est_ploidy")
-    bin_data[missing_cols] <- NA
-    return(bin_data)
-  }
-
   # Count overlaps & strip the outliers to correct for focal amplifications
   bed <- count.overlaps(bed, min.size = min_length, max.size = max_length)
   bed[, OlapCount := Count.Over + Count.Upstream]
   bounds <- quantile(bed$OlapCount, c(0.001, 0.999), na.rm = T)
 
-  bed <- bed[(OlapCount >= bounds[1]) & (OlapCount < bounds[2]),]
+  overlap_bed <- bed[(OlapCount >= bounds[1]) & (OlapCount < bounds[2]),]
+
+  if(nrow(bed)< 100){
+    missing_cols <- c("binName", "Bin.Reads", "Count.Upstream", "Norm.Count.Upstream",
+                      "Count.Over", "Norm.Count.Over", "Bin.Coverage", "Avg.Length",
+                      "Num.Doublets", "Olap.Count", "Bin.Prop.Doublets", "Bin.Quality",
+                      "bin_ratio", "est_ploidy", 'reads', 'uncorrected.reads', 'ubh_tx')
+    bin_data[missing_cols] <- NA
+    return(bin_data)
+  }
 
   # Merge the bed data with the bin data
   binSize <- max(bin_data$end-bin_data$start) + 1
   bed$binStart <- floor(bed$Start/binSize)*binSize+1
   bed$binName <- paste0(bed$Chr, '_', bed$binStart)
 
+  reads_summary <- bed[
+    , .(
+      Bin.Reads           = .N
+    ),
+    by = binName
+  ]
+
   bed_summary <- bed[
     , .(
-      Bin.Reads           = .N,
       Count.Upstream      = sum(Count.Upstream,      na.rm = TRUE),
       Norm.Count.Upstream = sum(Norm.Count.Upstream, na.rm = TRUE),
       Count.Over          = sum(Count.Over,          na.rm = TRUE),
@@ -150,7 +164,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   ]
 
   match_idx <- match(bin_data$binName, bed_summary$binName)
-  bin_data <- cbind(bin_data, bed_summary[match_idx,-c('binName')])
+  bin_data <- cbind(bin_data, bed_summary[match_idx,-c('binName')], reads_summary[match_idx, -c('binName'),drop = F])
 
   if(no_bam){
     counts <- matrix(bin_data$Bin.Reads, ncol = 1)
@@ -174,6 +188,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     bin_data$reads <- (bin_data$reads/sum(bin_data$reads, na.rm = T))*10000
     bin_data$uncorrected.reads <- bin_data$Bin.Reads
   }
+  bin_data$reads[is.na(bin_data$reads)] <- 0
 
   # Get Doublet Proportion per bin & calc prop available genome
   bin_data$Bin.Coverage <- bin_data$Bin.Coverage / (bin_data$end - bin_data$start)
@@ -365,6 +380,9 @@ load.preprocess.bed <- function(bedpe_file, tag_overlap, tolerance){
   bed$End <- bed$End - tag_overlap
   bed[, Length := End - Start]
   bed[, Strandedness := extractStrandedness(Name, 3)]
+
+  # Remove negative length beds after oeverlap removal - these ones also had inappropriate 3' alignments
+  bed <- bed[Length > 0]
 
   # Remove the artifactual duplications
   bed <- filter.bed(bed, tol = tolerance)
