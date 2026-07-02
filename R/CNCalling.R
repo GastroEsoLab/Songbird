@@ -165,10 +165,8 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
   best_score <- -Inf
   best_rpcn <- NULL
 
-  # Mid means should be the middle 99% of the means, so sort values and exclude the values that are in the top and bottom 1%
-  mu <- mean(means, na.rm = T)
-  z_means <- (means - mu)/sigma
-  mid_means <- abs(z_means) < 3
+  # High CN regions can have noisy CN calls, so exclude them
+  mid_means <- means < quantile(means, 0.9, na.rm = T)
   if(sum(mid_means, na.rm = T) < 100){
     mid_means <- rep(TRUE, length(means))
   }
@@ -311,7 +309,7 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
 
   use <- TRUE
   var_matrix <- segmented_matrix[use,] - reads_matrix[use,]
-  sigmas <- apply(var_matrix, 2, function(x) stats::sd(x, na.rm = T))
+  sigmas <- apply(var_matrix, 2, function(x) sqrt(sum(x^2, na.rm = T)))
   sigmas[is.na(sigmas)] <- min(sigmas[sigmas > 0], na.rm = T)
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 

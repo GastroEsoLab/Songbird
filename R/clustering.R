@@ -18,7 +18,7 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
   # Cluster the cells using the changepoint matrix and sce
 
   counts <- SummarizedExperiment::assay(sbird_sce, 'counts')
-  bin_mask <- (rowMeans(counts, na.rm = T)>30) #& SummarizedExperiment::rowData(sbird_sce)$overlap_use)
+  bin_mask <- (rowMeans(counts, na.rm = T)>30)
   bin_mask <- which(!bin_mask)
   bin_mask <- unique(c(bin_mask - 2, bin_mask, bin_mask + 2))
   bin_mask <- !seq(1, nrow(counts)) %in% bin_mask
@@ -72,7 +72,7 @@ generate_changepoint_matrix <- function(matrix, bin_mask, cell_mask, window = 2)
   binarized_mtx[,1] <- abs(change_mtx)[,1] > 0.1
   binarized_mtx[,ncol(change_mtx)] <- abs(change_mtx)[,ncol(change_mtx)] > 0.1
 
-  # Select change points observed in more than 10% of cells & fewer than 80% of cells
+  # Select change points observed in more than 10% of cells & fewer than 90% of cells
   prop_obs <- colMeans(binarized_mtx > 1)
   bins_to_use <- which((prop_obs > 0.1) & (prop_obs < 0.9))
 

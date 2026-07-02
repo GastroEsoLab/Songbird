@@ -393,20 +393,9 @@ load.preprocess.bed <- function(bedpe_file, tag_overlap, tolerance){
 filter.bed <- function(bed, tol) {
   # Remove duplicated reads that aren't caught by the standard dedup tools
   setorder(bed, Chr, Start, End, Strandedness)
-
-  bed[, is_duplicate := {
-    if (.N == 1) {
-      FALSE
-    } else {
-      # For each read, check if it's within 1bp of the previous read
-      # (which is guaranteed to be the nearest earlier read after sorting)
-      start_diff <- c(Inf, abs(diff(Start)))
-      end_diff <- c(Inf, abs(diff(End)))
-      diffs <- (start_diff <= tol) | (end_diff <= tol)
-      c(diffs[-1], FALSE) # Retain the longest of each pair
-    }
-  }, by = .(Chr, Strandedness)]
-  return(bed[(!is_duplicate)])
+  startDups <- which(c(Inf, abs(diff(bed$Start))) <= tol) - 1
+  endDups <- which(c(Inf, abs(diff(bed$End))) <= tol)
+  return(bed[-c(startDups, endDups),])
 }
 
 #' extractStrandedness
