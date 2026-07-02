@@ -113,20 +113,15 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
 
   bin_data$binName <- paste0('chr', bin_data$chromosome, '_', bin_data$start)
 
-  # Load bed and get QC and Ploidy Estimation Metrics
+  # Load bed and get QC and Ploidy Estimation Metrics, filter for length & handle empty bedpes
   bed <- load.preprocess.bed(bedpe, tag_overlap, dup_window)
-
   if(is.null(max_length)){
     max_length <- min(max(bed$Length, na.rm = T), quantile(bed$Length, .99)) # Strip out any extremely long reads (misaligns)
   }
-  bed <- bed[(bed$Length>min_length) & (bed$Length<max_length),]
-
-  # Count overlaps & strip the outliers to correct for focal amplifications
-  bed <- count.overlaps(bed, min.size = min_length, max.size = max_length)
-  bed[, OlapCount := Count.Over + Count.Upstream]
-  bounds <- quantile(bed$OlapCount, c(0.001, 0.999), na.rm = T)
-
-  overlap_bed <- bed[(OlapCount >= bounds[1]) & (OlapCount < bounds[2]),]
+  bed <- bed[(Length>min_length) & (Length<max_length),]
+  binSize <- max(bin_data$end-bin_data$start) + 1
+  bed$binStart <- floor(bed$Start/binSize)*binSize+1
+  bed$binName <- paste0(bed$Chr, '_', bed$binStart)
 
   if(nrow(bed)< 100){
     missing_cols <- c("binName", "Bin.Reads", "Count.Upstream", "Norm.Count.Upstream",
@@ -137,10 +132,11 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     return(bin_data)
   }
 
-  # Merge the bed data with the bin data
-  binSize <- max(bin_data$end-bin_data$start) + 1
-  bed$binStart <- floor(bed$Start/binSize)*binSize+1
-  bed$binName <- paste0(bed$Chr, '_', bed$binStart)
+  # Count overlaps & strip the outliers to correct for focal amplifications
+  bed <- count.overlaps(bed, min.size = min_length, max.size = max_length)
+  bed[, OlapCount := Count.Over + Count.Upstream]
+  bounds <- quantile(bed$OlapCount, c(0.01, 0.99), na.rm = T)
+  overlap_bed <- bed[(OlapCount >= bounds[1]) & (OlapCount < bounds[2]),]
 
   reads_summary <- bed[
     , .(
@@ -149,7 +145,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     by = binName
   ]
 
-  bed_summary <- bed[
+  bed_summary <- overlap_bed[
     , .(
       Count.Upstream      = sum(Count.Upstream,      na.rm = TRUE),
       Norm.Count.Upstream = sum(Norm.Count.Upstream, na.rm = TRUE),
@@ -168,7 +164,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
 
   if(no_bam){
     counts <- matrix(bin_data$Bin.Reads, ncol = 1)
-    is.na(counts) <- 0
+    counts[is.na(counts)] <- 0
     pheno_data <- data.frame(
       reads = sum(bin_data$Bin.Reads, na.rm = T),
       used.reads = sum(bin_data$Bin.Reads, na.rm = T),
@@ -304,7 +300,8 @@ ubh_segment <- function(values){
   main_singlets <- singlets[out[singlets] < quantile(out, 0.9, na.rm = T)]
   main_singlets <- main_singlets[!is.na(main_singlets)]
   main_singlets[main_singlets >= length(out)] <- length(out)-1
-  out[main_singlets] <- out[main_singlets + 1]
+  main_singlets <- main_singlets[main_singlets > 1]
+  out[main_singlets] <- out[main_singlets - 1]
   return(out)
 }
 

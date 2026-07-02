@@ -112,12 +112,17 @@ tune_rpcn <- function(values, null, uniploid, sigma){
 #' @return The final peak - either the density peak or the median
 #' @export
 get_peak <- function(vals){
+  vals <- vals[!is.na(vals)]
+  if (length(unique(vals)) <= 1) {
+    return(median(vals, na.rm = T))
+  }
   tryCatch(
     {
-      dens_peak <- density(values, bw = 'SJ', na.rm = T)
+      dens_peak <- density(vals, bw = 'SJ', na.rm = T)
       return(dens_peak$x[which.max(dens_peak$y)])
     },
-    error = function(msg) {return(median(vals, na.rm = T))})
+    error = function(msg) {return(median(vals, na.rm = T))}
+  )
 }
 
 
@@ -142,7 +147,10 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
   all_means <- means
 
   # Values we want are labelled use, are real, and not outliers
-  use_idx <- use & !is.na(means) & (means > 1e-3) #& mid_means
+  use_idx <- use & !is.na(means) & (means > 1e-3)
+  if(sum(use_idx)==0){
+    return(means)
+  }
   means <- means[use_idx]
   nBins <- length(means)
 
@@ -187,7 +195,7 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
     null_res <- est_cn(null_means, uniploid, sigma, return_cn = T)
     score <- sum(res$fit[mid_means]) - sum(null_res$fit[mid_means])
 
-    # If we have an estimated ploidy calculate the KL Divergence and subtract it from the final LLR
+    # If we have an estimated ploidy add a gaussian penalty
     if(!is.na(expected_ploidy)){
       ploidy_error <- (mean(res$states) - expected_ploidy) / expected_ploidy
       score <- score - 0.5 * sum(mid_means) * ploidy_error**2
@@ -269,7 +277,12 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
   distances <- sapply(wgd_clustering$centers, function(x) abs(x - all_ploidies))
   closest <- apply(distances, 1, which.min)
   closest[is.na(closest)] <- which.min(wgd_clustering$centers)
-  if(wgd_clustering$betweenss/wgd_clustering$totss > 0.7){
+
+  max_centroid <- max(wgd_clustering$centers)
+  min_centroid <- min(wgd_clustering$centers)
+  fold_change <- max_centroid/min_centroid
+  if((wgd_clustering$betweenss/wgd_clustering$totss > 0.7) &
+     (abs(fold_change-2) < 0.2)){
     wgd_cells <- closest == wgd_index
   }else{
     wgd_cells <- rep(FALSE, length(all_ploidies))
@@ -298,11 +311,16 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
 
   use <- TRUE
   var_matrix <- segmented_matrix[use,] - reads_matrix[use,]
-  sigmas <- apply(var_matrix, 2, function(x) stats::sd(x, na.rm = T)) * 0.9
+  sigmas <- apply(var_matrix, 2, function(x) stats::sd(x, na.rm = T))
   sigmas[is.na(sigmas)] <- min(sigmas[sigmas > 0], na.rm = T)
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 
   cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])}, mc.cores = n_cpu)
+  #for(i in 1:ncol(segmented_matrix)){
+  #  print(i)
+  #  fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])
+  #}
+  #cn_matrix <- lapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])})
   cn_matrix <- do.call(cbind, cn_matrix)
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix

@@ -56,30 +56,30 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
 #' @param n_neighbors number of adjacent bins to smooth with
 #'
 #' @return a smoothed matrix
-gauss_kernel <- function(matrix, n_neighbors){
-  # Check that n_neighbors is odd
-  if(n_neighbors %% 2 == 0){
-    stop('n_neighbors must be odd')
-  }
+#gauss_kernel <- function(matrix, n_neighbors){
+#  # Check that n_neighbors is odd
+#  if(n_neighbors %% 2 == 0){
+#    stop('n_neighbors must be odd')
+#  }
 
   # Define a linear gaussian kernel
-  kernel <- c()
-  for(i in 1:n_neighbors){
-    kernel <- c(kernel, stats::dnorm(i, mean = (n_neighbors + 1)/2, sd = n_neighbors/6))
-  }
-  kernel <- kernel/max(kernel)
-  span <- n_neighbors%/%2
+#  kernel <- c()
+#  for(i in 1:n_neighbors){
+#    kernel <- c(kernel, stats::dnorm(i, mean = (n_neighbors + 1)/2, sd = n_neighbors/6))
+#  }
+#  kernel <- kernel/max(kernel)
+#  span <- n_neighbors%/%2
 
   # Apply the kernel to the matrix
-  kernel_mtx <- matrix(0, nrow = nrow(matrix), ncol = ncol(matrix)-span+1)
-  max_idx <- 0
-  for(i in 1:nrow(matrix)){
-    for(j in (span+1):(ncol(matrix)-span)){
-      kernel_mtx[i,j] <- sum(matrix[i, (j-span):(j+span)] * kernel)
-    }
-  }
-  return(kernel_mtx)
-}
+#  kernel_mtx <- matrix(0, nrow = nrow(matrix), ncol = ncol(matrix)-span+1)
+#  max_idx <- 0
+#  for(i in 1:nrow(matrix)){
+#    for(j in (span+1):(ncol(matrix)-span)){
+#      kernel_mtx[i,j] <- sum(matrix[i, (j-span):(j+span)] * kernel)
+#    }
+#  }
+#  return(kernel_mtx)
+#}
 
 #' generate_changepoint_matrix
 #'
@@ -107,9 +107,7 @@ generate_changepoint_matrix <- function(matrix, bin_mask, cell_mask, window = 2)
   prop_obs <- colMeans(binarized_mtx > 1)
 
   # Select change points observed in more than 10% of cells & fewer than 80% of cells
-  #highq_mtx <- kernel_mtx[cell_mask,,drop=F]
-  #prop_obs <- colSums(abs(highq_mtx)>0.1)/nrow(highq_mtx)
-  bins_to_use <- which((prop_obs > 0.05) & (prop_obs < 0.9))
+  bins_to_use <- which((prop_obs > 0.1) & (prop_obs < 0.9))
 
   # Grab neighboring bins too
   bins_to_use <- unique(c(bins_to_use - window, bins_to_use, bins_to_use + window))
