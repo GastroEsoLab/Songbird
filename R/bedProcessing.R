@@ -193,9 +193,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
 
   # Estimate the ploidy using high quality bins
   bin_selection <- (bin_data$mappability >= 90) & (bin_data$bases >= 90) & bin_data$use
-  #depth_selection <- (bin_data$Olap.Count > quantile(bin_data$Olap.Count, 0.1, na.rm = T)) & (bin_data$Olap.Count < quantile(bin_data$Olap.Count, 0.9, na.rm = T))
-
-  selector <- bin_selection #depth_selection & bin_selection
+  selector <- bin_selection
   selector[is.na(selector)] <- FALSE
   ratios <- bin_data$Norm.Count.Over / bin_data$Norm.Count.Upstream
   ratios[!selector] <- NA

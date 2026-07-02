@@ -316,11 +316,6 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 
   cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])}, mc.cores = n_cpu)
-  #for(i in 1:ncol(segmented_matrix)){
-  #  print(i)
-  #  fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])
-  #}
-  #cn_matrix <- lapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])})
   cn_matrix <- do.call(cbind, cn_matrix)
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix

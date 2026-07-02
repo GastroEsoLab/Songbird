@@ -27,7 +27,6 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
                                             bin_mask = bin_mask,
                                             cell_mask = sbird_sce$total_reads > min_readCount)
   change_mtx[is.na(change_mtx)] <- 0  # Replace NAs with 0s
-  #change_mtx <- sign(change_mtx)
   SingleCellExperiment::reducedDim(sbird_sce, paste0(assay, '_changepoint')) <- change_mtx
 
   # Make graph using euclidean distance of the change matrix
@@ -49,37 +48,6 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
   SummarizedExperiment::colData(sbird_sce)[[column_name]] <- membership
   return(sbird_sce)
 }
-
-#' gauss_kernel
-#'
-#' @param matrix the inputted matrix to smooth over
-#' @param n_neighbors number of adjacent bins to smooth with
-#'
-#' @return a smoothed matrix
-#gauss_kernel <- function(matrix, n_neighbors){
-#  # Check that n_neighbors is odd
-#  if(n_neighbors %% 2 == 0){
-#    stop('n_neighbors must be odd')
-#  }
-
-  # Define a linear gaussian kernel
-#  kernel <- c()
-#  for(i in 1:n_neighbors){
-#    kernel <- c(kernel, stats::dnorm(i, mean = (n_neighbors + 1)/2, sd = n_neighbors/6))
-#  }
-#  kernel <- kernel/max(kernel)
-#  span <- n_neighbors%/%2
-
-  # Apply the kernel to the matrix
-#  kernel_mtx <- matrix(0, nrow = nrow(matrix), ncol = ncol(matrix)-span+1)
-#  max_idx <- 0
-#  for(i in 1:nrow(matrix)){
-#    for(j in (span+1):(ncol(matrix)-span)){
-#      kernel_mtx[i,j] <- sum(matrix[i, (j-span):(j+span)] * kernel)
-#    }
-#  }
-#  return(kernel_mtx)
-#}
 
 #' generate_changepoint_matrix
 #'
@@ -103,10 +71,9 @@ generate_changepoint_matrix <- function(matrix, bin_mask, cell_mask, window = 2)
   }))
   binarized_mtx[,1] <- abs(change_mtx)[,1] > 0.1
   binarized_mtx[,ncol(change_mtx)] <- abs(change_mtx)[,ncol(change_mtx)] > 0.1
-  # Select changepoints observed in more than 5% of cells and fewer than 75% of cells
-  prop_obs <- colMeans(binarized_mtx > 1)
 
   # Select change points observed in more than 10% of cells & fewer than 80% of cells
+  prop_obs <- colMeans(binarized_mtx > 1)
   bins_to_use <- which((prop_obs > 0.1) & (prop_obs < 0.9))
 
   # Grab neighboring bins too
