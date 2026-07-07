@@ -113,13 +113,20 @@ tune_rpcn <- function(values, null, uniploid, sigma){
 #' @export
 get_peak <- function(vals){
   vals <- vals[!is.na(vals)]
+  vals <- vals[vals > 0]
   if (length(unique(vals)) <= 1) {
     return(median(vals, na.rm = T))
   }
   tryCatch(
     {
       dens_peak <- density(vals, bw = 'SJ', na.rm = T)
-      return(dens_peak$x[which.max(dens_peak$y)])
+      dens_peak <- dens_peak$x[which.max(dens_peak$y)]
+
+      if(dens_peak < 0){
+        return(median(vals, na.rm = T))
+      }else{
+        return(dens_peak)
+      }
     },
     error = function(msg) {return(median(vals, na.rm = T))}
   )
@@ -314,6 +321,11 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 
   cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])}, mc.cores = n_cpu)
+  #cn_matrix <- lapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])})
+  #for(i in 1:ncol(segmented_matrix)){
+  # print(i)
+  #  fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])
+  #}
   cn_matrix <- do.call(cbind, cn_matrix)
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix
