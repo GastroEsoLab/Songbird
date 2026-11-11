@@ -4,14 +4,14 @@
 \alias{clustering}
 \title{clustering}
 \usage{
-clustering(knn_matrix, feat_matrix, method, res = "auto")
+clustering(knn_matrix, res = "auto", symmetrize = c("mean", "prod"))
 }
 \arguments{
 \item{knn_matrix}{a matrix of k-nearest neighbors}
 
-\item{feat_matrix}{a matrix of features for each cell}
+\item{res}{resolution to use or whether to tune the resolution}
 
-\item{method}{a function to calculate the affinity between cells}
+\item{symmetrize}{method to symmetrize the jaccard weighted graph}
 }
 \value{
 a vector of cluster membership for each cell

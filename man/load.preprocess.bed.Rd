@@ -4,20 +4,20 @@
 \alias{load.preprocess.bed}
 \title{load.preprocess.bed}
 \usage{
-load.preprocess.bed(bedpe_file, bin_data, tag_overlap = 10)
+load.preprocess.bed(bedpe_file, tag_overlap, tolerance)
 }
 \arguments{
-\item{bedpe_file}{path to the bedpe file produced by the preprocessing pipeline}
+\item{bedpe_file}{path to the bedpe file (\code{bedtools bamtobed -bedpe -mate1}, optionally gzipped)}
 
-\item{bin_data}{bin data from the QDNASeq object}
+\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment end}
 
-\item{min_length}{minimum read length (default 30 nt)}
-
-\item{max_length}{maximum read length (default 1000 nt)}
+\item{tolerance}{tolerance (bp) for shared starts and ends in \code{filter.bed}}
 }
 \value{
-a data frame set up as a traditional bed file
+a data.table of fragments: Chr, Start, End, Name, doublet, Length, Strandedness
 }
 \description{
-load.preprocess.bed
+Reads a bedpe file and turns read pairs into fragments: drops pairs whose mates map to the same strand,
+takes the fragment ends from the two 5' read ends, keeps chromosomes 1-22, X and Y, flags doublets,
+trims \code{tag_overlap} bp from the fragment end, and removes artefactual duplicates (\code{filter.bed}).
 }

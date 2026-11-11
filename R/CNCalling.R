@@ -64,15 +64,17 @@ sanitize_ploidy <- function(expected_ploidy){
 
 #' est_cn
 #'
-#' @param values numeric vector of segmented read counts to fit
-#' @param uniploid estimated ratio of reads per copy number
-#' @param sigma estimate of the noise within the bins
-#' @param return_cn boolean to return the final CN + LogProb, or to return the BIC
+#' Rounds values to the nearest multiple of \code{rpcn} and scores the fit with a normal log-likelihood.
 #'
-#' @return either a list containing the CN and logProb of fit, or the BIC for tuning
+#' @param values numeric vector of segmented read counts to fit
+#' @param rpcn reads per copy number (the value of one copy)
+#' @param sigma estimate of the noise within the bins
+#' @param return_cn TRUE returns the per-value log-likelihoods and copy numbers; FALSE their sum
+#'
+#' @return a list with \code{fit} (log-likelihood per value) and \code{states} (copy numbers) if
+#'   \code{return_cn}, otherwise the summed log-likelihood
 #'
 #' @export
-#' @examples
 est_cn <- function(values, rpcn, sigma, return_cn = F){
   # Do most of the dnorm calc once
   inv_sig2 <- -0.5/(sigma * sigma)
@@ -177,7 +179,11 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
   if(sum(mid_means, na.rm = T) < 100){
     mid_means <- rep(TRUE, length(means))
   }
-  null_means <- runif(length(means), min = quantile(means, 0.1), max = quantile(means, 0.9))
+  # Null model: values spread evenly between the 10th and 90th percentiles. Evenly spaced quantiles of that
+  # uniform distribution replace random draws from it, so the calls are reproducible and the random number
+  # generator is not used.
+  null_range <- stats::quantile(means, c(0.1, 0.9), names = FALSE)
+  null_means <- null_range[1] + (null_range[2] - null_range[1]) * (seq_len(nBins) - 0.5) / nBins
 
   for(i in 1:length(modeState)){
     # Given mode state - find uniploid state
@@ -198,7 +204,8 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
     # Predict CN States
     res <- est_cn(means, uniploid, sigma, return_cn = T)
     null_res <- est_cn(null_means, uniploid, sigma, return_cn = T)
-    score <- sum(res$fit[mid_means]) - sum(null_res$fit[mid_means])
+    # Null term for the mid_means bins: the expected value of the sum over a random subset of that size
+    score <- sum(res$fit[mid_means]) - mean(null_res$fit) * sum(mid_means)
 
     # If we have an estimated ploidy add a gaussian penalty
     if(!is.na(expected_ploidy)){
@@ -221,14 +228,19 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
 
 #' ploidy_correction
 #'
-#' @param sbird_sce the songbird object after subclone calling
-#' @param min_reads minimum number of reads to use a cell's ploidy estimation for correction
-#' @param column the column in colData to use for subclone membership, default is 'subclone'
+#' Clusters cells on their segmented profiles (\code{identify_subclones}, stored as \code{pc_groups}) and
+#' gives each cell the mean \code{est_ploidy} of the good cells in its cluster (finite estimate between 0 and
+#' 10, more than \code{min_reads} reads; at least 11 needed). Within a cluster, \code{detect_wgd} can split
+#' off a group at about twice the ploidy; each group then gets its own mean. Cells without a finite estimate
+#' get the mean of the lower group.
 #'
-#' @return songbird object with corrected ploidy estimates
+#' @param sbird_sce the songbird object from \code{process.batch}
+#' @param min_reads minimum number of reads for a cell's estimate to be used
+#' @param k number of nearest neighbours for the clustering
+#' @param callWGD if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still used)
+#'
+#' @return the songbird object with \code{pc_groups}, \code{wgd} and \code{corr.ploidy} in colData
 #' @export
-#'
-#' @examples
 ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = TRUE){
   # For each subclone average the ploidy_estimate
   sbird_sce <- identify_subclones(sbird_sce, assay = 'segmented', k = k, column_name = 'pc_groups')
@@ -264,47 +276,51 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
 
 #' detect_wgd
 #'
-#' @param high_qPloidies vector of ploidies that are used for correction
-#' @param all_ploidies all ploidies
+#' Splits the good ploidy estimates of a cluster into two groups (k-means, k = 2). If the groups are well
+#' separated (between-group sum of squares > 70% of the total) and the upper centre is 1.8-2.2 times the lower
+#' one, cells closer to the upper centre are flagged. The k-means start is fixed (lower and upper quartile),
+#' so the result does not depend on the random number generator.
 #'
-#' @return the WGD identity of cells - only detects 1 whole genome duplication
+#' @param high_qPloidies ploidy estimates used to find the groups
+#' @param all_ploidies ploidy estimates of all cells to label
 #'
-#' @examples
+#' @return a logical vector along \code{all_ploidies}; never NA (cells without a finite estimate are FALSE).
+#'   Only one whole-genome doubling is detected.
 detect_wgd <- function(high_qPloidies, all_ploidies){
-  if(length(high_qPloidies) <= 2){
-    return(rep(FALSE, length(all_ploidies)))
+  wgd_cells <- rep(FALSE, length(all_ploidies))
+  high_qPloidies <- high_qPloidies[is.finite(high_qPloidies)]
+  if(length(high_qPloidies) <= 2 || length(unique(high_qPloidies)) < 2){
+    return(wgd_cells)
   }
 
-  wgd_clustering <- stats::kmeans(high_qPloidies, centers = 2)
-  wgd_index <- which.max(wgd_clustering$centers)
+  start <- stats::quantile(high_qPloidies, c(0.25, 0.75), names = FALSE)
+  if(start[1] == start[2]){
+    start <- range(high_qPloidies)
+  }
+  wgd_clustering <- stats::kmeans(high_qPloidies, centers = matrix(start, ncol = 1))
+  centers <- as.vector(wgd_clustering$centers)
 
-  # Find which center each ploidy is closest to and assign
-  distances <- sapply(wgd_clustering$centers, function(x) abs(x - all_ploidies))
-  closest <- apply(distances, 1, which.min)
-  closest[is.na(closest)] <- which.min(wgd_clustering$centers)
-
-  max_centroid <- max(wgd_clustering$centers)
-  min_centroid <- min(wgd_clustering$centers)
-  fold_change <- max_centroid/min_centroid
+  fold_change <- max(centers)/min(centers)
   if((wgd_clustering$betweenss/wgd_clustering$totss > 0.7) &
      (abs(fold_change-2) < 0.2)){
-    wgd_cells <- closest == wgd_index
-  }else{
-    wgd_cells <- rep(FALSE, length(all_ploidies))
+    # Assign each cell to the closer centre
+    finite <- is.finite(all_ploidies)
+    upper <- abs(all_ploidies - max(centers)) < abs(all_ploidies - min(centers))
+    wgd_cells[finite] <- upper[finite]
   }
   return(wgd_cells)
 }
 
 #' copyCall
 #'
-#' @param sbird_sce the songbird single cell experiment object - requires that 'segmented' and 'reads' assays are present
-#' @param num_cores number of cores to use for parallel processing, default is all but one core
-#' @param tune_uniploid whether to tune the uniploid value for each bin, default is FALSE
+#' Calls the copy number of every bin of every cell with \code{fitMeans}, using the cell's
+#' \code{corr.ploidy} to propose the modal copy number.
 #'
-#' @return songbird object with the copy number called for each bin
+#' @param sbird_sce the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}
+#' @param n_cpu number of cores for parallel processing; NULL uses all but one
+#'
+#' @return the songbird object with the assay 'copy' and the per-cell noise estimate \code{bin_noise}
 #' @export
-#'
-#' @examples
 copyCall <- function(sbird_sce, n_cpu = NULL){
   if(is.null(n_cpu)){
     n_cpu <- parallel::detectCores() - 1
@@ -338,8 +354,6 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
 #' @param res a list of results from cell processing
 #'
 #' @return the initial songbird object
-#'
-#' @examples
 create_sce <- function(res){
   assay_cols <- c('uncorrected.reads', 'reads', 'ubh_tx')
   counts <- reads_to_matrix(res, assay_cols[1])
@@ -386,8 +400,6 @@ create_sce <- function(res){
 #' @param n_cpu number of cores to use for parallel processing, default is all but one core
 #'
 #' @return songbird object with the reads, counts, and segmented data
-#'
-#' @examples
 create_sce_from_res <- function(res, n_cpu=NULL){
   if(is.null(n_cpu)){
     n_cpu <- parallel::detectCores() - 1

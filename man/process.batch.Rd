@@ -5,36 +5,46 @@
 \title{process.batch}
 \usage{
 process.batch(
-  bams,
+  bams = NULL,
   genome = "hg38",
   bedpes = NULL,
   bin.size = 5e+05,
   min_length = 50,
-  max_length = 1000,
-  tag_overlap = 9,
-  n_cpu = NULL
+  max_length = NULL,
+  tag_overlap = 10,
+  n_cpu = NULL,
+  dup_window = 0
 )
 }
 \arguments{
-\item{bams}{path to a bam file}
+\item{bams}{paths to the per-cell bam files, or NULL}
 
-\item{genome}{genome assembly to use (e.g. hg38, hg19)}
+\item{genome}{genome assembly: 'hg38', 'hg19', 'hs1' or 'mm10'}
 
-\item{bedpes}{path to the accompanying bedfile}
+\item{bedpes}{paths to the per-cell bedpe files (output of \code{bedtools bamtobed -bedpe -mate1},
+optionally gzipped), or NULL. When bams are given too, both lists must be in the same order and the
+names must match: \code{cell.bam} pairs with \code{cell.bam.bedpe.gz}, \code{cell.bam.bedpe},
+\code{cell.bedpe.gz} or \code{cell.bedpe}.}
 
-\item{bin.size}{number of nucleotides per bin}
+\item{bin.size}{bin size in bp; must exist as a QDNAseq annotation}
 
-\item{min_length}{minimum length for reads}
+\item{min_length}{minimum fragment length (bp) for ploidy estimation; also the width of the overlap window}
 
-\item{max_length}{maximum length for reads}
+\item{max_length}{maximum fragment length (bp) for ploidy estimation; NULL uses each cell's 99th percentile}
 
-\item{tag_overlap}{size of the read overlap created by a tagmentation event}
+\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends}
 
-\item{n_cpu}{number of CPUs to use for parallel processing, default is NULL which uses all but one CPU}
+\item{n_cpu}{number of CPUs for parallel processing; NULL uses all but one}
+
+\item{dup_window}{starts (or ends) that differ by at most this many bp count as shared when removing
+artefactual duplicates (\code{filter.bed}); 0 = identical positions only}
 }
 \value{
-songbird object
+a SingleCellExperiment ("songbird object") with assays counts, reads and segmented, and the
+  per-cell ploidy estimate in \code{est_ploidy}
 }
 \description{
-process.batch
+Processes every cell of a run with \code{process.cell}: bins the reads (from the bam files, or from the
+QDNAseq bin annotations when only bedpe files are given), estimates each cell's ploidy from its bedpe
+file, segments the binned reads, and collects the cells in one SingleCellExperiment.
 }

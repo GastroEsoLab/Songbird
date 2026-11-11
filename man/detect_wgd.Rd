@@ -7,13 +7,17 @@
 detect_wgd(high_qPloidies, all_ploidies)
 }
 \arguments{
-\item{high_qPloidies}{vector of ploidies that are used for correction}
+\item{high_qPloidies}{ploidy estimates used to find the groups}
 
-\item{all_ploidies}{all ploidies}
+\item{all_ploidies}{ploidy estimates of all cells to label}
 }
 \value{
-the WGD identity of cells - only detects 1 whole genome duplication
+a logical vector along \code{all_ploidies}; never NA (cells without a finite estimate are FALSE).
+  Only one whole-genome doubling is detected.
 }
 \description{
-detect_wgd
+Splits the good ploidy estimates of a cluster into two groups (k-means, k = 2). If the groups are well
+separated (between-group sum of squares > 70% of the total) and the upper centre is 1.8-2.2 times the lower
+one, cells closer to the upper centre are flagged. The k-means start is fixed (lower and upper quartile),
+so the result does not depend on the random number generator.
 }

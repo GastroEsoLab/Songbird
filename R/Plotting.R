@@ -16,8 +16,6 @@
 #'
 #' @return a heatmap object if return = TRUE, otherwise plots the heatmap
 #' @export
-#'
-#' @examples
 plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
                          rowClust = T, use_raster = TRUE, bin_attribs = NULL, return = FALSE,
                          row_title = NULL, plot_title = NULL, legend_title = NULL,
@@ -90,7 +88,7 @@ plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
     }
 
     if(is.null(names(bin_attribs))){
-      names(bin_anno) <- bin_attribs
+      names(bin_attribs) <- bin_attribs
     }
 
     lt <- lapply(metadata[,bin_attribs,drop=F], function(x) gen_annobar(x, 'column'))
@@ -165,8 +163,6 @@ get_binMetadata <- function(sce){
 #'
 #' @return a ggplot object or plots the data
 #' @export
-#'
-#' @examples
 plot_cell <- function(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot = FALSE){
   copy_mtx <- SummarizedExperiment::assay(sbird_sce, assay)
   reads_mtx <- SummarizedExperiment::assay(sbird_sce, 'reads')

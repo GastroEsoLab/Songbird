@@ -5,30 +5,38 @@
 \title{estimate.ploidy}
 \usage{
 estimate.ploidy(
-  sample,
+  bedpe,
   bin_data,
-  genome,
-  min_length = 50,
-  max_length = 1000,
-  tag_overlap = 10
+  min_length,
+  max_length,
+  tag_overlap,
+  dup_window = 0
 )
 }
 \arguments{
-\item{sample}{path to bedpe file}
+\item{bedpe}{path to the bedpe file}
 
-\item{genome}{genome version to use for binning}
+\item{bin_data}{bin annotations: a QDNAseq object (bedpe-only input) or a data frame of bins with reads}
 
-\item{min_length}{minimum read length (default 50 nt)}
+\item{min_length}{minimum fragment length (bp); also the width of the overlap window}
 
-\item{max_length}{maximum read length (default 1000 nt)}
+\item{max_length}{maximum fragment length (bp); NULL uses the cell's 99th percentile}
 
-\item{tag_overlap}{number of nucleotides that the Tn5 overlaps (default 9 nt)}
+\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends}
 
-\item{binSize}{binning size in nucleotides}
+\item{dup_window}{tolerance (bp) for shared starts and ends in \code{filter.bed}}
 }
 \value{
-a data frame with observations derived from the bedpe file
+\code{bin_data} as a data frame, with per-bin counts (Bin.Reads, Count.Over, Count.Upstream,
+  Norm.Count.Over, Norm.Count.Upstream, ...), the per-bin ratio \code{bin_ratio} and the cell's
+  \code{est_ploidy}
 }
 \description{
-estimate.ploidy
+Estimates a cell's ploidy from its fragments. For each fragment, the starts of other fragments are counted
+in an overlap window just upstream of its start (\code{count.overlaps}); a fragment that starts there
+overlaps the reference, so it comes from another copy. That density is compared with the density of
+starts in an upstream background window, which contains all copies. Per bin, r = overlap density /
+background density estimates (k - 1)/k, and the cell's ploidy is 1/(1 - mean r) over bins with
+mappability >= 90, bases >= 90 and QDNAseq \code{use}. Fragments whose total count (overlap + background)
+is above the cell's 99th percentile are left out, to protect against focal amplifications.
 }

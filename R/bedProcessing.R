@@ -1,19 +1,26 @@
 #' process.batch
 #'
-#' @param bams path to a bam file
-#' @param genome genome assembly to use (e.g. hg38, hg19)
-#' @param bedpes path to the accompanying bedfile
-#' @param bin.size number of nucleotides per bin
-#' @param min_length minimum length for reads
-#' @param max_length maximum length for reads
-#' @param tag_overlap size of the read overlap created by a tagmentation event
-#' @param n_cpu number of CPUs to use for parallel processing, default is NULL which uses all but one CPU
+#' Processes every cell of a run with \code{process.cell}: bins the reads (from the bam files, or from the
+#' QDNAseq bin annotations when only bedpe files are given), estimates each cell's ploidy from its bedpe
+#' file, segments the binned reads, and collects the cells in one SingleCellExperiment.
 #'
-#' @return songbird object
+#' @param bams paths to the per-cell bam files, or NULL
+#' @param genome genome assembly: 'hg38', 'hg19', 'hs1' or 'mm10'
+#' @param bedpes paths to the per-cell bedpe files (output of \code{bedtools bamtobed -bedpe -mate1},
+#'   optionally gzipped), or NULL. When bams are given too, both lists must be in the same order and the
+#'   names must match: \code{cell.bam} pairs with \code{cell.bam.bedpe.gz}, \code{cell.bam.bedpe},
+#'   \code{cell.bedpe.gz} or \code{cell.bedpe}.
+#' @param bin.size bin size in bp; must exist as a QDNAseq annotation
+#' @param min_length minimum fragment length (bp) for ploidy estimation; also the width of the overlap window
+#' @param max_length maximum fragment length (bp) for ploidy estimation; NULL uses each cell's 99th percentile
+#' @param tag_overlap length (bp) of the Tn5 target-site duplication trimmed from the fragment ends
+#' @param n_cpu number of CPUs for parallel processing; NULL uses all but one
+#' @param dup_window starts (or ends) that differ by at most this many bp count as shared when removing
+#'   artefactual duplicates (\code{filter.bed}); 0 = identical positions only
+#'
+#' @return a SingleCellExperiment ("songbird object") with assays counts, reads and segmented, and the
+#'   per-cell ploidy estimate in \code{est_ploidy}
 #' @export
-#'
-#' @examples
-
 process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, dup_window = 0){
   if(is.null(n_cpu)){
     n_cpu <- parallel::detectCores() - 1
@@ -24,19 +31,18 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
   }
 
   if(!genome %in% c('hg38', 'hg19', 'hs1', 'mm10')){
-    stop('Genome must be one of hg38, hg19, or hs1')
+    stop('Genome must be one of hg38, hg19, hs1 or mm10')
   }
+  check_bam_bedpe_pairs(bams, bedpes)
 
   n_files <- max(length(bams), length(bedpes))
   res <- parallel::mclapply(1:n_files, function(i)
-  #res <- lapply(1:n_files, function(i)
-  #  for(i in 1:n_files){
-  #    print(paste0('Running cell', i, ' now'))
     process.cell(bam = bams[i],
                  genome = genome,
                  bedpe = bedpes[i],
                  bin.size = bin.size,
                  min_length = min_length,
+                 max_length = max_length,
                  tag_overlap = tag_overlap,
                  dup_window = dup_window),
     mc.cores = n_cpu)
@@ -44,18 +50,48 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
 return(create_sce(res))
 }
 
+#' check_bam_bedpe_pairs
+#'
+#' Stops unless bams and bedpes pair up by position and by name. Either may be NULL.
+#'
+#' @param bams paths to bam files, or NULL
+#' @param bedpes paths to bedpe files, or NULL
+#'
+#' @return TRUE, invisibly
+check_bam_bedpe_pairs <- function(bams, bedpes){
+  if(is.null(bams) || is.null(bedpes)){
+    return(invisible(TRUE))
+  }
+  if(length(bams) != length(bedpes)){
+    stop('bams and bedpes must contain the same number of files (', length(bams), ' bams, ', length(bedpes), ' bedpes)')
+  }
+  key_bam <- sub('\\.bam$', '', basename(bams))
+  key_bedpe <- sub('(\\.bam)?\\.bedpe(\\.gz)?$', '', basename(bedpes))
+  bad <- which(key_bam != key_bedpe)
+  if(length(bad) > 0){
+    stop('bam and bedpe file names do not match at ', length(bad), ' position(s); the first is position ', bad[1],
+         " ('", basename(bams[bad[1]]), "' vs '", basename(bedpes[bad[1]]), "'). Give both lists in the same order.")
+  }
+  invisible(TRUE)
+}
+
 #' process.cell
+#'
+#' Processes one cell: bins its reads (from the bam file, or from the bedpe fragments when no bam is given),
+#' estimates its ploidy from the bedpe file (\code{estimate.ploidy}) and segments the binned reads
+#' (\code{ubh_segment}). \code{process.batch} calls this for every cell and combines the results.
 #'
 #' @param bam path to a bam file. If NULL, bin annotations are loaded from QDNAseq instead.
 #' @param genome genome assembly to use (e.g. hg38, hg19)
 #' @param bedpe path to the accompanying bedpe file. If NULL, ploidy estimation is skipped.
-#' @param bin.size number of nucleotides per bin
-#' @param min_length minimum length for reads
-#' @param max_length maximum length for reads
-#' @param tag_overlap size of the read overlap created by a tagmentation event
-#' @param dup_window deduplication window size
+#' @param bin.size bin size in bp
+#' @param min_length minimum fragment length (bp) for ploidy estimation
+#' @param max_length maximum fragment length (bp) for ploidy estimation; NULL uses the cell's 99th percentile
+#' @param tag_overlap length (bp) of the Tn5 target-site duplication trimmed from the fragment ends
+#' @param dup_window tolerance (bp) for shared starts and ends in \code{filter.bed}
 #'
-#' @return corrected reads
+#' @return a data frame with one row per bin: QDNAseq annotations, corrected reads (\code{reads}), the
+#'   per-bin overlap counts and \code{est_ploidy} (from the bedpe), and the segmentation (\code{ubh_tx})
 #' @export
 process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0) {
 
@@ -91,18 +127,26 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
 }
 
 #' estimate.ploidy
+#'
+#' Estimates a cell's ploidy from its fragments. For each fragment, the starts of other fragments are counted
+#' in an overlap window just upstream of its start (\code{count.overlaps}); a fragment that starts there
+#' overlaps the reference, so it comes from another copy. That density is compared with the density of
+#' starts in an upstream background window, which contains all copies. Per bin, r = overlap density /
+#' background density estimates (k - 1)/k, and the cell's ploidy is 1/(1 - mean r) over bins with
+#' mappability >= 90, bases >= 90 and QDNAseq \code{use}. Fragments whose total count (overlap + background)
+#' is above the cell's 99th percentile are left out, to protect against focal amplifications.
 #' @import data.table
 #'
-#' @param sample path to bedpe file
-#' @param binSize binning size in nucleotides
-#' @param genome genome version to use for binning
-#' @param min_length minimum read length (default 50 nt)
-#' @param max_length maximum read length (default 1000 nt)
-#' @param tag_overlap number of nucleotides that the Tn5 overlaps (default 9 nt)
-#' @param focal_amps whether or not to perform the focal amplicon filter
-#' @param window the exclusion window to look for
+#' @param bedpe path to the bedpe file
+#' @param bin_data bin annotations: a QDNAseq object (bedpe-only input) or a data frame of bins with reads
+#' @param min_length minimum fragment length (bp); also the width of the overlap window
+#' @param max_length maximum fragment length (bp); NULL uses the cell's 99th percentile
+#' @param tag_overlap length (bp) of the Tn5 target-site duplication trimmed from the fragment ends
+#' @param dup_window tolerance (bp) for shared starts and ends in \code{filter.bed}
 #'
-#' @return a data frame with observations derived from the bedpe file
+#' @return \code{bin_data} as a data frame, with per-bin counts (Bin.Reads, Count.Over, Count.Upstream,
+#'   Norm.Count.Over, Norm.Count.Upstream, ...), the per-bin ratio \code{bin_ratio} and the cell's
+#'   \code{est_ploidy}
 estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap, dup_window = 0){
   no_bam <- FALSE
   if(typeof(bin_data)=='S4'){
@@ -132,11 +176,13 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     return(bin_data)
   }
 
-  # Count overlaps & strip the outliers to correct for focal amplifications
+  # Count overlaps & strip the outliers to correct for focal amplifications.
+  # Both bounds are inclusive, so at most the top 1% of fragments is dropped. (With `<` and a 99th percentile
+  # of 1, only fragments without any overlap were kept, and the estimate was NaN.)
   bed <- count.overlaps(bed, min.size = min_length, max.size = max_length)
   bed[, OlapCount := Count.Over + Count.Upstream]
   bounds <- quantile(bed$OlapCount, c(0.01, 0.99), na.rm = T)
-  overlap_bed <- bed[(OlapCount >= bounds[1]) & (OlapCount < bounds[2]),]
+  overlap_bed <- bed[(OlapCount >= bounds[1]) & (OlapCount <= bounds[2]),]
 
   reads_summary <- bed[
     , .(
@@ -172,7 +218,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     )
     pheno_data_anno <- Biobase::AnnotatedDataFrame(pheno_data)
 
-    reads <- new("QDNAseqReadCounts",
+    reads <- methods::new("QDNAseqReadCounts",
                  bins = bins,
                  counts = counts,
                  phenodata = pheno_data_anno)
@@ -236,13 +282,14 @@ convert_long <- function(reads){
 
 #' load_cell
 #'
+#' Bins the reads of one bam file with QDNAseq and corrects them for GC content and mappability.
+#'
 #' @param bamPath path to the bam file
-#' @param binSize size of the bins in # of nucleotides
+#' @param binSize size of the bins in bp
 #' @param genome genome to use for binning
 #'
-#' @return
-#'
-#' @examples
+#' @return a list with the filtered QDNAseq read counts (\code{reads}) and the corrected copy numbers
+#'   (\code{reads.cor})
 load_cell <- function(bamPath, binSize, genome){
   bins <- QDNAseq::getBinAnnotations(binSize = binSize/1000, genome = genome, verbose = F)
   bins@data$mappability <- as.numeric(bins@data$mappability)
@@ -256,12 +303,11 @@ load_cell <- function(bamPath, binSize, genome){
 
 #' ubh_segment
 #'
-#' @param values GC + Map corrected reads per bin
-#' @param use bins to use
+#' Segments a cell's binned reads with the unbalanced Haar wavelet transform (package unbalhaar).
 #'
-#' @return
+#' @param values GC- and mappability-corrected reads per bin; NA bins are skipped and bridged
 #'
-#' @examples
+#' @return the segmented (piecewise constant) values, one per bin
 ubh_segment <- function(values){
 
   # Strip NAs and save their position
@@ -315,14 +361,17 @@ calc_madOffset <- function(values){
 }
 
 #' load.preprocess.bed
+#'
+#' Reads a bedpe file and turns read pairs into fragments: drops pairs whose mates map to the same strand,
+#' takes the fragment ends from the two 5' read ends, keeps chromosomes 1-22, X and Y, flags doublets,
+#' trims \code{tag_overlap} bp from the fragment end, and removes artefactual duplicates (\code{filter.bed}).
 #' @import data.table
 #'
-#' @param bedpe_file path to the bedpe file produced by the preprocessing pipeline
-#' @param bin_data bin data from the QDNASeq object
-#' @param min_length minimum read length (default 30 nt)
-#' @param max_length maximum read length (default 1000 nt)
+#' @param bedpe_file path to the bedpe file (\code{bedtools bamtobed -bedpe -mate1}, optionally gzipped)
+#' @param tag_overlap length (bp) of the Tn5 target-site duplication trimmed from the fragment end
+#' @param tolerance tolerance (bp) for shared starts and ends in \code{filter.bed}
 #'
-#' @return a data frame set up as a traditional bed file
+#' @return a data.table of fragments: Chr, Start, End, Name, doublet, Length, Strandedness
 load.preprocess.bed <- function(bedpe_file, tag_overlap, tolerance){
   # Load bed and get QC and Ploidy Estimation Metrics
   bedpe <- tryCatch({data.table::fread(bedpe_file, sep = '\t')},
@@ -386,16 +435,44 @@ load.preprocess.bed <- function(bedpe_file, tag_overlap, tolerance){
 
 #' filter.bed
 #'
-#' @param bed a data frame formatted as a bed file with read positions
-#' @param bin_data the metadata generated by QDNAseq for the bins
+#' Removes artefactual duplicates that standard duplicate marking misses: fragments that share a start, or
+#' an end, with another fragment of the same orientation (R1/R2 strands). In the 2026-11 review such
+#' same-orientation shared sites were 3-10 times more frequent than opposite-orientation ones, and they
+#' inflate the overlap counts. Opposite-orientation shared sites occur at the rate expected for independent
+#' fragments (Tn5 hotspots on different copies) and are kept. Every fragment is compared with all others of
+#' the same chromosome and orientation, not only with its neighbour in start order. Of a group of
+#' fragments sharing a start one is kept, and likewise for a shared end.
 #'
-#' @return a data frame with duplicate reads (identical start or end sites) removed
-filter.bed <- function(bed, tol) {
-  # Remove duplicated reads that aren't caught by the standard dedup tools
+#' @param bed a data.table with columns Chr, Start, End and Strandedness (as made by load.preprocess.bed)
+#' @param tol positions that differ by at most \code{tol} bp count as shared (0 = identical positions)
+#'
+#' @return \code{bed} without the duplicates, sorted by Chr, Start, End and Strandedness
+filter.bed <- function(bed, tol = 0) {
+  if(nrow(bed) < 2){
+    return(bed)
+  }
+  n <- nrow(bed)
+  same_group <- function(o) {
+    ch <- bed$Chr[o]; st <- bed$Strandedness[o]
+    c(FALSE, ch[-1] == ch[-n] & st[-1] == st[-n])
+  }
+
+  # Shared starts: in start order within chromosome and orientation; drop the earlier of each close pair
+  o <- order(bed$Chr, bed$Strandedness, bed$Start, bed$End)
+  close_start <- same_group(o) & c(Inf, diff(bed$Start[o])) <= tol
+  drop_start <- o[which(close_start) - 1]
+
+  # Shared ends: in end order within chromosome and orientation; drop the later of each close pair
+  o <- order(bed$Chr, bed$Strandedness, bed$End, bed$Start)
+  close_end <- same_group(o) & c(Inf, diff(bed$End[o])) <= tol
+  drop_end <- o[close_end]
+
+  drop <- unique(c(drop_start, drop_end))
+  if(length(drop) > 0){
+    bed <- bed[-drop, ]
+  }
   setorder(bed, Chr, Start, End, Strandedness)
-  startDups <- which(c(Inf, abs(diff(bed$Start))) <= tol) - 1
-  endDups <- which(c(Inf, abs(diff(bed$End))) <= tol)
-  return(bed[-c(startDups, endDups),])
+  return(bed)
 }
 
 #' extractStrandedness
@@ -427,14 +504,23 @@ is.doublet <- function(bed, min.tag.overlap, max.tag.overlap){
 
 #' count.overlaps
 #'
-#' @param bed a data frame formatted as a bed file with read positions must be filtered by filter.bed
-#' @param min.size minimum read length (default 50 nt)
-#' @param max.size maximum read length (default 1000 nt)
-#' @param tag.overlap largest length of the tagmentation read overlap (default 10 nt)
-#' @param excl.window number of nucleotides adjacent to the reference read to exclude (default is 1nt)
+#' For each fragment (the reference), counts the starts of other fragments with
+#' \code{min.size < Length < max.size} in two windows:
+#' \itemize{
+#'   \item over window \code{[Start - min.size, Start - excl.window]}: such a fragment covers the reference
+#'     start, so it comes from another copy;
+#'   \item upstream window \code{[Start - 2 max.size, Start - max.size]}: such a fragment ends before the
+#'     reference starts, so fragments of all copies, the reference's own included, can start there.
+#' }
+#' Densities are counts divided by the window widths (number of positions).
 #'
+#' @param bed a data.table of fragments (Chr, Start, End, Length), after \code{filter.bed}
+#' @param min.size minimum fragment length (bp); also the width of the over window
+#' @param max.size maximum fragment length (bp); also the width of the upstream window
+#' @param excl.window the over window ends this many bp before the reference start (default 1: only
+#'   fragments starting at the same position are excluded)
 #'
-#' @return the bed file with the number of reads overlapping the upstream and over regions for each read
+#' @return \code{bed} with columns Count.Upstream, Count.Over, Norm.Count.Upstream and Norm.Count.Over
 count.overlaps <- function(bed, min.size, max.size, excl.window = 1) {
   # bed <- tmp2
   upstream.ranges <- IRanges::IRanges(start = bed$Start - max.size * 2,
@@ -456,10 +542,12 @@ count.overlaps <- function(bed, min.size, max.size, excl.window = 1) {
   counted.over.overlaps <- GenomicRanges::countOverlaps(over.counting, for.counting)
   counted.upstream.overlaps <- GenomicRanges::countOverlaps(upstream.counting, for.counting)
 
+  # Densities per position: divide by the number of positions in each window (the over window
+  # [Start - min.size, Start - excl.window] has min.size - excl.window + 1 positions, not min.size - excl.window)
   data.out <- data.frame(Count.Upstream = counted.upstream.overlaps,
                          Count.Over = counted.over.overlaps,
-                         Norm.Count.Upstream = counted.upstream.overlaps / (max.size),
-                         Norm.Count.Over = counted.over.overlaps / (min.size - excl.window))
+                         Norm.Count.Upstream = counted.upstream.overlaps / IRanges::width(upstream.ranges),
+                         Norm.Count.Over = counted.over.overlaps / IRanges::width(overlap.ranges))
   data.out <- cbind(bed, data.out)
   return(data.out)
 }

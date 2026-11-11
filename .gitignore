@@ -50,3 +50,8 @@ rsconnect/
 .Rproj.user
 .Rdata
 .DS_Store
+
+# Local only, not versioned: Claude Code state, assistant instructions and the work plan
+.claude/
+CLAUDE.md
+TODO.md

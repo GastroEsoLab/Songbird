@@ -9,7 +9,7 @@ identify_subclones(
   assay = "copy",
   k = 30,
   res = "auto",
-  method = inv_manhattan,
+  method = NULL,
   min_size = 5,
   seed = 1234,
   min_readCount = 1e+05,
@@ -23,11 +23,14 @@ identify_subclones(
 
 \item{k}{number of nearest neighbors to use for clustering}
 
-\item{method}{the clustering method to use, default is inverse manhattan distance}
+\item{res}{Leiden resolution, or 'auto' to choose the resolution that maximises modularity}
+
+\item{method}{not used (the k-nearest-neighbour graph is built on Euclidean distances of the changepoint
+matrix); kept so that existing calls still work. Its old default, \code{inv_manhattan}, no longer exists.}
 
 \item{min_size}{minimum size of a subclone to be considered, default is 5 cells}
 
-\item{seed}{random seed for reproducibility}
+\item{seed}{random seed for reproducibility (calls \code{set.seed})}
 
 \item{min_readCount}{minimum read count for a cell to be considered, default is 1e5}
 

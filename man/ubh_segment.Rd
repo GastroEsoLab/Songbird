@@ -4,13 +4,14 @@
 \alias{ubh_segment}
 \title{ubh_segment}
 \usage{
-ubh_segment(values, use)
+ubh_segment(values)
 }
 \arguments{
-\item{values}{GC + Map corrected reads per bin}
-
-\item{use}{bins to use}
+\item{values}{GC- and mappability-corrected reads per bin; NA bins are skipped and bridged}
+}
+\value{
+the segmented (piecewise constant) values, one per bin
 }
 \description{
-ubh_segment
+Segments a cell's binned reads with the unbalanced Haar wavelet transform (package unbalhaar).
 }

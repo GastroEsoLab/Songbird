@@ -6,10 +6,15 @@
 \usage{
 leiden(graph, res, return_modularity = TRUE)
 }
-\value{
-_modularity (default = TRUE)
+\arguments{
+\item{graph}{an igraph graph}
 
-either modularity or the membership
+\item{res}{resolution parameter}
+
+\item{return_modularity}{TRUE returns the negative modularity (for minimisation); FALSE the membership}
+}
+\value{
+either the negative modularity or the membership
 }
 \description{
 leiden

@@ -5,33 +5,39 @@
 \title{process.cell}
 \usage{
 process.cell(
-  bam,
+  bam = NULL,
   genome,
   bedpe = NULL,
   bin.size = 5e+05,
   min_length = 50,
-  max_length = 1000,
-  tag_overlap = 9
+  max_length = NULL,
+  tag_overlap = 10,
+  dup_window = 0
 )
 }
 \arguments{
-\item{bam}{path to a bam file}
+\item{bam}{path to a bam file. If NULL, bin annotations are loaded from QDNAseq instead.}
 
 \item{genome}{genome assembly to use (e.g. hg38, hg19)}
 
-\item{bedpe}{path to the accompanying bedfile}
+\item{bedpe}{path to the accompanying bedpe file. If NULL, ploidy estimation is skipped.}
 
-\item{bin.size}{number of nucleotides per bin}
+\item{bin.size}{bin size in bp}
 
-\item{min_length}{minimum length for reads}
+\item{min_length}{minimum fragment length (bp) for ploidy estimation}
 
-\item{max_length}{maximum length for reads}
+\item{max_length}{maximum fragment length (bp) for ploidy estimation; NULL uses the cell's 99th percentile}
 
-\item{tag_overlap}{size of the read overlap created by a tagmentation event}
+\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends}
+
+\item{dup_window}{tolerance (bp) for shared starts and ends in \code{filter.bed}}
 }
 \value{
-corrected reads
+a data frame with one row per bin: QDNAseq annotations, corrected reads (\code{reads}), the
+  per-bin overlap counts and \code{est_ploidy} (from the bedpe), and the segmentation (\code{ubh_tx})
 }
 \description{
-process.cell
+Processes one cell: bins its reads (from the bam file, or from the bedpe fragments when no bam is given),
+estimates its ploidy from the bedpe file (\code{estimate.ploidy}) and segments the binned reads
+(\code{ubh_segment}). \code{process.batch} calls this for every cell and combines the results.
 }

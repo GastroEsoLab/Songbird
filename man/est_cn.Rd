@@ -4,20 +4,21 @@
 \alias{est_cn}
 \title{est_cn}
 \usage{
-est_cn(values, uniploid, sigma, return_cn = F)
+est_cn(values, rpcn, sigma, return_cn = F)
 }
 \arguments{
 \item{values}{numeric vector of segmented read counts to fit}
 
-\item{uniploid}{estimated ratio of reads per copy number}
+\item{rpcn}{reads per copy number (the value of one copy)}
 
 \item{sigma}{estimate of the noise within the bins}
 
-\item{return_cn}{boolean to return the final CN + LogProb, or to return the BIC}
+\item{return_cn}{TRUE returns the per-value log-likelihoods and copy numbers; FALSE their sum}
 }
 \value{
-either a list containing the CN and logProb of fit, or the BIC for tuning
+a list with \code{fit} (log-likelihood per value) and \code{states} (copy numbers) if
+  \code{return_cn}, otherwise the summed log-likelihood
 }
 \description{
-est_cn
+Rounds values to the nearest multiple of \code{rpcn} and scores the fit with a normal log-likelihood.
 }

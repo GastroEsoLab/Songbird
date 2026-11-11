@@ -9,10 +9,14 @@ load_cell(bamPath, binSize, genome)
 \arguments{
 \item{bamPath}{path to the bam file}
 
-\item{binSize}{size of the bins in # of nucleotides}
+\item{binSize}{size of the bins in bp}
 
 \item{genome}{genome to use for binning}
 }
+\value{
+a list with the filtered QDNAseq read counts (\code{reads}) and the corrected copy numbers
+  (\code{reads.cor})
+}
 \description{
-load_cell
+Bins the reads of one bam file with QDNAseq and corrects them for GC content and mappability.
 }

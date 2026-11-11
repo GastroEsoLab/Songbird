@@ -3,17 +3,17 @@
 #' @param sbird_sce songbird object
 #' @param assay the assay to use for clustering
 #' @param k number of nearest neighbors to use for clustering
-#' @param method the clustering method to use, default is inverse manhattan distance
+#' @param res Leiden resolution, or 'auto' to choose the resolution that maximises modularity
+#' @param method not used (the k-nearest-neighbour graph is built on Euclidean distances of the changepoint
+#'   matrix); kept so that existing calls still work. Its old default, \code{inv_manhattan}, no longer exists.
 #' @param min_size minimum size of a subclone to be considered, default is 5 cells
-#' @param seed random seed for reproducibility
+#' @param seed random seed for reproducibility (calls \code{set.seed})
 #' @param min_readCount minimum read count for a cell to be considered, default is 1e5
 #' @param column_name the column name to store the subclone information in, default is 'subclone'
 #'
 #' @return A SingleCellExperiment object with clonal membership
 #' @export
-#'
-#' @examples
-identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', method = inv_manhattan, min_size = 5, seed = 1234, min_readCount = 1e5, column_name = 'subclone'){
+identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', method = NULL, min_size = 5, seed = 1234, min_readCount = 1e5, column_name = 'subclone'){
   set.seed(seed)
   # Cluster the cells using the changepoint matrix and sce
 
@@ -54,6 +54,7 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
 #' @param matrix the inputted matrix to identify changepoints from
 #' @param bin_mask bins to use
 #' @param cell_mask cells to use
+#' @param window number of neighbouring bins on each side added to every selected changepoint bin
 #'
 #' @return a matrix of changepoints
 generate_changepoint_matrix <- function(matrix, bin_mask, cell_mask, window = 2){
@@ -96,11 +97,11 @@ convert_mtxlong <- function(mtx){
 
 #' leiden
 #'
-#' @param graph
-#' @param res
-#' @return_modularity (default = TRUE)
+#' @param graph an igraph graph
+#' @param res resolution parameter
+#' @param return_modularity TRUE returns the negative modularity (for minimisation); FALSE the membership
 #'
-#' @return either modularity or the membership
+#' @return either the negative modularity or the membership
 leiden <- function(graph, res, return_modularity = TRUE){
   # Run the Leiden algorithm
   clustering <- igraph::cluster_leiden(graph, resolution = res,

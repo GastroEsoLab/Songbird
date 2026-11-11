@@ -1,0 +1,270 @@
+# Songbird NEWS
+
+Changelog of the Songbird R package, newest version first.
+
+There was no changelog before 2026-11-11. The entries up to that date were reconstructed from the git history: commit messages, the tags `release`, `1.1.0`, `1.2.0` and `1.3.0`, and the code differences between tags.
+
+**Version numbers.** The `Version` field in `DESCRIPTION` stayed at 1.0.0 throughout; the versions below are git tags. From now on, every change set bumps `DESCRIPTION` and adds an entry here.
+
+**Branches:**
+- `master` carries 1.2.0 and 1.3.0.
+- `overlap_hmm` (this branch, from 2026-11-11) was started from 1.3.0. It is where the fix plan from the 2026-11 code review is implemented; planned work is tracked in a local `TODO.md`, which is not in the repository.
+- `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
+- `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
+
+# Songbird 1.3.1 (branch `overlap_hmm`, Phase 0 of the 2026-11 fix plan)
+
+Bug fixes. No argument of an existing function changed. `process.cell()` and `get_peak()` are now exported: their 1.3.0 source already carried `@export`, but the 1.3.0 NAMESPACE had not been regenerated. The NAMESPACE also gains `importFrom(stats, ...)` lines. Results change; see "Effect on results". `R CMD check`: 0 errors, 0 warnings, 1 note (already present in 1.3.0: the QDNAseq annotation packages are loaded by name). The TODO numbers refer to `TODO.md` (a local file, not in the repository), and the review IDs to the 2026-11 code review.
+
+## Fixes
+
+- `filter.bed()`:
+  - It no longer returns zero rows when a cell has no duplicates (TODO 0.1).
+  - Positions are compared only within a chromosome (TODO 0.3).
+  - Every fragment is compared with all others of the same chromosome and orientation, once in start order and once in end order. 1.3.0 compared only neighbours in start order and ignored orientation (TODO 0.2).
+  - Fragments of opposite orientation that share a site are kept again, as in 1.1.0. Same-orientation shared sites are artefacts, 3–10 times more frequent than opposite-orientation ones.
+  - In a 60-cell check, the 1.3.0 rule left 2–9% of the same-orientation artefact pairs and removed the genuine opposite-orientation pairs. Within the bins used for ploidy the two effects cancel: r is within 0.2% of the new rule.
+  - `dup_window` (tolerance) works as before, within an orientation.
+- `estimate.ploidy()`: the trimming keeps fragments whose overlap count is *at most* the 99th percentile; it was *below*. At most the top 1% is now dropped. Cells whose 99th percentile was 1 kept only fragments without overlaps and got `est_ploidy` = NaN: 12 of 290 cells with ≥ 10⁵ reads in the 2026-11 baseline (TODO 0.3b).
+- `count.overlaps()`: densities are divided by the number of positions in each window. The over window has 50 positions; it was divided by 49. The upstream window has `max + 1`; it was divided by `max`. This made r about 2% too high, e.g. 2.04 for a diploid synthetic cell (TODO 0.3c).
+- `detect_wgd()`:
+  - It returns FALSE, not NA, for cells without a finite estimate. Such cells previously got `wgd` = NA and `corr.ploidy` = NA in clusters where WGD was called (TODO 0.3b).
+  - The k-means start is fixed (lower and upper quartile), so the result no longer depends on the random number generator (TODO 0.7).
+- `fitMeans()` (review M7, TODO 0.7):
+  - The random null (uniform between the 10th and 90th percentiles) is replaced by evenly spaced quantiles of the same distribution.
+  - Its sum over the mid-range bins is replaced by its expected value.
+  - `copy` no longer depends on the random seed or on `n_cpu`. On the hTERT-1 G1 cells of the baseline, the new null gives the same calls as the random one.
+- `process.batch()`:
+  - passes `max_length` to `process.cell()`; it was silently ignored (review I1, TODO 0.4);
+  - stops when bams and bedpes differ in number, or when their names do not match (review M8, TODO 0.8).
+- `plot_heatmap()`: `bin_attribs` without names no longer fails (a typo, `names(bin_anno)`).
+- `identify_subclones()`: the unused argument `method` now defaults to NULL. Its old default, `inv_manhattan`, no longer existed.
+
+## Package and documentation
+
+- `DESCRIPTION`: `Biobase`, `methods` and `utils` added to Imports (review M12); `matrixStats` removed from Imports (unused); `testthat` and `withr` to Suggests; testthat edition 3.
+- `R/globals.R`: declares the data.table column names and imports the `stats` functions used (R CMD check).
+- `tests/testthat/` (TODO S4): synthetic tests with a fragment simulator of known copy number, ported from the 2026-11 review, with at least one test per fix. No real data.
+- roxygen documentation corrected (review M9), and `man/` regenerated with roxygen2 7.3.2:
+  - Pages removed for functions that no longer exist: `count.doublets`, `gauss_kernel`, `inv_manhattan`, `inv_wasserstein`.
+  - New pages: `check_bam_bedpe_pairs`, `get_peak`.
+  - `process.cell()` (now with a description) and `get_peak()` are exported, as their `@export` tags intended.
+- `README.md` (review M10):
+  - the real preprocessing scripts are named;
+  - the bedpe pattern now matches `.bedpe.gz`;
+  - `dup_window` is documented, and `focal_amps` (removed in 1.3.0) is gone;
+  - notes added for `max_length` and for the `method` argument of `identify_subclones()`.
+
+## Effect on results
+
+Measured on the 300 cells of run 139566A with the README default path, against the 1.3.0 baseline. Details are in the Stage 2 report.
+
+- `est_ploidy`:
+  - No NaN for cells with ≥ 10⁵ reads (was 12 of 290).
+  - Per cell 2–9% lower, mostly from the window normalisation and most at high ploidy:
+    - hTERT-1 G1: 1.96 → 1.93;
+    - two-cell hTERT wells 2+2 / 2+4 / 4+4: 3.27 / 4.81 / 6.27 → 3.15 / 4.49 / 5.71;
+    - HEK G1-like: 2.75 → 2.68.
+- WGD:
+  - In hTERT-1 the ratio of the two k-means centres fell from 1.89 to 1.74, below `detect_wgd()`'s 1.8 threshold, so no cell is flagged any more (was 14).
+  - G1 and G2 cells of a cluster now share one ploidy.
+  - More hTERT-1 G1 cells are called triploid (26 vs 14 of 72), and G2-like cells lose their 4-copy calls.
+- `copy` (median of the mean copy number over autosomal `use` bins):
+
+  | group | 1.3.0 | 1.3.1 |
+  |---|---|---|
+  | hTERT-1 G1 | 2.11 | 2.17 |
+  | hTERT-1 G2-like | 3.55 | 2.72 |
+  | hTERT-2 2+2 | 4.73 | 4.03 |
+  | hTERT-2 2+4 | 4.77 | 4.14 |
+  | hTERT-2 4+4 | 4.99 | 4.45 |
+  | HEK G1-like | 4.13 | 3.16 |
+
+  `copy` is now reproducible.
+
+## Known issues (not fixed here; both deferred to Phase 2, TODO 2.2 and 2.4)
+
+- `detect_wgd()` requires a fold change of 1.8–2.2 between its two groups. The window estimator compresses the G2/G1 ratio to about 1.75, so WGD is not detected in this run. In 1.3.0, the over-window normalisation error (fixed above) pushed it over the threshold in one hTERT-1 cluster. Phase 2 replaces the shared cluster ploidy with a per-cell estimate, so no interim change was made.
+- `fitMeans()` tunes the reads per copy within [peak/(m + 0.5), peak/(m − 0.5)], and the null term pushes it to the upper edge in some cells. Bins at the peak then read 1.5 copies and round down. In the baseline, 3 of 72 diploid hTERT-1 G1 cells were called haploid this way. A fix is to be chosen (TODO 0.5).
+- `ploidy_correction()` gives one ploidy to each cluster, and clusters mix G1 and G2 cells and two-cell wells. Phase 2 addresses this (TODO 0.6).
+
+# Songbird 1.3.0.9000 (development, branch `overlap_hmm`)
+
+Setup for Stage 2, 2026-11-11. No changes to package code; the R code is identical to 1.3.0.
+
+- `DESCRIPTION`: Version set to 1.3.0.9000. It still read 1.0.0 although the code was tagged 1.3.0.
+- Added `NEWS.md` (this file).
+- `CLAUDE.md` (project and assistant instructions, including the change workflow) and `TODO.md` (planned changes, mapped to the review issue IDs) are kept in the working folder only. They are listed in `.gitignore`, so they are not in the repository, and in `.Rbuildignore`.
+- `.gitignore` now also excludes `.claude/` (local Claude Code state).
+- Added `.gitattributes`: LF line endings for text files, and binary files marked.
+- `.Rbuildignore` now excludes `CLAUDE.md`, `TODO.md`, `.claude/` and `.gitattributes` from the built package.
+- Known issue found while mapping the review onto 1.3.0: `filter.bed()` returns zero rows when a cell has no duplicate starts or ends (`bed[-c(startDups, endDups), ]` with empty indices). This is TODO 0.1.
+- Known issues found in the 1.3.0 baseline run (TODO S5):
+  - `estimate.ploidy()` returns NaN for cells whose 99th percentile of per-fragment overlap counts is 1 (TODO 0.3b);
+  - `count.overlaps()` divides the 50-position over window by 49 (TODO 0.3c);
+  - `ploidy_correction()` shares one ploidy across clusters that mix G1 and G2 cells (TODO 0.6).
+
+# Songbird 1.3.0 (2026-07-06, `master`, tag `1.3.0`)
+
+"Commit for Resubmission". Not contained in `hmm_experimental`.
+
+## Input and ploidy estimation
+
+- `process.cell()` replaces `process.bam()`, `process.bedpe()` and `process.bam.bedpe()`. One function now handles bam and/or bedpe input:
+  - without a bam, bin annotations come from QDNAseq;
+  - without a bedpe, ploidy estimation is skipped.
+- `process.batch()` drops `focal_amps` and gains `dup_window = 0`. Genome `mm10` added.
+- `load.preprocess.bed()`:
+  - drops pairs whose mates map to the same strand (FF/RR);
+  - takes fragment coordinates from the two 5′ read ends;
+  - removes fragments with non-positive length after the Tn5 trim;
+  - gains a new argument `tolerance` (set from `dup_window`).
+- `filter.bed()` now treats as duplicates any consecutive fragments whose starts, or whose ends, differ by at most `tol` bp. Fragments are sorted by chromosome, start, end and orientation first. Orientation is no longer part of the key.
+- `count.overlaps()`:
+  - uses the background window `[Start − 2·max, Start − max]` (introduced in 1.2.0);
+  - gains `excl.window = 1`, the number of bp next to the reference excluded from the overlap window;
+  - the overlap window is normalised by `min.size − excl.window`.
+- `estimate.ploidy()`:
+  - drops fragments whose `OlapCount` is outside the 1–99% quantiles before summing. This replaces the bin-level focal-amplification filter.
+  - the low-coverage "hybrid" ratio branch is removed;
+  - cells with fewer than 100 fragments return NA columns;
+  - empty bins are now set to 0 (the former `is.na(counts) <- 0` was a no-op);
+  - bedpe-derived reads are rescaled to sum to 10,000.
+- Known issue carried over: `process.batch()` still does not pass `max_length` on.
+
+## Copy-number calling
+
+- `sanitize_ploidy()`: the candidate modal states are `round(0.75p)` to `round(1.5p)`. States that would mean whole-genome halving or doubling of the expected ploidy are excluded.
+- `fitMeans()`:
+  - returns NA for cells with more than 50% empty bins;
+  - takes the peak from `get_peak()` (density peak with median fallback, now using its own argument);
+  - excludes bins above the 90% quantile from the score;
+  - draws the null uniformly over the 10–90% quantiles.
+- `ploidy_correction()`: within each clone, WGD and non-WGD cells each get their own mean ploidy, instead of doubling the WGD cells.
+- `detect_wgd()` needs more than 2 cells, and the two cluster centres must differ by a factor of about 2 (|fold change − 2| < 0.2).
+- `copyCall()`: the per-cell noise is `sqrt(sum(x²))` of the residual matrix, instead of 0.9 × SD.
+- `ubh_segment()`: a single-bin segment takes the value of the preceding bin, not the following one.
+
+## Clustering
+
+- `clustering.R` simplified.
+- `inv_manhattan()` and `inv_wasserstein()` are no longer exported.
+
+# Songbird 1.2.0 (2026-04-03, `master`, tag `1.2.0`)
+
+"Updating CN Calling and Integer fitting to be more accurate". Not contained in `hmm_experimental`.
+
+- `count.overlaps()`: the background window moves from `[Start − max, Start − min − 1]` to `[Start − 2·max, Start − max]`, normalised by `max.size`.
+- `sanitize_ploidy()`: candidate modal states extended up to `round(1.75p)`.
+- `fitMeans()`:
+  - the null model is drawn uniformly between the minimum and maximum segment means;
+  - a Gaussian penalty is added for deviation of the fitted mean copy number from the expected ploidy.
+- New `get_peak()`. It is not yet used here, and it referenced an undefined variable; both were fixed in 1.3.0.
+- `ploidy_correction(callWGD = TRUE)`: WGD calling can be switched off.
+- New internal `poisson_nll()` (removed again in 1.3.0). `process.bam.bedpe()` gets an `@export` tag.
+
+# Songbird 1.1.0 (2026-01-30, tag `1.1.0`)
+
+Bedpe-only input.
+
+- `process.batch()`:
+  - accepts bedpe files without bams (`bams = NULL`), and stops if neither is given;
+  - the genome must be `hg38`, `hg19` or `hs1` (T2T; previously `chm13v2`).
+- `process.cell()` is split into three functions:
+  - `process.bam.bedpe()`: bam plus bedpe;
+  - `process.bam()`: bam only, with no ploidy estimate;
+  - `process.bedpe()`: bedpe only. Bin annotations come from QDNAseq and read counts per bin from the bedpe fragments, followed by QDNAseq filtering and GC/mappability correction.
+- The per-cell defaults now match `process.batch()`: `tag_overlap = 10` (was 9) and `focal_amps = TRUE` (was FALSE).
+- `estimate.ploidy()` reworked so that it accepts a QDNAseq bin annotation object.
+- Preprocessing (`preprocess_splitBams.sh`):
+  - the filter for MAPQ ≥ 30, proper pairs and no duplicate or supplementary reads (`-q 30 -f 3 -F 3072`) is applied before name sorting;
+  - BAM index files are removed at the end.
+- README: either bams or bedpes are required. The banner image is renamed to `banner.jpg`.
+
+# Songbird 1.0.0 (2025-12-22, tag `release`)
+
+First package release ("Preparation for first package release", plus function documentation and README).
+
+- **Workflow:**
+  1. `process.batch()`, which runs `process.cell()` per cell:
+     - QDNAseq read counts from the bam, with GC/mappability correction;
+     - unbalanced-Haar wavelet segmentation (`ubh_segment()`);
+     - ploidy estimation from the overlaps of bedpe fragments (`estimate.ploidy()`, `count.overlaps()`, `is.doublet()`).
+  2. `ploidy_correction()`: clone-level ploidy with whole-genome-doubling detection.
+  3. `copyCall()`: integer copy-number fit per cell (`fitMeans()`, `est_cn()`).
+  4. `identify_subclones()`.
+- **Exported functions:** `process.batch`, `ploidy_correction`, `copyCall`, `fitMeans`, `est_cn`, `identify_subclones`, `inv_manhattan`, `inv_wasserstein`, `plot_cell`, `plot_heatmap`.
+- **Genomes:** hg38, hg19, chm13v2.
+- BAM-to-bedpe preprocessing scripts in `bam_preprocessing/`.
+
+## Development before 1.0.0 (2025-02 to 2025-12, from commit messages)
+
+- **2025-02:** initial ploidy-estimation functions and segmentation scripts.
+- **2025-03:** first functional package; fix for segmentation blackout regions; plotting functions.
+- **2025-04:** genome flexibility; plotting and copy-number fixes.
+- **2025-05:**
+  - own clustering;
+  - refactoring;
+  - whole-genome-doubling fixes;
+  - simpler, faster segmentation and copy-number calling.
+- **2025-06:**
+  - removed ploidy correction, bin averaging and the wavelet optimisation of the segmentation;
+  - removed minimum SV-size estimates;
+  - documentation and R CMD check fixes;
+  - clustering and copy-number optimisation fixes.
+- **2025-07/08:** fitting on reads instead of segments tried (branch `fitReads`); copy-number calling and clustering consolidated.
+- **2025-10/11:**
+  - bed filtering reworked;
+  - ploidy estimation fixed;
+  - reads-per-copy optimiser;
+  - mappability filtering actually applied (2025-11-14);
+  - fix for single-bin segments;
+  - data.table rewrite and probabilistic copy-number assignment (pull requests #2 and #3, branch `dataTable`);
+  - preprocessing scripts added;
+  - fix for low-coverage cells whose segmentation fits the bin counts exactly;
+  - hg19 and T2T fixes; unified parameters.
+- **2025-12:**
+  - 99% cap on fragment length, against misalignments and slow runs;
+  - installation instructions;
+  - release preparation.
+
+# Songbird 1.1.0.9000 (side branch `hmm_experimental`, not merged into `master` or `overlap_hmm`)
+
+Experimental overlap-based HMM ploidy estimation, based on 1.1.0 (commits `80fa536` 2026-03-19 and `687c71b` 2026-03-24). It contains none of the 1.2.0 or 1.3.0 changes.
+
+## New functions
+
+- `hmm_ploidy()`: a Poisson hidden Markov model over bins. It runs on the overlap ("doublet") counts against the upstream background and returns a per-bin copy-number path and the cell ploidy.
+- `hmm_ploidy_joint()`: a joint HMM on overlap counts and read depth.
+- `ploidy_correction_hmm()` and `ploidy_correction_hmm_joint()`: cluster-level ploidy correction based on these HMMs.
+  - Selected with `process.batch(ploidy_method = "hmm")`.
+  - The choice is stored in `metadata(sce)$ploidy_method`.
+- `optimise_symmetric_x()` and `plot_background_decay()`: show how background density decays with distance from the fragment start, and choose the half-width of the symmetric window.
+- `plot_hmm_doublet()` and `plot_overlap_fit()`: diagnostic plots.
+
+## Changes
+
+- `process.batch()` gains these arguments:
+  - `ploidy_method = c("ratio", "hmm")`
+  - `background_method = c("original", "symmetric")`
+  - `symmetric_x = 25000`
+  - `background_exclusion = NULL`
+  - `near_start_exclusion = 0L`
+- `count.overlaps()` gains a `"symmetric"` background: ±`symmetric_x` around the fragment start, with the overlap zone removed. It also gains optional `background_exclusion` and `near_start_exclusion` regions.
+- `create_sce()` stores the per-cell overlap counts as assays (`Count.Over`, `Count.Upstream`, `Total.Window.Size`, `Bin.Reads`), and the QDNAseq bin annotations `bases` and `use` in `rowData`.
+- `detect_wgd()` returns "no WGD" when fewer than two distinct ploidies are available.
+- `copyCall()` and `create_sce_from_res()` always use at least one core.
+- Commented-out code removed from `clustering.R`.
+- `DESCRIPTION`: `S4Vectors` added to Imports; RoxygenNote 7.3.2.
+- New run scripts for the 139566A samples: `hTert-1_run.R`, `hTert-2_run.R`, `HEK_1_run.R`.
+
+## Known issues (Stage 1 code review, 2026-11-10/11)
+
+Details, tests and fix options are in `reviews/code_review.md` and `reviews/fix_plan.md`, under `~/Dropbox/DKFZ/Projects/2026-11-10_Songbird/`. How each issue maps onto 1.3.0 is listed in `TODO.md`.
+
+- **C1:** `hmm_ploidy_joint()` returns the middle copy-number state as the ploidy, whatever the data.
+- **C2:** the Baum–Welch step of `hmm_ploidy()` is computed in linear space, so rows become NaN when the signal is strong. On real data 62.7% of `hmm_cn` is NA.
+- **C3:** the candidate modal states in `sanitize_ploidy()` (`floor(p)` to `round(1.5p)`) let diploid cells be called haploid; 41% of hTERT-1 cells were.
+- **I1/I2:** `process.batch()` does not pass `max_length` on, and the bam + bedpe branch drops `background_exclusion`.
+- **Bin selection:** ploidy estimation uses only bins with mappability ≥ 90 (35% of autosomal bins).
+- **Bin length:** the effective bin length (L × bases × QDNAseq mappability) is about 13% too short for paired-end fragments.

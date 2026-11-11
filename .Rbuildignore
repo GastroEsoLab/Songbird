@@ -1,3 +1,7 @@
 ^.*\.Rproj$
 ^\.Rproj\.user$
 ^LICENSE\.md$
+^CLAUDE\.md$
+^TODO\.md$
+^\.claude$
+^\.gitattributes$

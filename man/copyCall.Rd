@@ -4,18 +4,17 @@
 \alias{copyCall}
 \title{copyCall}
 \usage{
-copyCall(sbird_sce, num_cores = NULL)
+copyCall(sbird_sce, n_cpu = NULL)
 }
 \arguments{
-\item{sbird_sce}{the songbird single cell experiment object - requires that 'segmented' and 'reads' assays are present}
+\item{sbird_sce}{the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}}
 
-\item{num_cores}{number of cores to use for parallel processing, default is all but one core}
-
-\item{tune_uniploid}{whether to tune the uniploid value for each bin, default is FALSE}
+\item{n_cpu}{number of cores for parallel processing; NULL uses all but one}
 }
 \value{
-songbird object with the copy number called for each bin
+the songbird object with the assay 'copy' and the per-cell noise estimate \code{bin_noise}
 }
 \description{
-copyCall
+Calls the copy number of every bin of every cell with \code{fitMeans}, using the cell's
+\code{corr.ploidy} to propose the modal copy number.
 }

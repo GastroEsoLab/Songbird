@@ -4,20 +4,29 @@
 \alias{count.overlaps}
 \title{count.overlaps}
 \usage{
-count.overlaps(bed, min.size = 50, max.size = 1000)
+count.overlaps(bed, min.size, max.size, excl.window = 1)
 }
 \arguments{
-\item{bed}{a data frame formatted as a bed file with read positions must be filtered by filter.bed}
+\item{bed}{a data.table of fragments (Chr, Start, End, Length), after \code{filter.bed}}
 
-\item{min.size}{minimum read length (default 50 nt)}
+\item{min.size}{minimum fragment length (bp); also the width of the over window}
 
-\item{max.size}{maximum read length (default 1000 nt)}
+\item{max.size}{maximum fragment length (bp); also the width of the upstream window}
 
-\item{tag.overlap}{largest length of the tagmentation read overlap (default 10 nt)}
+\item{excl.window}{the over window ends this many bp before the reference start (default 1: only
+fragments starting at the same position are excluded)}
 }
 \value{
-the bed file with the number of reads overlapping the upstream and over regions for each read
+\code{bed} with columns Count.Upstream, Count.Over, Norm.Count.Upstream and Norm.Count.Over
 }
 \description{
-count.overlaps
+For each fragment (the reference), counts the starts of other fragments with
+\code{min.size < Length < max.size} in two windows:
+\itemize{
+  \item over window \code{[Start - min.size, Start - excl.window]}: such a fragment covers the reference
+    start, so it comes from another copy;
+  \item upstream window \code{[Start - 2 max.size, Start - max.size]}: such a fragment ends before the
+    reference starts, so fragments of all copies, the reference's own included, can start there.
+}
+Densities are counts divided by the window widths (number of positions).
 }

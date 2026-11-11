@@ -1,0 +1,16 @@
+# Store text files with LF in the repository and check them out with LF on
+# every platform. eol=lf overrides core.autocrlf, so a Windows checkout of
+# this Dropbox-synced working tree no longer rewrites files to CRLF.
+* text=auto eol=lf
+
+# Binary files: never convert line endings or diff as text.
+*.jpg   binary
+*.jpeg  binary
+*.png   binary
+*.pdf   binary
+*.rds   binary
+*.rda   binary
+*.RData binary
+*.gz    binary
+*.bam   binary
+*.bai   binary

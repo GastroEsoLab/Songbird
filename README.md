@@ -14,9 +14,14 @@ remotes::install_github("GastroEsoLab/Songbird@main")
 
 ## Bedpe Generation
   - Requires [Sinto](https://timoast.github.io/sinto/basic_usage.html), [GNU Parallel](https://www.gnu.org/software/parallel/), [bedtools > 2.30.0](https://github.com/arq5x/bedtools2/releases/tag/v2.30.0), and [samtools > 1.16.1](https://github.com/samtools/samtools/releases/tag/1.16).
-  - The Script will create the individualBams subdirectory inside the output folder
+  - The scripts are in `bam_preprocessing/`. Both keep properly paired reads with MAPQ ≥ 30, remove duplicates (`samtools markdup -r`) and write one `<cell>.bam.bedpe.gz` per cell next to its bam.
+  - From one merged bam with cell barcodes (`preprocess_mergedBam.sh` splits it with sinto, using `CellIDGenerator.R`, into the `individualBams` subdirectory of the output folder):
 ```bash
-bash preprocess_sample.sh -b /mnt/data/HEK_Controls/DLPPLUS_Ladder/hTERT-1_139566A/alignment/all_cells_bulk_control.bam -o ~/htert-1/
+bash bam_preprocessing/preprocess_mergedBam.sh -b /path/to/all_cells.bam -o ~/htert-1/
+```
+  - From a folder of per-cell bams (note the trailing `/`; `-t` is a folder for temporary sort files):
+```bash
+bash bam_preprocessing/preprocess_splitBams.sh -b ~/htert-1/individualBams/ -t /tmp/
 ```
 
 ## Run Songbird
@@ -26,7 +31,7 @@ setwd('~/Songbird/')
 load_all()
 
 folder = '~/hTert-1/individualBams'
-bedpes <- list.files(folder, pattern = 'bedpe$', full.names = T)
+bedpes <- list.files(folder, pattern = 'bedpe(\\.gz)?$', full.names = T)
 bams <- list.files(folder, pattern = 'bam$', full.names = T)
 sbird_sce <- Songbird::process.batch(bams = bams, bedpes = bedpes, genome = 'hg38', n_cpu = 36)
 sbird_sce <- ploidy_correction(sbird_sce, min_reads = 50000)
@@ -49,14 +54,14 @@ Most of the impactful parameters are in the initial segmentation and ploidy esti
 
 - **process.batch**: Performs initial ploidy estimation and segmentation on samples
   - bams: `(Required if not providing bedpe)` List of bam files to perform CN calling
-  - genome: `(Required)` Genome version for the bams ('hg19', 'hg38', or 'hs1')
-  - bedpes: `(Required if not providing bam)` List of bedpe files generated from the bams. Bedpes and bams must be in the same order. Songbird can be run without bedpe files, but will not be able to use novel ploidy estimation algorithm.
+  - genome: `(Required)` Genome version for the bams ('hg19', 'hg38', 'hs1' or 'mm10')
+  - bedpes: `(Required if not providing bam)` List of bedpe files generated from the bams (`.bedpe` or `.bedpe.gz`). Bedpes and bams must be in the same order, and their names must match (`cell.bam` with `cell.bam.bedpe.gz`, `cell.bam.bedpe`, `cell.bedpe.gz` or `cell.bedpe`); otherwise `process.batch` stops. Songbird can be run without bedpe files, but will not be able to use novel ploidy estimation algorithm.
   - bin.size: `(Default: 500000)` Bin size in bp. Possible values depend on the available QDNAseq annotation objects, but are typically `1000, 5000, 10000, 15000, 30000, 100000, 500000, 1000000`
   - min_length: `(Default: 50)` Minimum fragment length for ploidy estimation. 50 seems to perform best for Illumina 150bp short read sequencing.
-  - max_length: `(Default: NULL)` Maximum fragment length for ploidy estimation. The default (99th percentile of fragment lengths) performs well for Illumina 150bp short read sequencing, but longer fragment length tools may need to specify a smaller value to ensure that the ploidy estimation is performed on a region with similar genome accessibility
+  - max_length: `(Default: NULL)` Maximum fragment length for ploidy estimation. The default (99th percentile of fragment lengths) performs well for Illumina 150bp short read sequencing, but longer fragment length tools may need to specify a smaller value to ensure that the ploidy estimation is performed on a region with similar genome accessibility. (Before 1.3.1 a value given here was ignored.)
   - tag_overlap: `(Default: 10)` Overlap between adjacent fragments from Tn5 tagmentation. Should only be 10 nt unless using a different transposase, or with trimmed sequencing data
   - n_cpu: `(Default: NULL)` Number of cores to split across. Defaults to all cpus which may cause memory issues with higher coverage samples
-  - focal_amps: (`Default: TRUE`) Whether your data may contain focal amplifications. Structural variants may cause many reads to start or end at the same coordinates, biasing the CN caller to higher states. Should only be set to false if you are confident that your data lacks any structural variants (ie diploid or immortalized cell lines).
+  - dup_window: `(Default: 0)` Fragments of the same orientation whose starts (or ends) differ by at most this many bp count as artefactual duplicates, and only one is kept. 0 removes exact shared starts and ends only.
 
 - **ploidy_correction**: Clusters cells to share information across noisy ploidy estimators & detect any perfect WGD
   - sbird_sce: `(Required)` Songbird object generated by _process.batch_
@@ -72,7 +77,7 @@ Most of the impactful parameters are in the initial segmentation and ploidy esti
   - assay: `(Default 'copy')` Which data to use for clustering. Options are `counts`, `reads`, `segmented`, `copy`
   - k: `(Default: 30)` Number of neighbors for building the graph prior to cluster detection.
   - res: `(Default: 'auto')` Resolution parameter for leiden clustering. `'auto'` will automatically tune to maximize modularity
-  - method: `(Default: inv_manhattan)` Which distance function to calculate. Can byo by providing a function object
+  - method: Not used; the neighbour graph is built on Euclidean distances of the changepoint matrix. Kept so that existing calls still work.
   - min_size: `(Default: 5)` Minimum cluster size. All cells in clusters smaller than this will be lumped into cluster 0
   - seed: (`Default: 1234)` For reproducibility. Pick your favorite number.
   - min_readCount: `(Default: 100000)` Minimum read count for breakpoint identification for clustering
@@ -103,8 +108,8 @@ Most of the impactful parameters are in the initial segmentation and ploidy esti
 ## Minimum Read Depth Requirements
 Songbird is able to accurately estimate the true ploidy of a cell up to hexaploid (CN 6). Depending on the cell's ploidy, the tool requires a minimum of 0.0025x (Diploid) to 0.01x (Pentaploid) coverage per cell to get an accurate copy number estimate. For a 150bp Illumina shortread sequencer, that corresponds to 50000 (Diploid) or 200000 (Pentaploid) reads per cell. 
 
-## CN Calling on non-tumor samples
-Cells with many highly amplified, small structural variants (<10kbp in size) can cause the ploidy estimator to overestimate. We filter for this by only using the middle 80th percentile of bins by overlap counting for ploidy estimation. However, if you are analyzing a healthy cell, or a cell line you know is absent of focal amplifications, you can turn off this filter by setting the `focal_amps` parameter in the `process.batch` function to `FALSE`. 
+## Focal amplifications
+Cells with many highly amplified, small structural variants (<10kbp in size) can cause the ploidy estimator to overestimate. We filter for this by leaving out the fragments whose overlap counts (overlap window plus background window) are above the cell's 99th percentile. This filter is always on (the `focal_amps` option was removed in 1.3.0).
 
 ## Use with long read sequencing
 In the paper we demonstrate accurate ploidy estimation on data sequenced with PacBio long read sequencing. In order to get a proper ploidy estimate we had to limit the longest fragments considered for ploidy estimation to 8kbp. Since Songbird compares the overlapping read density to upstream read density, an extremely long upstream window can cause the algorithm to consider regions with different genome availability for ploidy estimation. This causes inaccurate estimation.

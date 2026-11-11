@@ -4,18 +4,24 @@
 \alias{ploidy_correction}
 \title{ploidy_correction}
 \usage{
-ploidy_correction(sbird_sce, min_reads = 1e+05, k = 45)
+ploidy_correction(sbird_sce, min_reads = 1e+05, k = 45, callWGD = TRUE)
 }
 \arguments{
-\item{sbird_sce}{the songbird object after subclone calling}
+\item{sbird_sce}{the songbird object from \code{process.batch}}
 
-\item{min_reads}{minimum number of reads to use a cell's ploidy estimation for correction}
+\item{min_reads}{minimum number of reads for a cell's estimate to be used}
 
-\item{column}{the column in colData to use for subclone membership, default is 'subclone'}
+\item{k}{number of nearest neighbours for the clustering}
+
+\item{callWGD}{if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still used)}
 }
 \value{
-songbird object with corrected ploidy estimates
+the songbird object with \code{pc_groups}, \code{wgd} and \code{corr.ploidy} in colData
 }
 \description{
-ploidy_correction
+Clusters cells on their segmented profiles (\code{identify_subclones}, stored as \code{pc_groups}) and
+gives each cell the mean \code{est_ploidy} of the good cells in its cluster (finite estimate between 0 and
+10, more than \code{min_reads} reads; at least 11 needed). Within a cluster, \code{detect_wgd} can split
+off a group at about twice the ploidy; each group then gets its own mean. Cells without a finite estimate
+get the mean of the lower group.
 }

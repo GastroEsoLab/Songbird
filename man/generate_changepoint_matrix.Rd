@@ -4,7 +4,7 @@
 \alias{generate_changepoint_matrix}
 \title{generate_changepoint_matrix}
 \usage{
-generate_changepoint_matrix(matrix, bin_mask, cell_mask)
+generate_changepoint_matrix(matrix, bin_mask, cell_mask, window = 2)
 }
 \arguments{
 \item{matrix}{the inputted matrix to identify changepoints from}
@@ -12,6 +12,8 @@ generate_changepoint_matrix(matrix, bin_mask, cell_mask)
 \item{bin_mask}{bins to use}
 
 \item{cell_mask}{cells to use}
+
+\item{window}{number of neighbouring bins on each side added to every selected changepoint bin}
 }
 \value{
 a matrix of changepoints
