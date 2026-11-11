@@ -12,6 +12,56 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.5.0 (branch `overlap_hmm`, Phase 2 of the 2026-11 fix plan)
+
+The overlap HMM becomes the ploidy estimator, and copy calls take their scale from it. **Default results change** for runs made with `process.batch(overlap = TRUE)`. The 1.4.0 behaviour is still available with `ploidy_correction(method = "window")` and `copyCall(anchor = "peak")`.
+
+## New
+
+- `hmm_overlap()` (exported): a per-cell HMM on the all-pairs counts.
+  - Emission `C_b ~ Poisson(g · max((k − 1)/k, 0.01) · E_b)`, states 1–12.
+  - One transition matrix for all chromosomes, fitted by scaled Baum–Welch with a Dirichlet prior, so a state that is never visited cannot produce NaN.
+  - Viterbi decoding per chromosome.
+- `overlap_hmm()` (exported): runs the HMM on every cell over the autosomal `overlap_bin_set` bins. It adds:
+  - assay `hmm_cn`;
+  - colData `hmm_ploidy`, `hmm_frac_modal`, `hmm_bins`, `overlap_fragments`, `pooled_ploidy` and `ploidy_source`.
+
+## Changed
+
+- `ploidy_correction()` gains `method`, `expectation`, `g`, `states`, `min_fragments` and `n_cpu`. The default method is "overlap" when the overlap assays exist:
+  - `corr.ploidy` = the cell's own HMM ploidy;
+  - there is no clustering (`pc_groups` is not computed) and no `detect_wgd()`; `wgd` = NA;
+  - a G2 cell, or a cell after whole-genome doubling, reads about twice the ploidy instead of sharing its cluster's value;
+  - cells with fewer than `min_fragments` (3 × 10⁵) fragments in the HMM bins use the pooled ratio 1/(1 − r/g). The HMM's mean reads too high at low depth. On thinned real cells, the HMM beat the pooled ratio from about 2–3 × 10⁵ fragments for simple genomes and from about 5 × 10⁵ for strongly aneuploid ones;
+  - cells with fewer than `min_fragments_pooled` (10⁵) get no overlap-based ploidy (`ploidy_source` = "too_shallow", `corr.ploidy` = NA), so `copyCall` searches modal states 2–8 as before. Without this floor, near-empty wells (10–40 k fragments) got pooled ploidies of 13–423 and copy calls of 13–23.
+- `copyCall()` gains `anchor`, which defaults to "hmm" when `hmm_cn` exists.
+  - For cells whose ploidy came from the HMM, reads per copy = the median of segmented depth / `hmm_cn`, and copy = round(segmented / reads per copy).
+  - This replaces the search over modal states and the tuning of reads per copy, whose upper limit made some diploid cells haploid (TODO 0.5).
+  - The scale used is reported per cell in `copy_anchor`.
+- `fitMeans()` gains `cn_anchor`, which does the anchored calculation above.
+- Tests (synthetic):
+  - the HMM recovers known profiles, including 8 copies;
+  - g scaling, and bins without an expectation are skipped;
+  - per-cell ploidy, with the pooled ratio for shallow cells and no ploidy for very shallow ones;
+  - anchored copy calls, robust to a 5% wrong anchor;
+  - the choice of anchor per cell.
+
+## Effect on results
+
+Measured on the 300 cells of run 139566A with the README default path. The HMM is uncalibrated (g = 1). The `process.batch()` outputs are identical to 1.4.0.
+
+| group (expected) | `corr.ploidy` 1.4.0 → 1.5.0 | copy mean 1.4.0 → 1.5.0 | modal copy number, cells |
+|---|---|---|---|
+| hTERT-1 G1 (2) | 2.31 → **2.02** | 2.17 → **1.99** | modal 2: 44 → 70; modal 3: 26 → 2; modal 1: 2 → 0 |
+| hTERT-1 G2-like (~4) | 2.44 → **3.99** | 2.72 → **3.95** | modal 4: 0 → 21 of 23 |
+| two-cell wells 2+2 (4) | 4.01 → **3.99** | 4.03 → **3.97** | modal 4: 20 → 27 of 30 (the other 3 read 2; probably wells with only one cell) |
+| two-cell wells 2+4 (6) | 4.37 → 5.09 | 4.14 → 4.99 | compressed; calibration follows (Phase 3) |
+| two-cell wells 4+4 (8) | 4.37 → 7.26 | 4.45 → 7.06 | compressed; calibration follows (Phase 3) |
+| HEK G1-like (3.3–3.5) | 3.42 → **3.29** | 3.16 → 3.16 | modal 3: 24 of 28 |
+| HEK S/G2 | 3.45 → 5.39 | 3.23 → 5.39 | G2 cells are no longer averaged with G1 cells |
+
+The HMM ploidies reproduce the 2026-11 review's uncalibrated values (2.02 / 4.00 / 3.98 / 5.09 / 7.30 / 3.30) within 0.04.
+
 # Songbird 1.4.0 (branch `overlap_hmm`, Phase 1 of the 2026-11 fix plan)
 
 New all-pairs overlap counting, with an expected count taken from the run's own fragment starts. The change is additive: `est_ploidy`, `corr.ploidy` and `copy` are computed exactly as in 1.3.1. The new per-cell `overlap_ploidy` is reported next to them and is not yet used downstream; Phase 2 will use the counts in an overlap HMM.

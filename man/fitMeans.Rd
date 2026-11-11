@@ -4,7 +4,7 @@
 \alias{fitMeans}
 \title{fitMeans}
 \usage{
-fitMeans(means, use, sigma, expected_ploidy = NA)
+fitMeans(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL)
 }
 \arguments{
 \item{means}{numeric vector of segmented read counts to fit}
@@ -14,6 +14,11 @@ fitMeans(means, use, sigma, expected_ploidy = NA)
 \item{sigma}{estimate of the noise within the bins - calculated by the residual of the reads - segmented state}
 
 \item{expected_ploidy}{noisy estimator of true cell ploidy - NA results in testing all Cell Ploidies 2-8}
+
+\item{cn_anchor}{NULL, or a copy number per bin (e.g. the overlap HMM's \code{hmm_cn}) that sets the scale:
+reads per copy = the median of \code{means / cn_anchor} over bins with \code{cn_anchor >= 1}, and every
+bin's copy number is \code{round(means / reads per copy)}. This replaces the search over modal states and
+the tuning of reads per copy. It needs at least 10 such bins; otherwise the search is used.}
 }
 \value{
 The final CN state for each bin

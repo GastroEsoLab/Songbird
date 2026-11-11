@@ -4,17 +4,25 @@
 \alias{copyCall}
 \title{copyCall}
 \usage{
-copyCall(sbird_sce, n_cpu = NULL)
+copyCall(sbird_sce, n_cpu = NULL, anchor = NULL)
 }
 \arguments{
 \item{sbird_sce}{the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}}
 
 \item{n_cpu}{number of cores for parallel processing; NULL uses all but one}
+
+\item{anchor}{"hmm" or "peak"; NULL chooses "hmm" when the assay \code{hmm_cn} is present}
 }
 \value{
-the songbird object with the assay 'copy' and the per-cell noise estimate \code{bin_noise}
+the songbird object with the assay 'copy', the per-cell noise estimate \code{bin_noise} and the
+  scale used per cell, \code{copy_anchor} ("hmm" or "peak")
 }
 \description{
-Calls the copy number of every bin of every cell with \code{fitMeans}, using the cell's
-\code{corr.ploidy} to propose the modal copy number.
+Calls the copy number of every bin of every cell with \code{fitMeans} on the segmented read depth.
+}
+\details{
+With \code{anchor = "hmm"} (the default when the assay \code{hmm_cn} from \code{ploidy_correction(method =
+"overlap")} is present), cells whose ploidy came from the overlap HMM (\code{ploidy_source == "hmm"}) take their
+scale from it: reads per copy = the median of segmented / hmm_cn over the HMM bins. The other cells, and all
+cells with \code{anchor = "peak"}, use the search over modal states around \code{corr.ploidy} (1.4.0 and earlier).
 }

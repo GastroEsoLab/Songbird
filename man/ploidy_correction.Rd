@@ -4,24 +4,64 @@
 \alias{ploidy_correction}
 \title{ploidy_correction}
 \usage{
-ploidy_correction(sbird_sce, min_reads = 1e+05, k = 45, callWGD = TRUE)
+ploidy_correction(
+  sbird_sce,
+  min_reads = 1e+05,
+  k = 45,
+  callWGD = TRUE,
+  method = NULL,
+  expectation = "panel",
+  g = 1,
+  states = 1:12,
+  min_fragments = 3e+05,
+  min_fragments_pooled = 1e+05,
+  n_cpu = NULL
+)
 }
 \arguments{
 \item{sbird_sce}{the songbird object from \code{process.batch}}
 
-\item{min_reads}{minimum number of reads for a cell's estimate to be used}
+\item{min_reads}{("window") minimum number of reads for a cell's estimate to be used}
 
-\item{k}{number of nearest neighbours for the clustering}
+\item{k}{("window") number of nearest neighbours for the clustering}
 
-\item{callWGD}{if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still used)}
+\item{callWGD}{("window") if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still
+used)}
+
+\item{method}{"overlap" or "window"; NULL chooses "overlap" when the overlap assays are present}
+
+\item{expectation}{("overlap") 'panel' or 'mask' expected counts}
+
+\item{g}{("overlap") calibration factor; 1 = uncalibrated}
+
+\item{states}{("overlap") copy-number states of the HMM}
+
+\item{min_fragments}{("overlap") cells with fewer fragments in the HMM bins use the pooled ratio}
+
+\item{min_fragments_pooled}{("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)}
+
+\item{n_cpu}{("overlap") number of cores; NULL uses all but one}
 }
 \value{
-the songbird object with \code{pc_groups}, \code{wgd} and \code{corr.ploidy} in colData
+the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "window" adds
+  \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
+  \code{ploidy_source}, ...)
 }
 \description{
-Clusters cells on their segmented profiles (\code{identify_subclones}, stored as \code{pc_groups}) and
-gives each cell the mean \code{est_ploidy} of the good cells in its cluster (finite estimate between 0 and
-10, more than \code{min_reads} reads; at least 11 needed). Within a cluster, \code{detect_wgd} can split
-off a group at about twice the ploidy; each group then gets its own mean. Cells without a finite estimate
-get the mean of the lower group.
+Sets each cell's ploidy (\code{corr.ploidy}), which \code{copyCall} uses.
+}
+\details{
+\code{method = "overlap"} (the default when the overlap assays of \code{process.batch(overlap = TRUE)} are
+present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): the mean Viterbi copy
+number over the autosomal overlap bins. Cells with fewer than \code{min_fragments} fragments in those bins
+get the pooled ratio 1/(1 - r/g) instead, and cells with fewer than \code{min_fragments_pooled} get no
+ploidy (NA; \code{copyCall} then searches modal states 2-8). There is no clustering and no WGD test: a G2
+cell or a cell after whole-genome doubling simply reads about twice the ploidy. \code{wgd} is NA (not
+assessed).
+
+\code{method = "window"} (1.4.0 and earlier): clusters cells on their segmented profiles
+(\code{identify_subclones}, stored as \code{pc_groups}) and gives each cell the mean \code{est_ploidy} of the
+good cells in its cluster (finite estimate between 0 and 10, more than \code{min_reads} reads; at least 11
+needed). Within a cluster, \code{detect_wgd} can split off a group at about twice the ploidy; each group then
+gets its own mean. Cells without a finite estimate get the mean of the lower group.
 }

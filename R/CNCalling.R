@@ -141,13 +141,27 @@ get_peak <- function(vals){
 #' @param use logical vector indicating which bins are good to use
 #' @param sigma estimate of the noise within the bins - calculated by the residual of the reads - segmented state
 #' @param expected_ploidy noisy estimator of true cell ploidy - NA results in testing all Cell Ploidies 2-8
+#' @param cn_anchor NULL, or a copy number per bin (e.g. the overlap HMM's \code{hmm_cn}) that sets the scale:
+#'   reads per copy = the median of \code{means / cn_anchor} over bins with \code{cn_anchor >= 1}, and every
+#'   bin's copy number is \code{round(means / reads per copy)}. This replaces the search over modal states and
+#'   the tuning of reads per copy. It needs at least 10 such bins; otherwise the search is used.
 #'
 #' @return The final CN state for each bin
 #' @export
-fitMeans <- function(means, use, sigma, expected_ploidy = NA){
+fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
   # If more than half the bins are na (ie empty) return NAs
   if(sum(is.na(means))>(length(means)/2)){
     return(rep(NA, length(means)))
+  }
+  # Scale from an independent copy-number estimate (overlap HMM): no search
+  if(!is.null(cn_anchor)){
+    anchored <- is.finite(means) & (means > 1e-3) & is.finite(cn_anchor) & (cn_anchor >= 1)
+    if(sum(anchored) >= 10){
+      rpcn <- stats::median(means[anchored] / cn_anchor[anchored])
+      if(is.finite(rpcn) && rpcn > 0){
+        return(round(means / rpcn))
+      }
+    }
   }
   # If expected ploidy is not provided, assume a range of possible ploidies
   modeState <- sanitize_ploidy(expected_ploidy)
@@ -228,21 +242,58 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA){
 
 #' ploidy_correction
 #'
-#' Clusters cells on their segmented profiles (\code{identify_subclones}, stored as \code{pc_groups}) and
-#' gives each cell the mean \code{est_ploidy} of the good cells in its cluster (finite estimate between 0 and
-#' 10, more than \code{min_reads} reads; at least 11 needed). Within a cluster, \code{detect_wgd} can split
-#' off a group at about twice the ploidy; each group then gets its own mean. Cells without a finite estimate
-#' get the mean of the lower group.
+#' Sets each cell's ploidy (\code{corr.ploidy}), which \code{copyCall} uses.
+#'
+#' \code{method = "overlap"} (the default when the overlap assays of \code{process.batch(overlap = TRUE)} are
+#' present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): the mean Viterbi copy
+#' number over the autosomal overlap bins. Cells with fewer than \code{min_fragments} fragments in those bins
+#' get the pooled ratio 1/(1 - r/g) instead, and cells with fewer than \code{min_fragments_pooled} get no
+#' ploidy (NA; \code{copyCall} then searches modal states 2-8). There is no clustering and no WGD test: a G2
+#' cell or a cell after whole-genome doubling simply reads about twice the ploidy. \code{wgd} is NA (not
+#' assessed).
+#'
+#' \code{method = "window"} (1.4.0 and earlier): clusters cells on their segmented profiles
+#' (\code{identify_subclones}, stored as \code{pc_groups}) and gives each cell the mean \code{est_ploidy} of the
+#' good cells in its cluster (finite estimate between 0 and 10, more than \code{min_reads} reads; at least 11
+#' needed). Within a cluster, \code{detect_wgd} can split off a group at about twice the ploidy; each group then
+#' gets its own mean. Cells without a finite estimate get the mean of the lower group.
 #'
 #' @param sbird_sce the songbird object from \code{process.batch}
-#' @param min_reads minimum number of reads for a cell's estimate to be used
-#' @param k number of nearest neighbours for the clustering
-#' @param callWGD if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still used)
+#' @param min_reads ("window") minimum number of reads for a cell's estimate to be used
+#' @param k ("window") number of nearest neighbours for the clustering
+#' @param callWGD ("window") if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still
+#'   used)
+#' @param method "overlap" or "window"; NULL chooses "overlap" when the overlap assays are present
+#' @param expectation ("overlap") 'panel' or 'mask' expected counts
+#' @param g ("overlap") calibration factor; 1 = uncalibrated
+#' @param states ("overlap") copy-number states of the HMM
+#' @param min_fragments ("overlap") cells with fewer fragments in the HMM bins use the pooled ratio
+#' @param min_fragments_pooled ("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)
+#' @param n_cpu ("overlap") number of cores; NULL uses all but one
 #'
-#' @return the songbird object with \code{pc_groups}, \code{wgd} and \code{corr.ploidy} in colData
+#' @return the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "window" adds
+#'   \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
+#'   \code{ploidy_source}, ...)
 #' @export
-ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = TRUE){
-  # For each subclone average the ploidy_estimate
+ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = TRUE, method = NULL,
+                              expectation = 'panel', g = 1, states = 1:12, min_fragments = 3e5,
+                              min_fragments_pooled = 1e5, n_cpu = NULL){
+  if(is.null(method)){
+    method <- if('overlap_C' %in% SummarizedExperiment::assayNames(sbird_sce)) 'overlap' else 'window'
+  }
+  method <- match.arg(method, c('overlap', 'window'))
+  if(method == 'overlap'){
+    sbird_sce <- overlap_hmm(sbird_sce, expectation = expectation, g = g, states = states,
+                             min_fragments = min_fragments, min_fragments_pooled = min_fragments_pooled,
+                             n_cpu = n_cpu)
+    src <- sbird_sce$ploidy_source
+    sbird_sce$corr.ploidy <- ifelse(src %in% 'hmm', sbird_sce$hmm_ploidy,
+                                    ifelse(src %in% 'pooled_ratio', sbird_sce$pooled_ploidy, NA_real_))
+    sbird_sce$wgd <- NA
+    return(sbird_sce)
+  }
+
+  # method = "window": for each subclone average the ploidy_estimate
   sbird_sce <- identify_subclones(sbird_sce, assay = 'segmented', k = k, column_name = 'pc_groups')
   clonal_membership <- SingleCellExperiment::colData(sbird_sce)[['pc_groups']]
   subclones <- unique(clonal_membership)
@@ -313,18 +364,32 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 
 #' copyCall
 #'
-#' Calls the copy number of every bin of every cell with \code{fitMeans}, using the cell's
-#' \code{corr.ploidy} to propose the modal copy number.
+#' Calls the copy number of every bin of every cell with \code{fitMeans} on the segmented read depth.
+#'
+#' With \code{anchor = "hmm"} (the default when the assay \code{hmm_cn} from \code{ploidy_correction(method =
+#' "overlap")} is present), cells whose ploidy came from the overlap HMM (\code{ploidy_source == "hmm"}) take their
+#' scale from it: reads per copy = the median of segmented / hmm_cn over the HMM bins. The other cells, and all
+#' cells with \code{anchor = "peak"}, use the search over modal states around \code{corr.ploidy} (1.4.0 and earlier).
 #'
 #' @param sbird_sce the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}
 #' @param n_cpu number of cores for parallel processing; NULL uses all but one
+#' @param anchor "hmm" or "peak"; NULL chooses "hmm" when the assay \code{hmm_cn} is present
 #'
-#' @return the songbird object with the assay 'copy' and the per-cell noise estimate \code{bin_noise}
+#' @return the songbird object with the assay 'copy', the per-cell noise estimate \code{bin_noise} and the
+#'   scale used per cell, \code{copy_anchor} ("hmm" or "peak")
 #' @export
-copyCall <- function(sbird_sce, n_cpu = NULL){
+copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL){
   if(is.null(n_cpu)){
     n_cpu <- parallel::detectCores() - 1
   }
+  if(is.null(anchor)){
+    anchor <- if('hmm_cn' %in% SummarizedExperiment::assayNames(sbird_sce)) 'hmm' else 'peak'
+  }
+  anchor <- match.arg(anchor, c('hmm', 'peak'))
+  src <- SummarizedExperiment::colData(sbird_sce)$ploidy_source
+  if(is.null(src)) src <- rep(NA_character_, ncol(sbird_sce))
+  use_anchor <- (anchor == 'hmm') & (src %in% 'hmm')
+  hmm_cn <- if(any(use_anchor)) SummarizedExperiment::assay(sbird_sce, 'hmm_cn') else NULL
   # Fit means to produce the final copy matrix
   cn_matrix <- c()
   segmented_matrix <- SummarizedExperiment::assay(sbird_sce, 'segmented')
@@ -336,16 +401,15 @@ copyCall <- function(sbird_sce, n_cpu = NULL){
   sigmas[is.na(sigmas)] <- min(sigmas[sigmas > 0], na.rm = T)
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 
-  cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])}, mc.cores = n_cpu)
-  #cn_matrix <- lapply(1:ncol(segmented_matrix), function(i){fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])})
-  #for(i in 1:ncol(segmented_matrix)){
-  # print(i)
-  #  fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i])
-  #}
+  cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){
+    fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i],
+             cn_anchor = if(use_anchor[i]) hmm_cn[, i] else NULL)
+  }, mc.cores = n_cpu)
   cn_matrix <- do.call(cbind, cn_matrix)
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix
   sbird_sce$bin_noise <- sigmas
+  sbird_sce$copy_anchor <- ifelse(use_anchor, 'hmm', 'peak')
   return(sbird_sce)
 }
 
