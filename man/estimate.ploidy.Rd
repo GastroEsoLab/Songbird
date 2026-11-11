@@ -10,7 +10,8 @@ estimate.ploidy(
   min_length,
   max_length,
   tag_overlap,
-  dup_window = 0
+  dup_window = 0,
+  overlap_nse = NULL
 )
 }
 \arguments{
@@ -25,6 +26,9 @@ estimate.ploidy(
 \item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends}
 
 \item{dup_window}{tolerance (bp) for shared starts and ends in \code{filter.bed}}
+
+\item{overlap_nse}{NULL, or the near-start exclusion (bp) for all-pairs overlap counting; if given, the
+all-pairs counts and start tiles are attached as attribute "overlap" (see \code{process.cell})}
 }
 \value{
 \code{bin_data} as a data frame, with per-bin counts (Bin.Reads, Count.Over, Count.Upstream,

@@ -391,6 +391,21 @@ create_sce <- function(res){
   SummarizedExperiment::rowData(sbird_sce)$gc <- res[[1]]$gc
   SummarizedExperiment::rowData(sbird_sce)$mappability <- res[[1]]$mappability
   SummarizedExperiment::rowData(sbird_sce)$euchromatin <- res[[1]]$euchromatin
+
+  # All-pairs overlap counts and expectations (process.batch with overlap = TRUE)
+  overlap_cols <- c('overlap_N', 'overlap_C', 'overlap_E_panel', 'overlap_E_mask')
+  if(all(vapply(res, function(x) all(overlap_cols %in% names(x)), logical(1)))){
+    for(a in overlap_cols){
+      SummarizedExperiment::assay(sbird_sce, a, withDimnames = FALSE) <- t(reads_to_matrix(res, a))
+    }
+    b <- res[[1]]
+    bin_set <- (b$bases >= 90) & (b$mappability >= 50) & (b$use | b$mappability >= 80)
+    SummarizedExperiment::rowData(sbird_sce)$overlap_bin_set <- bin_set %in% TRUE
+    sbird_sce$overlap_max_length <- sapply(res, function(x) {
+      v <- attr(x, 'overlap')$max_length
+      if(is.null(v)) NA_real_ else v
+    })
+  }
   return(sbird_sce)
 }
 

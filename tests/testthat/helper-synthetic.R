@@ -7,15 +7,28 @@
 # - each fragment is sequenced with probability `s`; copies are independent.
 # Fragments from different copies overlap at random; fragments from the same copy never do.
 
-sim_copy <- function(from, to, s, mu_gap = 250, sdlog = 0.5) {
+# `weight`: optional function of the fragment start giving a relative capture probability (<= 1), shared by
+# all copies and cells: an uneven start density inside bins (accessibility, mappability).
+sim_copy <- function(from, to, s, mu_gap = 250, sdlog = 0.5, weight = NULL) {
   meanlog <- log(mu_gap) - sdlog^2 / 2
   n <- ceiling((to - from) / mu_gap * 1.3) + 100
   cuts <- from + cumsum(pmax(1, round(stats::rlnorm(n, meanlog, sdlog))))
   cuts <- cuts[cuts < to]
   st <- cuts[-length(cuts)]
   en <- cuts[-1] + 9
-  keep <- stats::runif(length(st)) < s
+  p <- if (is.null(weight)) s else s * weight(st)
+  keep <- stats::runif(length(st)) < p
   data.table::data.table(Start = as.integer(st[keep]), End = as.integer(en[keep]))
+}
+
+# Fragments of a simulated cell as load.preprocess.bed() would return them (End trimmed by tag_overlap),
+# reduced to the all-pairs fragment set with the cell's 99th-percentile length cap.
+sim_overlap_fragments <- function(cn, seed, chr_len = 5e6, s = 0.8, nse = 10L, ...) {
+  fr <- sim_cell(cn_profile(cn = cn, chr_len = chr_len), s = s, seed = seed, ...)
+  bed <- data.table::data.table(Chr = fr$Chr, Start = fr$Start, End = fr$End - 10L)
+  bed[, Length := End - Start]
+  ml <- min(max(bed$Length), stats::quantile(bed$Length, .99))
+  overlap_fragments(bed, ml, nse)
 }
 
 # Copy-number profile: one row per segment (chromosome number, from, to, copy number).

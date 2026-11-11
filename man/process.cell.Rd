@@ -12,7 +12,8 @@ process.cell(
   min_length = 50,
   max_length = NULL,
   tag_overlap = 10,
-  dup_window = 0
+  dup_window = 0,
+  overlap_nse = NULL
 )
 }
 \arguments{
@@ -31,6 +32,11 @@ process.cell(
 \item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends}
 
 \item{dup_window}{tolerance (bp) for shared starts and ends in \code{filter.bed}}
+
+\item{overlap_nse}{NULL, or the near-start exclusion (bp) for all-pairs overlap counting. If given, the
+result carries an attribute "overlap": a list with the per-bin all-pairs counts (\code{pairs}), the
+fragment starts per 50 bp tile (\code{tiles}) and the length cap used (\code{max_length}). The expected
+counts need the other cells of the run and are added by \code{process.batch}.}
 }
 \value{
 a data frame with one row per bin: QDNAseq annotations, corrected reads (\code{reads}), the

@@ -13,7 +13,10 @@ process.batch(
   max_length = NULL,
   tag_overlap = 10,
   n_cpu = NULL,
-  dup_window = 0
+  dup_window = 0,
+  overlap = TRUE,
+  near_start_exclusion = 10,
+  expectation = c("panel", "mask")
 )
 }
 \arguments{
@@ -38,13 +41,40 @@ names must match: \code{cell.bam} pairs with \code{cell.bam.bedpe.gz}, \code{cel
 
 \item{dup_window}{starts (or ends) that differ by at most this many bp count as shared when removing
 artefactual duplicates (\code{filter.bed}); 0 = identical positions only}
+
+\item{overlap}{if TRUE (and bedpes are given), also count all-pairs overlaps per bin and their expected
+values from the run's pooled fragment starts (see Details). FALSE reproduces 1.3.1.}
+
+\item{near_start_exclusion}{overlapping fragments that start within this many bp of each other are not
+counted (all-pairs counting only)}
+
+\item{expectation}{'panel' or 'mask': which expectation gives \code{overlap_ploidy}}
 }
 \value{
 a SingleCellExperiment ("songbird object") with assays counts, reads and segmented, and the
-  per-cell ploidy estimate in \code{est_ploidy}
+  per-cell ploidy estimate in \code{est_ploidy}. With \code{overlap = TRUE} also:
+  \itemize{
+    \item assays \code{overlap_N} (references per bin), \code{overlap_C} (all-pairs overlap count),
+      \code{overlap_E_panel} and \code{overlap_E_mask} (expected counts without the factor (k - 1)/k);
+    \item rowData \code{overlap_bin_set}: bins used for the overlap ratio (bases >= 90, mappability >= 50,
+      and QDNAseq use or mappability >= 80);
+    \item colData \code{overlap_r_panel}, \code{overlap_r_mask} (sum C / sum E over the autosomal bin set),
+      \code{overlap_ploidy} (1/(1 - r), pooled and uncalibrated) and \code{overlap_max_length}.
+  }
 }
 \description{
 Processes every cell of a run with \code{process.cell}: bins the reads (from the bam files, or from the
 QDNAseq bin annotations when only bedpe files are given), estimates each cell's ploidy from its bedpe
 file, segments the binned reads, and collects the cells in one SingleCellExperiment.
+}
+\details{
+With \code{overlap = TRUE} the run is read twice. The first pass processes the cells in chunks of
+  2 x \code{n_cpu}. Each cell returns, next to its bins, its all-pairs counts and its fragment starts per
+  50 bp tile, and the starts are added to a run-level pool. The second pass re-reads each bedpe and
+  computes the expected counts from the pool without the cell's own starts. The pool holds one integer per
+  50 bp of the genome (about 250 MB for hg38). The expectations need at least 2 cells and no minimum depth.
+  The panel is unbiased with any number of other cells, as long as the cells share the same start density
+  (genome, protocol, read filters). Each cell's precision is set by its own fragment count. The mask is
+  uniform over tiles with starts of other cells. In deep runs it does not follow an uneven start density
+  within bins, so the panel is the default.
 }

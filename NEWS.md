@@ -12,6 +12,54 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.4.0 (branch `overlap_hmm`, Phase 1 of the 2026-11 fix plan)
+
+New all-pairs overlap counting, with an expected count taken from the run's own fragment starts. The change is additive: `est_ploidy`, `corr.ploidy` and `copy` are computed exactly as in 1.3.1. The new per-cell `overlap_ploidy` is reported next to them and is not yet used downstream; Phase 2 will use the counts in an overlap HMM.
+
+## New
+
+- `process.batch()` gains three arguments:
+  - `overlap = TRUE`: count all-pairs overlaps and their expectations; FALSE gives the 1.3.1 output;
+  - `near_start_exclusion = 10`;
+  - `expectation = c("panel", "mask")`.
+- **All-pairs counts** (`count_fragment_pairs()`). For every fragment (nse + 1 < length < the cell's length cap), C counts the other fragments that cover its start and start more than `near_start_exclusion` bp before it. Fragments of one molecule never overlap, so per bin the count is (k − 1)/k times its expectation. Unlike the window count of `estimate.ploidy()`, every covering fragment counts, whatever its length.
+- **Expected counts from the run** (`expected_pairs()`):
+  - E = Σ over pairs [Π(x − nse − 1) − Π(x − L_T)] / Z_b, with Π the cumulative start density on 50 bp tiles, taken from the run's other cells (the cell itself is left out);
+  - `panel`: the pooled starts of the other cells;
+  - `mask`: uniform over the tiles where the other cells have starts (the data-driven mappable length);
+  - either replaces the QDNAseq length × bases × mappability expectation, which is about 13% short for these fragments.
+- **Two passes.** `process.batch()` now reads the run twice. The first pass (in chunks of 2 × `n_cpu` cells) also returns each cell's all-pairs counts and its starts per tile, which are pooled; the pool takes about 250 MB for hg38. The second pass re-reads each bedpe to compute E.
+- **New outputs:**
+  - assays `overlap_N`, `overlap_C`, `overlap_E_panel`, `overlap_E_mask`;
+  - `rowData` `overlap_bin_set`: bases ≥ 90, mappability ≥ 50, and QDNAseq `use` or mappability ≥ 80; 88% of hg38 autosomal 500 kb bins, against 35% for `est_ploidy`;
+  - colData `overlap_r_panel`, `overlap_r_mask` (ΣC/ΣE over the autosomal bin set), `overlap_ploidy` (1/(1 − r) with the chosen expectation; pooled, uncalibrated) and `overlap_max_length`.
+- `process.cell()` and `estimate.ploidy()` gain `overlap_nse` (NULL by default). If it is set, the counts and start tiles are attached as attribute "overlap".
+- Tests (synthetic):
+  - exact pair counts on hand-built fragments;
+  - the pool with the cell left out;
+  - simulated cells with 2, 3, 4, 6 and 8 copies, read as 2.01 / 3.00 / 4.01 / 6.01 / 7.99 with both expectations;
+  - with an uneven start density inside bins, the panel stays at 2.00–8.03, while the mask fails.
+
+## Not changed
+
+- `est_ploidy`, `ploidy_correction()`, `copyCall()` and their outputs. On the 300 cells of run 139566A, these were identical to 1.3.1 in every cell.
+
+## Effect on results and runtime
+
+- **New `overlap_ploidy`** (panel, pooled, uncalibrated), median per group:
+
+  | group | `overlap_ploidy` | old `est_ploidy` |
+  |---|---|---|
+  | hTERT-1 G1 cells | 2.08 | 1.93 |
+  | hTERT-1 G2-like cells | 3.75 | 3.36 |
+  | two-cell hTERT wells 2+2 | 3.73 | 3.15 |
+  | two-cell hTERT wells 2+4 | 5.20 | 4.49 |
+  | two-cell hTERT wells 4+4 | 7.24 | 5.71 |
+  | HEK G1-like | 3.51 | 2.68 |
+
+  These reproduce the 2026-11 review's values within 0.02. Calibration and the per-bin HMM follow in later phases.
+- **Runtime:** `process.batch()` takes about 2× as long as in 1.3.1, because of the second read of each bedpe (29 vs 14 min for these 300 cells on 40 cores). `overlap = FALSE` restores the 1.3.1 runtime.
+
 # Songbird 1.3.1 (branch `overlap_hmm`, Phase 0 of the 2026-11 fix plan)
 
 Bug fixes. No argument of an existing function changed. `process.cell()` and `get_peak()` are now exported: their 1.3.0 source already carried `@export`, but the 1.3.0 NAMESPACE had not been regenerated. The NAMESPACE also gains `importFrom(stats, ...)` lines. Results change; see "Effect on results". `R CMD check`: 0 errors, 0 warnings, 1 note (already present in 1.3.0: the QDNAseq annotation packages are loaded by name). The TODO numbers refer to `TODO.md` (a local file, not in the repository), and the review IDs to the 2026-11 code review.

@@ -17,11 +17,36 @@
 #' @param n_cpu number of CPUs for parallel processing; NULL uses all but one
 #' @param dup_window starts (or ends) that differ by at most this many bp count as shared when removing
 #'   artefactual duplicates (\code{filter.bed}); 0 = identical positions only
+#' @param overlap if TRUE (and bedpes are given), also count all-pairs overlaps per bin and their expected
+#'   values from the run's pooled fragment starts (see Details). FALSE reproduces 1.3.1.
+#' @param near_start_exclusion overlapping fragments that start within this many bp of each other are not
+#'   counted (all-pairs counting only)
+#' @param expectation 'panel' or 'mask': which expectation gives \code{overlap_ploidy}
+#'
+#' @details With \code{overlap = TRUE} the run is read twice. The first pass processes the cells in chunks of
+#'   2 x \code{n_cpu}. Each cell returns, next to its bins, its all-pairs counts and its fragment starts per
+#'   50 bp tile, and the starts are added to a run-level pool. The second pass re-reads each bedpe and
+#'   computes the expected counts from the pool without the cell's own starts. The pool holds one integer per
+#'   50 bp of the genome (about 250 MB for hg38). The expectations need at least 2 cells and no minimum depth.
+#'   The panel is unbiased with any number of other cells, as long as the cells share the same start density
+#'   (genome, protocol, read filters). Each cell's precision is set by its own fragment count. The mask is
+#'   uniform over tiles with starts of other cells. In deep runs it does not follow an uneven start density
+#'   within bins, so the panel is the default.
 #'
 #' @return a SingleCellExperiment ("songbird object") with assays counts, reads and segmented, and the
-#'   per-cell ploidy estimate in \code{est_ploidy}
+#'   per-cell ploidy estimate in \code{est_ploidy}. With \code{overlap = TRUE} also:
+#'   \itemize{
+#'     \item assays \code{overlap_N} (references per bin), \code{overlap_C} (all-pairs overlap count),
+#'       \code{overlap_E_panel} and \code{overlap_E_mask} (expected counts without the factor (k - 1)/k);
+#'     \item rowData \code{overlap_bin_set}: bins used for the overlap ratio (bases >= 90, mappability >= 50,
+#'       and QDNAseq use or mappability >= 80);
+#'     \item colData \code{overlap_r_panel}, \code{overlap_r_mask} (sum C / sum E over the autosomal bin set),
+#'       \code{overlap_ploidy} (1/(1 - r), pooled and uncalibrated) and \code{overlap_max_length}.
+#'   }
 #' @export
-process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, dup_window = 0){
+process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, dup_window = 0,
+                          overlap = TRUE, near_start_exclusion = 10, expectation = c('panel', 'mask')){
+  expectation <- match.arg(expectation)
   if(is.null(n_cpu)){
     n_cpu <- parallel::detectCores() - 1
   }
@@ -34,20 +59,52 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
     stop('Genome must be one of hg38, hg19, hs1 or mm10')
   }
   check_bam_bedpe_pairs(bams, bedpes)
+  overlap <- isTRUE(overlap) && !is.null(bedpes)
+  if(overlap && bin.size %% TILE_BP != 0){
+    stop('bin.size must be a multiple of ', TILE_BP, ' bp for overlap counting')
+  }
 
+  # First pass, in chunks: per cell bins, ploidy estimate, segmentation, and (overlap = TRUE) all-pairs
+  # counts and start tiles. Start tiles go into the run-level pool and are then dropped.
   n_files <- max(length(bams), length(bedpes))
-  res <- parallel::mclapply(1:n_files, function(i)
-    process.cell(bam = bams[i],
-                 genome = genome,
-                 bedpe = bedpes[i],
-                 bin.size = bin.size,
-                 min_length = min_length,
-                 max_length = max_length,
-                 tag_overlap = tag_overlap,
-                 dup_window = dup_window),
-    mc.cores = n_cpu)
+  res <- vector('list', n_files)
+  pool <- new_start_pool()
+  chunks <- split(seq_len(n_files), ceiling(seq_len(n_files) / max(1, 2 * n_cpu)))
+  for(chunk in chunks){
+    out <- parallel::mclapply(chunk, function(i)
+      process.cell(bam = bams[i],
+                   genome = genome,
+                   bedpe = bedpes[i],
+                   bin.size = bin.size,
+                   min_length = min_length,
+                   max_length = max_length,
+                   tag_overlap = tag_overlap,
+                   dup_window = dup_window,
+                   overlap_nse = if(overlap) near_start_exclusion else NULL),
+      mc.cores = n_cpu)
+    for(j in seq_along(chunk)){
+      ov <- attr(out[[j]], 'overlap')
+      if(!is.null(ov)){
+        pool_add(pool, ov$tiles)
+        ov$tiles <- NULL
+        attr(out[[j]], 'overlap') <- ov
+      }
+      res[[chunk[j]]] <- out[[j]]
+    }
+    rm(out)
+  }
 
-return(create_sce(res))
+  # Second pass: expected counts from the pool (the cell's own starts left out)
+  if(overlap){
+    res <- add_overlap_expectations(res, bedpes, pool, bin.size, tag_overlap, dup_window, near_start_exclusion, n_cpu)
+  }
+  rm(pool)
+
+  sbird_sce <- create_sce(res)
+  if(overlap){
+    sbird_sce <- summarise_overlap(sbird_sce, expectation)
+  }
+  return(sbird_sce)
 }
 
 #' check_bam_bedpe_pairs
@@ -89,11 +146,15 @@ check_bam_bedpe_pairs <- function(bams, bedpes){
 #' @param max_length maximum fragment length (bp) for ploidy estimation; NULL uses the cell's 99th percentile
 #' @param tag_overlap length (bp) of the Tn5 target-site duplication trimmed from the fragment ends
 #' @param dup_window tolerance (bp) for shared starts and ends in \code{filter.bed}
+#' @param overlap_nse NULL, or the near-start exclusion (bp) for all-pairs overlap counting. If given, the
+#'   result carries an attribute "overlap": a list with the per-bin all-pairs counts (\code{pairs}), the
+#'   fragment starts per 50 bp tile (\code{tiles}) and the length cap used (\code{max_length}). The expected
+#'   counts need the other cells of the run and are added by \code{process.batch}.
 #'
 #' @return a data frame with one row per bin: QDNAseq annotations, corrected reads (\code{reads}), the
 #'   per-bin overlap counts and \code{est_ploidy} (from the bedpe), and the segmentation (\code{ubh_tx})
 #' @export
-process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0) {
+process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0, overlap_nse = NULL) {
 
   # Load bin data — from BAM or from QDNAseq annotations
   if (!is.null(bam)) {
@@ -108,8 +169,10 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
   }
 
   # Estimate ploidy from BEDPE, or mark as absent
+  overlap <- NULL
   if (!is.null(bedpe)) {
-    reads.cor <- estimate.ploidy(bedpe, reads.cor, min_length, max_length, tag_overlap, dup_window)
+    reads.cor <- estimate.ploidy(bedpe, reads.cor, min_length, max_length, tag_overlap, dup_window, overlap_nse = overlap_nse)
+    overlap <- attr(reads.cor, 'overlap')
     reads.cor$bedpe_file <- bedpe
   } else {
     reads.cor$bedpe_file <- NA
@@ -123,6 +186,7 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
     reads.cor$ubh_tx <- NA
     reads.cor$bin.depth <- NA
   }
+  attr(reads.cor, 'overlap') <- overlap
   return(reads.cor)
 }
 
@@ -143,11 +207,13 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
 #' @param max_length maximum fragment length (bp); NULL uses the cell's 99th percentile
 #' @param tag_overlap length (bp) of the Tn5 target-site duplication trimmed from the fragment ends
 #' @param dup_window tolerance (bp) for shared starts and ends in \code{filter.bed}
+#' @param overlap_nse NULL, or the near-start exclusion (bp) for all-pairs overlap counting; if given, the
+#'   all-pairs counts and start tiles are attached as attribute "overlap" (see \code{process.cell})
 #'
 #' @return \code{bin_data} as a data frame, with per-bin counts (Bin.Reads, Count.Over, Count.Upstream,
 #'   Norm.Count.Over, Norm.Count.Upstream, ...), the per-bin ratio \code{bin_ratio} and the cell's
 #'   \code{est_ploidy}
-estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap, dup_window = 0){
+estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap, dup_window = 0, overlap_nse = NULL){
   no_bam <- FALSE
   if(typeof(bin_data)=='S4'){
     bins <- bin_data
@@ -162,8 +228,19 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   if(is.null(max_length)){
     max_length <- min(max(bed$Length, na.rm = T), quantile(bed$Length, .99)) # Strip out any extremely long reads (misaligns)
   }
-  bed <- bed[(Length>min_length) & (Length<max_length),]
   binSize <- max(bin_data$end-bin_data$start) + 1
+
+  # All-pairs overlap counts (all fragment lengths up to the cap; see overlapPairs.R)
+  overlap <- NULL
+  if(!is.null(overlap_nse) && data.table::is.data.table(bed) && nrow(bed) > 1 && is.finite(max_length)){
+    frag <- overlap_fragments(bed, max_length, overlap_nse)
+    overlap <- list(pairs = count_fragment_pairs(frag, binSize, overlap_nse),
+                    tiles = start_tile_counts(frag),
+                    max_length = max_length)
+    rm(frag)
+  }
+
+  bed <- bed[(Length>min_length) & (Length<max_length),]
   bed$binStart <- floor(bed$Start/binSize)*binSize+1
   bed$binName <- paste0(bed$Chr, '_', bed$binStart)
 
@@ -247,6 +324,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
 
   bin_data$bin_ratio <- ratios
   bin_data$est_ploidy <- 1/(1-(mean(bin_data$bin_ratio, na.rm = T)))
+  attr(bin_data, 'overlap') <- overlap
 
   rm(list = setdiff(ls(), "bin_data"))
   gc()
