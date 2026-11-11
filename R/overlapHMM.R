@@ -132,15 +132,19 @@ hmm_overlap <- function(C, E, chr, states = 1:12, g = 1, p_stay = 0.999, eps = 0
 #' @param states copy-number states
 #' @param min_fragments minimum number of fragments in the HMM bins for the HMM ploidy to be used
 #' @param min_fragments_pooled minimum number of fragments in the HMM bins for the pooled ratio to be used
+#' @param eps emission floor of the 1-copy state (fraction of E), see \code{hmm_overlap}
+#' @param min_bin_fraction bins with fewer fragments than this fraction of the cell's median per bin are left
+#'   out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0 every state
+#'   fits equally). Their \code{hmm_cn} is NA.
 #' @param n_cpu number of cores; NULL uses all but one
 #'
 #' @return the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins)
 #'   and colData \code{hmm_ploidy} (mean Viterbi copy number), \code{hmm_frac_modal}, \code{hmm_bins},
-#'   \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the same bins)
-#'   and \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow" or NA)
+#'   \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the same bins),
+#'   \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow" or NA) and \code{overlap_g} (the g used)
 #' @export
 overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, states = 1:12, min_fragments = 3e5,
-                        min_fragments_pooled = 1e5, n_cpu = NULL){
+                        min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL){
   expectation <- match.arg(expectation)
   if(is.null(n_cpu)){
     n_cpu <- max(1, parallel::detectCores() - 1)
@@ -156,8 +160,13 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   E <- SummarizedExperiment::assay(sbird_sce, paste0('overlap_E_', expectation))[idx, , drop = FALSE]
   N <- SummarizedExperiment::assay(sbird_sce, 'overlap_N')[idx, , drop = FALSE]
 
-  fits <- parallel::mclapply(seq_len(ncol(sbird_sce)), function(i)
-    hmm_overlap(C[, i], E[, i], chr[idx], states = states, g = g), mc.cores = n_cpu)
+  fits <- parallel::mclapply(seq_len(ncol(sbird_sce)), function(i){
+    e <- E[, i]
+    n <- N[, i]
+    med <- stats::median(n[is.finite(n) & n > 0])
+    e[!(is.finite(n) & n >= min_bin_fraction * med)] <- NA_real_    # near-empty bins: left to read depth
+    hmm_overlap(C[, i], e, chr[idx], states = states, g = g, eps = eps)
+  }, mc.cores = n_cpu)
   failed <- vapply(fits, function(f) !is.list(f), logical(1))
   if(any(failed)){
     warning(sum(failed), ' cell(s) failed in hmm_overlap; their HMM results are NA')
@@ -184,5 +193,6 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   sbird_sce$ploidy_source <- ifelse(frags >= min_fragments & is.finite(hmm_ploidy), 'hmm',
                              ifelse(frags < min_fragments_pooled, 'too_shallow',
                              ifelse(is.finite(pooled), 'pooled_ratio', NA_character_)))
+  sbird_sce$overlap_g <- g
   sbird_sce
 }

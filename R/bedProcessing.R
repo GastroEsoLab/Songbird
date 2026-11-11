@@ -234,10 +234,17 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   overlap <- NULL
   if(!is.null(overlap_nse) && data.table::is.data.table(bed) && nrow(bed) > 1 && is.finite(max_length)){
     frag <- overlap_fragments(bed, max_length, overlap_nse)
-    overlap <- list(pairs = count_fragment_pairs(frag, binSize, overlap_nse),
+    pairs <- count_fragment_pairs(frag, binSize, overlap_nse)
+    adj <- count_adjacency(frag, binSize, tag_overlap)        # same-molecule neighbours (QC, adjacency_qc)
+    if(nrow(adj) > 0){
+      pairs <- merge(pairs, adj, by = c('Chr', 'bin'), all.x = TRUE)
+      pairs[is.na(D_sig), D_sig := 0L]
+      pairs[is.na(D_bg), D_bg := 0L]
+    }
+    overlap <- list(pairs = pairs,
                     tiles = start_tile_counts(frag),
                     max_length = max_length)
-    rm(frag)
+    rm(frag, pairs, adj)
   }
 
   bed <- bed[(Length>min_length) & (Length<max_length),]

@@ -79,6 +79,27 @@ sim_bins <- function(n_chr = 1, chr_len = 20e6, bin = 500000) {
   }))
 }
 
+# Songbird objects whose cells have an exact copy-number profile in every signal (read depth, overlaps,
+# same-molecule adjacency, HMM and copy calls): 3 chromosomes x 100 bins of 500 kb; cn_list = one profile per cell.
+profile_sce <- function(cn_list, mu = 200, g = 1) {
+  nb <- 300; L <- 500000
+  mk <- function(f) do.call(cbind, lapply(cn_list, f))
+  E <- mk(function(cn) 10 * cn^2); N <- mk(function(cn) 400 * cn)
+  C <- mk(function(cn) g * (cn - 1) / cn * 10 * cn^2)
+  S2 <- mk(function(cn) (400 * cn) * (400 * cn - 1) / L)
+  Dsig <- mu * S2 / mk(function(cn) cn) + 3
+  sce <- SingleCellExperiment::SingleCellExperiment(assays = list(
+    overlap_N = N, overlap_C = C, overlap_E_panel = E, overlap_D_sig = Dsig, overlap_D_bg = matrix(26, nb, length(cn_list)),
+    hmm_cn = mk(function(cn) cn), reads = mk(function(cn) 1.7 * cn), segmented = mk(function(cn) 1.7 * cn), copy = mk(function(cn) cn)))
+  SummarizedExperiment::rowData(sce)$chr <- rep(as.character(1:3), each = 100)
+  SummarizedExperiment::rowData(sce)$start <- rep(seq(1, by = L, length.out = 100), 3)
+  SummarizedExperiment::rowData(sce)$end <- SummarizedExperiment::rowData(sce)$start + L - 1
+  SummarizedExperiment::rowData(sce)$overlap_bin_set <- TRUE
+  colnames(sce) <- paste0("cell", seq_along(cn_list))
+  sce$hmm_ploidy <- vapply(cn_list, mean, 1); sce$ploidy_source <- "hmm"; sce$overlap_g <- g; sce$adj_mu <- mu
+  sce
+}
+
 # A small fragment table in the shape load.preprocess.bed() returns.
 mk_bed <- function(chr, start, end, strand = "+/-") {
   data.table::data.table(Chr = chr, Start = as.integer(start), End = as.integer(end),

@@ -7,14 +7,16 @@
 overlap_fragments(bed, max_length, nse = 10L)
 }
 \arguments{
-\item{bed}{fragments as returned by \code{load.preprocess.bed} (Chr, Start, End, Length)}
+\item{bed}{fragments as returned by \code{load.preprocess.bed} (Chr, Start, End, Length, and Strandedness
+if available)}
 
 \item{max_length}{fragments must be shorter than this (the cell's cap, usually its 99th percentile)}
 
 \item{nse}{near-start exclusion (bp)}
 }
 \value{
-a data.table with Chr, Start and Length, sorted by Chr and Start
+a data.table with Chr, Start and Length (and Strandedness if \code{bed} has it), sorted by Chr and
+  Start
 }
 \description{
 Selects the fragments used for all-pairs overlap counting: \code{nse + 1 < Length < max_length}, and not

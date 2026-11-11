@@ -11,6 +11,8 @@ overlap_hmm(
   states = 1:12,
   min_fragments = 3e+05,
   min_fragments_pooled = 1e+05,
+  eps = 0.01,
+  min_bin_fraction = 0.1,
   n_cpu = NULL
 )
 }
@@ -27,13 +29,19 @@ overlap_hmm(
 
 \item{min_fragments_pooled}{minimum number of fragments in the HMM bins for the pooled ratio to be used}
 
+\item{eps}{emission floor of the 1-copy state (fraction of E), see \code{hmm_overlap}}
+
+\item{min_bin_fraction}{bins with fewer fragments than this fraction of the cell's median per bin are left
+out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0 every state
+fits equally). Their \code{hmm_cn} is NA.}
+
 \item{n_cpu}{number of cores; NULL uses all but one}
 }
 \value{
 the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins)
   and colData \code{hmm_ploidy} (mean Viterbi copy number), \code{hmm_frac_modal}, \code{hmm_bins},
-  \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the same bins)
-  and \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow" or NA)
+  \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the same bins),
+  \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow" or NA) and \code{overlap_g} (the g used)
 }
 \description{
 Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},

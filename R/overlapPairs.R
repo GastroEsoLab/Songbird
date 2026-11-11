@@ -19,14 +19,20 @@ TILE_BP <- 50L
 #' Selects the fragments used for all-pairs overlap counting: \code{nse + 1 < Length < max_length}, and not
 #' within \code{max_length + nse + 1} bp of the chromosome start.
 #'
-#' @param bed fragments as returned by \code{load.preprocess.bed} (Chr, Start, End, Length)
+#' @param bed fragments as returned by \code{load.preprocess.bed} (Chr, Start, End, Length, and Strandedness
+#'   if available)
 #' @param max_length fragments must be shorter than this (the cell's cap, usually its 99th percentile)
 #' @param nse near-start exclusion (bp)
 #'
-#' @return a data.table with Chr, Start and Length, sorted by Chr and Start
+#' @return a data.table with Chr, Start and Length (and Strandedness if \code{bed} has it), sorted by Chr and
+#'   Start
 overlap_fragments <- function(bed, max_length, nse = 10L){
-  frag <- bed[Length > nse + 1 & Length < max_length & Start > max_length + nse + 1,
-              .(Chr, Start = as.integer(Start), Length = as.integer(Length))]
+  keep <- bed$Length > nse + 1 & bed$Length < max_length & bed$Start > max_length + nse + 1
+  keep[is.na(keep)] <- FALSE
+  cols <- intersect(c('Chr', 'Start', 'Length', 'Strandedness'), names(bed))
+  frag <- bed[keep, cols, with = FALSE]
+  frag[, Start := as.integer(Start)]
+  frag[, Length := as.integer(Length)]
   setorder(frag, Chr, Start)
   frag
 }
@@ -53,6 +59,41 @@ count_fragment_pairs <- function(frag, bin_size, nse = 10L){
     data.table(bin = as.integer(Start %/% bin_size) + 1L, C = covered, S = Length - nse - 1)[
       , .(N = .N, C = sum(C), S = sum(S)), by = bin]
   }, by = Chr]
+}
+
+#' count_adjacency
+#'
+#' Counts same-molecule neighbours per bin. Adjacent fragments of one DNA molecule share the Tn5 target-site
+#' duplication: the untrimmed end of the upstream fragment A lies 9 bp after the start of fragment B (8-10 bp
+#' with alignment jitter), and their orientations (R1/R2 strand strings) differ, because both transposon ends of
+#' one insertion carry the same adaptor. Pairs at larger d (15-40 bp) are a flat background of unrelated
+#' fragments.
+#'
+#' @param frag fragments from \code{overlap_fragments} (needs Strandedness; End is trimmed by \code{tag})
+#' @param bin_size bin size (bp); pairs are assigned to the bin of B's start
+#' @param tag the \code{tag_overlap} trimmed from fragment ends by \code{load.preprocess.bed}
+#' @param d_sig offsets (bp) that count as same-molecule neighbours
+#' @param d_bg offsets (bp) used as background
+#'
+#' @return a data.table with Chr, bin, D_sig (opposite-orientation pairs at \code{d_sig}) and D_bg
+#'   (opposite-orientation pairs at \code{d_bg}); an empty table if \code{frag} has no Strandedness
+count_adjacency <- function(frag, bin_size, tag = 10L, d_sig = 8:10, d_bg = 15:40){
+  empty <- data.table(Chr = character(0), bin = integer(0), D_sig = integer(0), D_bg = integer(0))
+  if(nrow(frag) < 2 || !('Strandedness' %in% names(frag))){
+    return(empty)
+  }
+  dmin <- min(c(d_sig, d_bg))
+  dmax <- max(c(d_sig, d_bg))
+  out <- frag[, {
+    A <- data.table(p1 = Start + Length + tag, p2 = Start + Length + tag, sA = Strandedness, startA = Start)
+    B <- data.table(lo = Start + dmin, hi = Start + dmax, sB = Strandedness, startB = Start)
+    setkey(B, lo, hi)
+    m <- foverlaps(A, B, by.x = c('p1', 'p2'), type = 'within', nomatch = NULL)
+    m <- m[startA < startB & sA != sB]
+    m[, d := p1 - startB]
+    m[, .(D_sig = sum(d %in% d_sig), D_bg = sum(d %in% d_bg)), by = .(bin = as.integer(startB %/% bin_size) + 1L)]
+  }, by = Chr]
+  if(nrow(out) == 0) empty else out
 }
 
 #' start_tile_counts
@@ -204,6 +245,7 @@ add_overlap_expectations <- function(res, bedpes, pool, bin_size, tag_overlap, d
       # no bedpe or too few fragments: the columns exist so that all cells line up in create_sce()
       x$overlap_N <- NA_real_; x$overlap_C <- NA_real_
       x$overlap_E_panel <- NA_real_; x$overlap_E_mask <- NA_real_
+      x$overlap_D_sig <- NA_real_; x$overlap_D_bg <- NA_real_
       res[[i]] <- x
       next
     }
@@ -212,6 +254,9 @@ add_overlap_expectations <- function(res, bedpes, pool, bin_size, tag_overlap, d
     m <- match(key, paste0(pr$Chr, '_', pr$bin))
     x$overlap_N <- ifelse(is.na(m), 0, pr$N[m])
     x$overlap_C <- ifelse(is.na(m), 0, pr$C[m])
+    has_adj <- all(c('D_sig', 'D_bg') %in% names(pr))
+    x$overlap_D_sig <- if(has_adj) ifelse(is.na(m), 0, pr$D_sig[m]) else NA_real_
+    x$overlap_D_bg <- if(has_adj) ifelse(is.na(m), 0, pr$D_bg[m]) else NA_real_
     if(is.data.frame(ex[[i]])){
       me <- match(key, paste0(ex[[i]]$Chr, '_', ex[[i]]$bin))
       x$overlap_E_panel <- ifelse(x$overlap_N == 0, 0, ex[[i]]$E_panel[me])

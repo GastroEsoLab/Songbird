@@ -15,6 +15,8 @@ ploidy_correction(
   states = 1:12,
   min_fragments = 3e+05,
   min_fragments_pooled = 1e+05,
+  eps = 0.01,
+  min_bin_fraction = 0.1,
   n_cpu = NULL
 )
 }
@@ -39,6 +41,11 @@ used)}
 \item{min_fragments}{("overlap") cells with fewer fragments in the HMM bins use the pooled ratio}
 
 \item{min_fragments_pooled}{("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)}
+
+\item{eps}{("overlap") emission floor of the HMM's 1-copy state}
+
+\item{min_bin_fraction}{("overlap") bins with fewer fragments than this fraction of the cell's median are left
+out of the HMM}
 
 \item{n_cpu}{("overlap") number of cores; NULL uses all but one}
 }

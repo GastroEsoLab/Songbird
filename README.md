@@ -39,6 +39,36 @@ sbird_sce <- copyCall(sbird_sce)
 sbird_sce <- identify_subclones(sbird_sce)
 ```
 
+### With calibration and QC (1.6.0)
+The overlap rate is (k − 1)/k times its expectation only up to a factor g close to 1. g matters above about 4 copies. Fit it on G2 cells of a diploid control processed the same way (k = 4), then refit the sample with it:
+```R
+control <- ploidy_correction(process.batch(bams = control_bams, bedpes = control_bedpes, genome = 'hg38'))
+fit <- fit_overlap_g(control, k = 4)            # fit$g, fit$n_cells
+sbird_sce <- ploidy_correction(sbird_sce, g = fit$g)
+sbird_sce <- copyCall(sbird_sce)
+sbird_sce <- cell_cycle_label(sbird_sce)         # G1 / S / G2 relative to the sample's G1 cells
+sbird_sce <- overlap_qc(sbird_sce)               # qc_* flags and qc_pass (includes adjacency_qc)
+ploidy_summary(sbird_sce, by = 'cycle_label')
+plot_cn_qc(sbird_sce, 'songbird_qc.pdf')         # one PDF: summary page + one page per cell
+plot_cn_heatmaps(sbird_sce, 'songbird_heatmaps.pdf')  # 6 heatmaps: depth / overlap / adjacency x per bin / segmented
+plot_overlap_scatter(sbird_sce, 'songbird_overlap_scatter.pdf')      # per cell: observed vs expected overlaps per bin
+plot_adjacency_scatter(sbird_sce, 'songbird_adjacency_scatter.pdf')  # per cell: observed vs expected neighbours per bin
+plot_count_scatter(sbird_sce, 'songbird_count_scatter.pdf')          # per cell: raw neighbours vs raw overlaps per bin
+plot_rate_scatter(sbird_sce, 'songbird_rate_scatter.pdf')            # per cell: adjacency rate vs overlap rate per bin
+```
+`plot_count_scatter()` puts each bin's raw counts against each other: same-molecule neighbours above background on x, and overlapping pairs on y. Bins with k copies fall on the line C = (k − 1)·g/(μ′ρ)·D through the origin, and depth moves a bin outward along it. The right panel colours bins by reads per bin.
+`plot_rate_scatter()` puts each bin's adjacency rate against its overlap rate. Both are set by H, the chance that two fragments come from the same copy, so bins should lie on the line y = g − (g/μ′)·x, at (μ′/k, g·(k − 1)/k) for k copies. The right panel colours the bins by reads per bin. Its diamonds pool the bins per decile of reads, showing whether shallow or deep bins leave the line.
+In the two scatter plots each dot is a bin, coloured by its HMM state. Dashed lines show the theory for 1–8 copies: y = g·(k − 1)/k·x for overlaps, and y = x/k for same-molecule neighbours. Four fits are drawn: least squares (black) and identity-link Poisson (green), each through (0, 0) (solid) and with a free intercept (dot-dash). For overlaps the Poisson fit through (0, 0) is ΣC/ΣE, the HMM's own scale. Bins of a uniform cell follow one line; bins of an aneuploid cell split between lines by HMM state.
+`plot_cn_qc()` puts three copy-number estimates of each cell on one axis along the autosomes:
+- read depth (corrected reads and the final copy calls);
+- overlaps (rolling estimate, HMM state, value per HMM segment);
+- same-molecule adjacency (rolling estimate, once `adjacency_qc()` has run).
+
+The first page plots HMM ploidy against the copy calls, and the overlap–adjacency line.
+Without a control, g = 1 (uncalibrated). In the 2026-11 review this read 2 and 4 copies correctly, and 6 and 8 copies about 15% low.
+
+`adjacency_qc()` (called by `overlap_qc()`) compares two signals counted by `process.batch`: overlaps between fragments of different copies, and same-molecule neighbours, which share the 9 bp Tn5 duplication. For any copy-number profile they lie on one line per run, and cells far from it are flagged (`qc_adjacency`). Where the line does not hold for a group (R² < 0.3), no flags are set and a warning is given. Use `fit_overlap_g()` for calibration, not the line's intercept. The overlap rate is slightly higher than (k − 1)/k at 2 copies and slightly lower at 4 and more, so the intercept overshoots g.
+
 ## Final Plotting
 For your convience & to help with validating the copy number calls, we provide a couple of plotting functions
 ```R

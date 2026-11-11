@@ -12,6 +12,100 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.6.0 (branch `overlap_hmm`, Phase 3 of the 2026-11 fix plan)
+
+Calibration of the overlap rate, cell-cycle labels and per-cell QC.
+
+## New
+
+- `fit_overlap_g()`: fits the calibration factor g (C = g · (k − 1)/k · E) on control cells of known copy number.
+  - By default it uses G2 cells of a diploid control (k = 4): HMM ploidy within 4 ± 0.5, ≥ 90% of bins in one state, and the ploidy from the HMM.
+  - Per cell, r is taken over its bins in state 4, and g = median(r) / 0.75.
+  - Pass the result to `ploidy_correction(g = )`. A g fitted on G1 cells (k = 2) is wrong at 4 copies and above.
+- `cell_cycle_label()` labels cells "G1", "S", "G2" or ">G2" by their HMM ploidy relative to the G1 level of their group. The G1 level is the lowest clear peak of the group's ploidy distribution, so single odd cells below it are ignored. It adds colData `cycle_label`, `cycle_ratio` and `cycle_base`.
+- `ploidy_summary()`: cells, HMM ploidy and mean copy call per group.
+- `overlap_qc()`: per-cell flags and `qc_pass`:
+  - `qc_top_state`: most bins in the top HMM state;
+  - `qc_karyotype`: per-chromosome depth differs from the group's;
+  - `qc_missing_chromosome`: an autosome with almost no reads;
+  - `qc_depth_vs_hmm`: read depth disagrees with the HMM states;
+  - `qc_shallow`;
+  - `qc_adjacency`: from `adjacency_qc()`, below.
+- `count_adjacency()` counts same-molecule neighbours: pairs whose untrimmed ends overlap the next fragment's start by 8–10 bp (the Tn5 target-site duplication), in opposite orientation, with a background at 15–40 bp.
+  - `process.batch()` counts them in its first pass and stores the assays `overlap_D_sig` and `overlap_D_bg`.
+  - `overlap_fragments()` now keeps `Strandedness`.
+- `adjacency_qc()` checks each cell against the line X = g − (g/μ′)·Y (2026-11 review, P4):
+  - X = ΣC/ΣE is the overlap ratio, from other copies;
+  - Y is the excess of same-molecule neighbours per Σ N(N − 1)/L, from the same copy.
+  - Per group, a robust fit gives `adj_g` (the intercept), `adj_mu` and `adj_r2`. Cells with |z| > 3.5 are flagged.
+  - Flags are set only where the line holds (R² ≥ 0.3); otherwise they are NA with a warning.
+  - In run 139566A the line held in all three samples: R² 0.95 (hTERT-1), 0.95 (hTERT-2) and 0.93 (HEK; the 2026-11 review's window counts had given 0.03). It flagged 4 hTERT-1, 1 hTERT-2 and 4 HEK cells, plus 10 near-empty wells.
+  - The intercept (1.00–1.04) is not a substitute for `fit_overlap_g()` (0.977). The overlap rate is about 4% above (k − 1)/k at 2 copies and about 2% below at ≥ 4, which tilts the line.
+- `plot_cn_qc(sbird_sce, file)` writes one PDF.
+  - The first page plots HMM ploidy against the mean copy call, and the overlap–adjacency line with flagged cells.
+  - Then one page per cell shows three copy-number estimates on one axis along the autosomes:
+    - read depth: corrected reads scaled with the `copyCall` anchor, and the final copy calls;
+    - overlaps: a rolling 1/(1 − ΣC/(g·ΣE)), the HMM state, and the value per HMM segment;
+    - adjacency: a rolling μ′·ΣN(N − 1)/L / Σ(excess neighbours), i.e. 1/H.
+  - Cells are ordered by cycle label and ploidy, and each page lists its failed QC flags.
+- `plot_cn_heatmaps(sbird_sce, file)` writes six cells × bins heatmaps of copy number in one PDF: an overview page, then each heatmap on its own page.
+  - Rows: read depth, overlaps, adjacency. Columns: per bin, and segmented.
+  - The segmented panels are the copy calls, and the overlap and adjacency values pooled within the read-depth segments. `segmentation = "hmm"` uses the HMM segments instead.
+  - The panels share the `plot_heatmap` copy-number colours, are split by chromosome, and carry cycle-label, ploidy-source and QC annotations.
+  - `raw_window` smooths the per-bin overlap and adjacency panels.
+- `plot_overlap_scatter(sbird_sce, file)` and `plot_adjacency_scatter(sbird_sce, file)` each write one PDF with one page per cell. Each dot is an HMM bin, coloured by its HMM state.
+  - Overlaps: x is the expected overlap count E and y is the observed C. The dashed lines are y = g·(k − 1)/k·x for k = 1–8.
+  - Adjacency: x is the expected number of same-molecule neighbours at one copy, μ′·N(N − 1)/L, and y is the observed excess, D_sig − 3/26·D_bg. The dashed lines are y = x/k.
+  - Four fits are drawn, and the subtitle gives the copies each slope implies:
+    - colour: least squares in black, identity-link Poisson in green;
+    - line: through (0, 0) solid, free (with intercept) dot-dash.
+  - For overlaps, the Poisson fit through (0, 0) is ΣC/ΣE, consistent with the HMM.
+  - For adjacency, y is background-subtracted and can be negative, so the Poisson fits are quasi-Poisson: each bin's variance is its mean plus the background's variance.
+  - On the 2026-11 data the lm through 0 read 0.15–0.25 copies above ΣC/ΣE in every group. In cells with several copy-number states every fit leans towards the high-copy bins.
+- `plot_count_scatter(sbird_sce, file)` writes one PDF with one page per cell: each bin's raw counts, same-molecule neighbours above background (D_sig − 3/26·D_bg, x) against overlapping pairs (C, y).
+  - The theory is a fan of lines through the origin: C = (k − 1)·g/(μ′ρ)·D for k = 1–8, with ρ = ΣN(N − 1)/L / ΣE of the cell.
+  - Depth moves a bin outward along its line; copy number changes the line.
+  - Same layout as `plot_rate_scatter()`: HMM state and reads per bin, pooled diamonds, and four fits, here through (0, 0) or free. The subtitle gives the copies each slope implies.
+- `plot_rate_scatter(sbird_sce, file)` writes one PDF with one page per cell: each bin's adjacency rate (D_sig − 3/26·D_bg per N(N − 1)/L) against its overlap rate (C/E). These are the per-bin versions of Y and X in `adjacency_qc()`.
+  - The theory line is y = g − (g/μ′)·x, with k copies at (μ′/k, g·(k − 1)/k). The cell's pooled point is marked with a cross.
+  - Each page has two panels: dots coloured by HMM state (left) and by raw reads per bin, the `counts` assay (right).
+  - Diamonds pool the bins per HMM state (left) and per decile of reads (right). Pooling removes most of the per-bin noise.
+  - Four fits are drawn: least squares on the rates and Poisson on the counts, C ~ Pois(E·(a + b·x)), each with the intercept held at g and free. Per bin x is noisy, so the fitted slopes are flatter than the theory (regression dilution).
+- `grDevices` and `grid` added to Imports.
+
+## Changed
+
+- `overlap_hmm()` and `ploidy_correction()`:
+  - Bins with fewer than `min_bin_fraction` (0.1) of the cell's median fragments per bin are left out of the HMM. There is no 0-copy state, and with E near 0 any state fits; a cell that had lost two chromosomes got states 11–12 on them. Their `hmm_cn` is NA, and `hmm_ploidy` can change slightly.
+  - The 1-copy emission floor `eps` (0.01) is now an argument.
+  - The g used is recorded per cell in colData `overlap_g`.
+- Tests (synthetic):
+  - g is recovered from 4-copy cells;
+  - near-empty bins are left out;
+  - G1, S and G2 labels, and the lowest-peak rule;
+  - QC flags on a cell modelled on the HEK outlier.
+
+## Effect on results
+
+Measured on the 300 cells of run 139566A; hTERT-1 was used as the diploid control.
+
+- **Calibration factor:** g = 0.977, fitted on 18 hTERT-1 G2 cells (r = 0.733 [0.729–0.737]). A fit on G1 cells would give 1.030.
+- **HMM ploidy, median per group:**
+
+  | group | uncalibrated → calibrated |
+  |---|---|
+  | hTERT-1 G1 | 2.02 → 2.03 |
+  | hTERT-1 G2 | 3.99 → 4.03 |
+  | two-cell wells 2+2 | 3.99 → 4.02 |
+  | two-cell wells 2+4 | 5.09 → 5.99 |
+  | two-cell wells 4+4 | 7.26 → 8.46 |
+  | HEK cells labelled G1 (passing QC) | → 3.37 |
+
+  Copy means follow: 1.98, 3.95, 3.97, 5.96, 8.27 and 3.16.
+- **In-silico merges** of hTERT-1 cells, 15 each, read 4.04 (G1+G1), 6.02 (G1+G2) and 7.89 (G2+G2). Real 4+4 wells read higher (8.46): cells sharing a well share biases.
+- **Cycle labels** match the review's groups: hTERT-1 G1 cells 67/72 "G1", G2-like 20/23 "G2", 2+2 wells 30/30 "G1", 2+4 wells 54/54 "S".
+- **QC:** all hTERT and two-cell-well cells pass apart from 3 shallow cells and 1 top-state well. In HEK, 87 of 94 pass. The flags catch a cell that had lost 2 chromosomes and a probable HEK doublet beyond 12 copies.
+
 # Songbird 1.5.0 (branch `overlap_hmm`, Phase 2 of the 2026-11 fix plan)
 
 The overlap HMM becomes the ploidy estimator, and copy calls take their scale from it. **Default results change** for runs made with `process.batch(overlap = TRUE)`. The 1.4.0 behaviour is still available with `ploidy_correction(method = "window")` and `copyCall(anchor = "peak")`.

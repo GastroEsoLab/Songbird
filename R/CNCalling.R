@@ -269,6 +269,9 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' @param states ("overlap") copy-number states of the HMM
 #' @param min_fragments ("overlap") cells with fewer fragments in the HMM bins use the pooled ratio
 #' @param min_fragments_pooled ("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)
+#' @param eps ("overlap") emission floor of the HMM's 1-copy state
+#' @param min_bin_fraction ("overlap") bins with fewer fragments than this fraction of the cell's median are left
+#'   out of the HMM
 #' @param n_cpu ("overlap") number of cores; NULL uses all but one
 #'
 #' @return the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "window" adds
@@ -277,7 +280,7 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' @export
 ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = TRUE, method = NULL,
                               expectation = 'panel', g = 1, states = 1:12, min_fragments = 3e5,
-                              min_fragments_pooled = 1e5, n_cpu = NULL){
+                              min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL){
   if(is.null(method)){
     method <- if('overlap_C' %in% SummarizedExperiment::assayNames(sbird_sce)) 'overlap' else 'window'
   }
@@ -285,7 +288,7 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
   if(method == 'overlap'){
     sbird_sce <- overlap_hmm(sbird_sce, expectation = expectation, g = g, states = states,
                              min_fragments = min_fragments, min_fragments_pooled = min_fragments_pooled,
-                             n_cpu = n_cpu)
+                             eps = eps, min_bin_fraction = min_bin_fraction, n_cpu = n_cpu)
     src <- sbird_sce$ploidy_source
     sbird_sce$corr.ploidy <- ifelse(src %in% 'hmm', sbird_sce$hmm_ploidy,
                                     ifelse(src %in% 'pooled_ratio', sbird_sce$pooled_ploidy, NA_real_))
@@ -461,6 +464,13 @@ create_sce <- function(res){
   if(all(vapply(res, function(x) all(overlap_cols %in% names(x)), logical(1)))){
     for(a in overlap_cols){
       SummarizedExperiment::assay(sbird_sce, a, withDimnames = FALSE) <- t(reads_to_matrix(res, a))
+    }
+    # same-molecule neighbours (adjacency_qc), when counted
+    adj_cols <- c('overlap_D_sig', 'overlap_D_bg')
+    if(all(vapply(res, function(x) all(adj_cols %in% names(x)), logical(1)))){
+      for(a in adj_cols){
+        SummarizedExperiment::assay(sbird_sce, a, withDimnames = FALSE) <- t(reads_to_matrix(res, a))
+      }
     }
     b <- res[[1]]
     bin_set <- (b$bases >= 90) & (b$mappability >= 50) & (b$use | b$mappability >= 80)
