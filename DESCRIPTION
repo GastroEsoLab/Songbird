@@ -1,7 +1,7 @@
 Package: Songbird
 Type: Package
 Title: Wavelet Based Segmentation and Copy Number Estimation for DLP+ scDNAseq data
-Version: 1.6.0
+Version: 1.7.0
 Author: Ben Wesley
 Maintainer: Ben Wesley <bkw2118@columbia.edu>
 Description: Segments Structural Variants and Identifies
@@ -35,8 +35,13 @@ Imports:
     unbalhaar,
     utils
 Suggests:
+    Biostrings,
+    GenomicAlignments,
+    Rsamtools,
     testthat (>= 3.0.0),
     withr
+SystemRequirements: samtools and bedtools (optional; only the test that compares split_merged_bam() with the
+    shell pipeline uses them)
 Config/testthat/edition: 3
 RoxygenNote: 7.3.2
 Depends: 

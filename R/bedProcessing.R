@@ -178,6 +178,11 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
     reads.cor$bedpe_file <- NA
     reads.cor$est_ploidy <- NA
   }
+  # Without a BAM, QDNAseq names no sample: take the cell ID from the bedpe file name (the key that
+  # check_bam_bedpe_pairs uses), so that bedpe-only runs get their cell IDs as column names (1.7.0)
+  if (is.null(bam) && !is.null(bedpe)) {
+    reads.cor$cell_id <- sub('(\\.bam)?\\.bedpe(\\.gz)?$', '', basename(bedpe))
+  }
 
   if(sum(!is.na(reads.cor$reads))>100){
     reads.cor$ubh_tx <- ubh_segment(reads.cor$reads)
@@ -223,8 +228,18 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
 
   bin_data$binName <- paste0('chr', bin_data$chromosome, '_', bin_data$start)
 
+  missing_cols <- c("binName", "Bin.Reads", "Count.Upstream", "Norm.Count.Upstream",
+                    "Count.Over", "Norm.Count.Over", "Bin.Coverage", "Avg.Length",
+                    "Num.Doublets", "Olap.Count", "Bin.Prop.Doublets", "Bin.Quality",
+                    "bin_ratio", "est_ploidy", 'reads', 'uncorrected.reads', 'ubh_tx')
+
   # Load bed and get QC and Ploidy Estimation Metrics, filter for length & handle empty bedpes
   bed <- load.preprocess.bed(bedpe, tag_overlap, dup_window)
+  if(!data.table::is.data.table(bed) || nrow(bed) == 0 || !('Length' %in% names(bed))){
+    # an empty fragment file (e.g. a cell without passing reads): NA bins, as for fewer than 100 fragments
+    bin_data[setdiff(missing_cols, 'binName')] <- NA
+    return(bin_data)
+  }
   if(is.null(max_length)){
     max_length <- min(max(bed$Length, na.rm = T), quantile(bed$Length, .99)) # Strip out any extremely long reads (misaligns)
   }
@@ -252,10 +267,6 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
   bed$binName <- paste0(bed$Chr, '_', bed$binStart)
 
   if(nrow(bed)< 100){
-    missing_cols <- c("binName", "Bin.Reads", "Count.Upstream", "Norm.Count.Upstream",
-                      "Count.Over", "Norm.Count.Over", "Bin.Coverage", "Avg.Length",
-                      "Num.Doublets", "Olap.Count", "Bin.Prop.Doublets", "Bin.Quality",
-                      "bin_ratio", "est_ploidy", 'reads', 'uncorrected.reads', 'ubh_tx')
     bin_data[missing_cols] <- NA
     return(bin_data)
   }

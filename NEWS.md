@@ -12,6 +12,45 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.7.0 (branch `overlap_hmm`, tool requested 2026-11-12)
+
+Per-cell fragment files straight from a merged DLP+ BAM.
+
+## New
+
+- `split_merged_bam(bam, outdir, cells = NULL, cell_tag = "CB", min_mapq = 30, cores = 4)` reads one or more merged BAMs, such as the DLP+ pipeline's `all_cells_bulk.bam` and `all_cells_bulk_control.bam`, in which each read carries its cell in the `CB` tag. It writes one `individualBams/<cell>.bam.bedpe.gz` per cell, plus `CellIDList.txt` and `split_summary.tsv`.
+  - **No per-cell BAM files.** Each BAM is read once through its index (`.bai` or `.csi`), contig by contig, in parallel.
+  - **It reproduces `bam_preprocessing/preprocess_mergedBam.sh`:**
+    - cells from the header's `@CO CB:` lines;
+    - reads `-q 30 -f 3 -F 3072`, plus `fixmate -r`;
+    - `markdup -r` within each cell: duplicates have the same contigs, unclipped 5′ ends (soft and hard clips) and strands of both mates, whichever mate is read 1. The best pair by summed base qualities ≥ 15 is kept; a missing quality string counts 255 per base; ties go to the read name first in byte order. Pairs whose two reads both fail QC are not deduplicated, as in `markdup`;
+    - `bedtools bamtobed -bedpe -mate1` columns, with the lower MAPQ as score;
+    - mates on different contigs are written too.
+  - **Same lines as the shell pipeline, apart from row order.** Rows follow the header's contig order, sorted by start within a contig, whatever `cores` is.
+    - Six hTERT-1 cells of chip 139566A, rebuilt from their merged BAM, match the existing per-cell files (about 5.5 million fragments) apart from one line.
+    - The tests compare the two on hand-built and random merged BAMs whenever samtools and bedtools are installed.
+    - **Deliberate exceptions** (documented in `?split_merged_bam`), all on input that DLP+ BWA output does not contain or that `load.preprocess.bed` drops:
+      - the end-of-file artefact of `bedtools bamtobed -bedpe`: when a cell's name-sorted file ends with an unpaired read, the read before it is written again, paired with itself. That is at most one line per cell, and it was the one line above;
+      - same-strand (FF/RR) pairs are deduplicated by the same rule as other pairs;
+      - read names equal under `samtools sort -n` (leading zeros) are kept;
+      - reads with neither or both read-1/read-2 flags count as orphans.
+  - **Several BAMs are combined per cell** and deduplicated together; a file given twice is read once. Reads whose name occurs more than once as read 1 or read 2 (the same reads in two inputs) are counted as `multi`, not written, with a warning.
+  - **Cells without fragments get no file**, with a warning; they are recorded in `split_summary.tsv`.
+  - **Resuming.** Cells already done are skipped, so an interrupted run resumes; `overwrite = TRUE` redoes them. The summary and cell list keep the rows of cells not redone.
+  - **Robustness.** Workers that die or fail, and incomplete or missing outputs, stop the run with an error; outputs are written atomically.
+  - **Memory.** Base qualities are read only for duplicate candidates. Contigs are packed into at least 24 groups, so chromosome 1 forms its own group whatever `cores` is, and total memory scales with `cores`. Measured on a 12 GB merged BAM (49 cells, about 117 million passing reads): 13 GB peak in the chromosome 1 worker, about 1.4 KB per read.
+  - `split_summary.tsv` columns: `reads`, `pairs` (before duplicate removal), `duplicates`, `fragments`, `orphans`, `multi`, `file`; `reads = 2 pairs + orphans + multi`.
+  - Needs the Bioconductor packages Rsamtools, GenomicAlignments and Biostrings (now in Suggests). The samtools, sinto and GNU parallel programs are not needed.
+
+## Fixed
+
+- **Cell IDs without BAMs.** `process.batch(bedpes = )` without BAMs named every cell `"NULL"`. `process.cell()` now takes the cell ID from the bedpe file name (`<cell>.bam.bedpe.gz`, `<cell>.bedpe.gz`, ...), the same key `check_bam_bedpe_pairs` uses.
+- **Empty bedpe files.** An empty bedpe file (a cell without passing reads) stopped `process.cell()` and the whole batch. It now gives NA bins, as a cell with fewer than 100 fragments does.
+
+## Note
+
+- `process.batch(bedpes = )` runs without per-cell BAMs. Read depth per bin is then the number of fragments in the bedpe, GC- and mappability-corrected by QDNAseq (the existing no-BAM path of `estimate.ploidy`). Checked on 4 cells of hTert-1-BLT-1X: all assays filled, and `ploidy_correction(method = "overlap")` and `copyCall` ran.
+
 # Songbird 1.6.0 (branch `overlap_hmm`, Phase 3 of the 2026-11 fix plan)
 
 Calibration of the overlap rate, cell-cycle labels and per-cell QC.

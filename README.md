@@ -13,6 +13,25 @@ remotes::install_github("GastroEsoLab/Songbird@main")
 ```
 
 ## Bedpe Generation
+### From a merged BAM, in R (1.7.0)
+`split_merged_bam()` reads the DLP+ pipeline's merged BAM(s), where each read carries its cell in the `CB` tag, and writes one `<cell>.bam.bedpe.gz` per cell. It makes no per-cell BAMs, and needs neither sinto nor samtools.
+- **Rules:** those of `preprocess_mergedBam.sh` below: MAPQ ≥ 30 on both mates, proper pairs, duplicates removed per cell.
+- **Output:** the same lines as that script, apart from row order and a few documented edge cases (`?split_merged_bam`), such as bedtools' end-of-file self-pair (at most one line per cell).
+- **Input:** the BAMs must be indexed (`.bai` or `.csi`).
+```R
+split_merged_bam('hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam', outdir = '~/hTert-1-BLT-1X', cores = 8)
+bedpes <- list.files('~/hTert-1-BLT-1X/individualBams', pattern = 'bedpe.gz$', full.names = TRUE)
+sbird_sce <- process.batch(bedpes = bedpes, genome = 'hg38')   # no BAMs needed: depth is counted from the fragments
+```
+Without BAMs, read depth per bin is the number of fragments in the bedpe, corrected for GC and mappability by QDNAseq. With BAMs it is QDNAseq's read count from the BAM.
+- **Cells** are taken from the header's `@CO CB:` lines unless `cells` is given.
+- **Several BAMs:** give all BAMs of a library in one call (e.g. `all_cells_bulk.bam` and `all_cells_bulk_control.bam`); they are combined per cell.
+- **Resuming:** cells already done are skipped, so an interrupted run resumes; use `overwrite = TRUE` after changing inputs or filters.
+- **Cells without fragments** get no file, with a warning.
+- **Output files:** `split_summary.tsv` has the counts per cell, and `CellIDList.txt` the cells written.
+- **Memory:** about 13 GB per worker for a 12 GB merged BAM; choose `cores` to fit (a 12 GB BAM with 12 workers took 5–10 min).
+
+### With the shell scripts
   - Requires [Sinto](https://timoast.github.io/sinto/basic_usage.html), [GNU Parallel](https://www.gnu.org/software/parallel/), [bedtools > 2.30.0](https://github.com/arq5x/bedtools2/releases/tag/v2.30.0), and [samtools > 1.16.1](https://github.com/samtools/samtools/releases/tag/1.16).
   - The scripts are in `bam_preprocessing/`. Both keep properly paired reads with MAPQ ≥ 30, remove duplicates (`samtools markdup -r`) and write one `<cell>.bam.bedpe.gz` per cell next to its bam.
   - From one merged bam with cell barcodes (`preprocess_mergedBam.sh` splits it with sinto, using `CellIDGenerator.R`, into the `individualBams` subdirectory of the output folder):
