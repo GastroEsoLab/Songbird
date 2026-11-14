@@ -12,6 +12,69 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.8.0 (branch `overlap_hmm`, user request 2026-11-14)
+
+QC modules for scoring a chip before cancer samples, plus provenance for data handling. The design and the evidence behind each module are in `reviews/qc_modules_overview.md` (outside the repository); every module was ported from the work-folder prototypes, adversarially reviewed and fixed, and tested on synthetic data only. The full suite has 1,320 expectations (257 in 1.7.0).
+
+## Changed results
+- **Cells with r/g >= 1** (more DNA than the overlap model can read: about 8-10 copies and more, e.g. multi-cell or flooded wells):
+  - `overlap_hmm()` sets `pooled_ploidy = Inf` and `ploidy_source = "above_range"` at any depth. Before, these were NA, or "hmm" with an HMM pinned at its top state.
+  - `ploidy_correction()` gives them `corr.ploidy = NA`.
+  - `copyCall()` gives them NA copy calls (`copy_anchor = "none"`), instead of a silent search over 2-8.
+  - `overlap_qc()` flags them with the new `qc_above_range` (part of `qc_pass`) instead of `qc_shallow`.
+  - The legacy `overlap_ploidy` is Inf instead of NA.
+  - `plot_cn_heatmaps()` colours "above_range" in its ploidy-source annotation (and any unknown source grey). Before, it stopped with "cannot map colors to some of the levels" (found scoring chip 139566A).
+- **`plot_cn_heatmaps()` without `cycle_label`** no longer fails on objects with more than one cell.
+- **`pooled_ploidy` excludes near-empty bins**: those below `min_bin_fraction` × the cell's median, the same mask as the HMM. This changes the pooled ratio slightly for cells with lost chromosomes.
+
+## New: per-cell and chip-level QC
+- **Helpers (`R/cellSummary.R`):**
+  - `well_position()` reads plate row and column from the `-R##-C##` cell ID;
+  - `cell_overlap_summary()` gives whole-cell `wc_K = 1/(1 - r/g)`, `wc_v = K - N F`, `flat_share`, and the adjacency molecule count `km` with its DNA-content label `km_label`: G1 <= 1.15, between, S 1.40-1.65, G2 1.65-2.2.
+- **Contamination from adjacent wells and index hopping (`R/chipContamination.R`):** the exact-fragment twin test across all wells of a chip.
+  - `chip_wells()` lists the wells. `count_twins()` keys same-chromosome, opposite-strand fragments and counts shared keys per well pair with a sparse matrix product; pile-ups in more than `cap` wells are left out.
+  - `fit_chip_contamination()` fits chance per experiment pair, a per-well hopping floor, a distance kernel along shared rows and columns, and diagonal exchange, with quasi-Poisson weights and dispersion per region, iterated to convergence.
+  - Per-well shares: `contam_hop`, `contam_local`, `contam_line`, `contam_noindex`, `contam_total`, with z-scores.
+  - With read pairs and library share per well (`well_exposure()`), the shares are on the foreign-DNA scale. Otherwise they are observed twin shares, a lower bound (`contam_scale`).
+  - Wells without pairs of a type are not assessed (NA).
+  - `add_contamination()` joins the shares into colData.
+- **S phase (`R/sphaseQC.R`):**
+  - `bin_rt_track()` maps a user-supplied replication-timing track onto the bins. No track is bundled.
+  - `sphase_score()` fits the depth slope on replication timing, with a sign check on the overlap rate. The null is circular shifts of non-flagged cells, split into halves for t99 and for the false-positive rate.
+  - Reference: `"two_pass"` (default) or `"lowest_mode"`. The metadata reports `low_mode_tilt` to show a reference tilted by many S cells.
+  - Wells with any cell count other than 1 are uncalibrated.
+- **QC score (`R/cellQC.R`):** `cell_qc_score()` gives `qc_class` (pass / warn / fail), `qc_score` (number of checks triggered), `qc_flags` and `qc_contam_copies`.
+  - fail: local or no-index exchange;
+  - warn: high hopping, low library, S phase.
+  - Missing inputs are "not assessed".
+- **Chip heatmaps (`R/plotChipQC.R`):**
+  - `chip_table()` combines colData of one or several objects.
+  - `plot_chip_qc()` writes 72 × 72 pages per value (log scale for shares, categorical for classes), with experiment blocks outlined. A contamination fit adds neighbour-pair and kernel pages.
+- **Pairwise g (`R/overlapCalibration.R`):** `fit_overlap_g_pairs(n_pairs = 12)` merges pairs of cells in silico. g = sum C_x / sum E_x over the cross-cell overlaps, with the start pool rebuilt from all cells, a bootstrap CI, and disjoint or reused pairs. It is not circular, unlike `fit_overlap_g()`, which is kept.
+- **Offset F, two methods:** `fit_offset_F(method = c("mixture", "pairs"))`.
+  - `"mixture"`: the guarded {2, 4, 8} mixture optimiser; F is reported as identified only when all six guards hold, otherwise with a reason.
+  - `"pairs"`: the median of F = 2 K_G1 - K_G2 over G1 × G2 cell pairs, with a check that the spacing is 2. It is not independent of the mixture when mixture labels are used.
+- **Prior for flat cells (`R/ploidyPrior.R`):** `ploidy_call(ploidy_prior = c("none", "248", "even"))`.
+  - It computes a whole-cell posterior over k = 1-10, with gates in this order: multi, shallow, QC fail, S, F unidentified, above range, below range, not flat.
+  - Classes `between`, `non_lattice` and `out_of_model`, plus a per-group sample gate. It is report-only and does not change `hmm_cn`, `corr.ploidy` or `copy`. Default `"none"`.
+  - `ploidy_reachability()` gives the confident and the called v bands. At the default settings only 2 and 4 can be called confidently.
+- **Per-cell profile pages:** `plot_cn_qc()` adds a second subtitle line with the QC class, S phase, contamination share and prior call when present (internal `qc_page_note()`), and lists `above_range` among the failed flags.
+
+## New: provenance and data handling
+- **`split_merged_bam()`:**
+  - writes `split_manifest.tsv`: one row per call with source BAMs, sizes, times, index, parameters, versions, counts and status (completed or stopped);
+  - copies small metadata tables given in `metadata_files` (e.g. DLP `alignment_metrics.csv.gz`, `hmmcopy_metrics.csv.gz`) into `outdir/metadata/` with md5s, so the output stays self-contained when the raw data are archived;
+  - takes a `tmpdir` argument for its temporary folder.
+- **Well metadata:**
+  - `read_well_metadata()` reads explicit DLP metrics files into `well_*` columns (row, column, total reads, duplicate fraction, library size, quality, DLP S phase);
+  - `well_exposure()` gives the read pairs M and the sequenced library share s;
+  - `add_well_metadata()` joins the columns into colData.
+- **`process.batch()`** records provenance in `metadata(sce)$songbird`: version, date, genome, bin size, `tag_overlap`, `dup_window`, `near_start_exclusion`, bedpe folders and cells. It takes `well_metadata`. `fit_overlap_g_pairs()` reads these settings back.
+- **No function searches fixed folders.** Every input is an explicit argument, and files are written only where the user says.
+
+## Dependencies
+- Imports gain `Matrix`, `S4Vectors` and `tools`.
+
 # Songbird 1.7.0 (branch `overlap_hmm`, tool requested 2026-11-12)
 
 Per-cell fragment files straight from a merged DLP+ BAM.

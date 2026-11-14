@@ -32,6 +32,73 @@ test_that("max_length reaches process.cell (TODO 0.4, review I1)", {
   expect_null(res[[1]]$max_length)
 })
 
+test_that("process.batch records its settings in metadata()$songbird and joins well metadata (TODO Q.D3)", {
+  # create_sce builds a small SingleCellExperiment named after the bedpe files, so the provenance can be attached
+  local_mocked_bindings(process.cell = function(...) list(...),
+                        create_sce = function(res) {
+                          ids <- sub("\\.bam\\.bedpe\\.gz$", "", basename(vapply(res, function(x) x$bedpe, "")))
+                          SingleCellExperiment::SingleCellExperiment(
+                            assays = list(counts = matrix(1, 2, length(ids), dimnames = list(NULL, ids))))
+                        },
+                        add_overlap_expectations = function(res, ...) res,
+                        summarise_overlap = function(sbird_sce, ...) sbird_sce)
+  b <- c("d1/x-R01-C01.bam.bedpe.gz", "d2/x-R01-C02.bam.bedpe.gz", "d1/x-R02-C01.bam.bedpe.gz")
+  sce <- process.batch(bedpes = b, n_cpu = 1, dup_window = 2, near_start_exclusion = 12, expectation = "mask")
+  md <- S4Vectors::metadata(sce)$songbird
+  expect_identical(md$version, as.character(utils::packageVersion("Songbird")))
+  expect_identical(md$version, songbird_version())
+  expect_match(md$date, "^[0-9]{4}-[0-9]{2}-[0-9]{2} ")
+  expect_identical(md$genome, "hg38")
+  expect_equal(md$bin.size, 5e5)
+  expect_equal(md$min_length, 50)
+  expect_true("max_length" %in% names(md))      # recorded as passed: NULL = per-cell 99th percentile
+  expect_null(md$max_length)
+  expect_equal(md$tag_overlap, 10)
+  expect_equal(md$dup_window, 2)
+  expect_true(md$overlap)
+  expect_equal(md$near_start_exclusion, 12)
+  expect_identical(md$expectation, "mask")
+  expect_equal(md$n_bedpe, 3)
+  expect_identical(md$bedpe_dirs, c("d1", "d2"))
+  expect_equal(md$n_bam, 0)
+  expect_false(any(grepl("^well_", names(SummarizedExperiment::colData(sce)))))
+  # max_length as passed; overlap = FALSE recorded; well metadata joined by cell ID (absent cells NA)
+  wm <- data.frame(cell_id = c("x-R02-C01", "x-R01-C01", "y-R09-C09"), well_row = c(2L, 1L, 9L),
+                   well_total_reads = c(4e5, 2e6, 1))
+  sce <- process.batch(bedpes = b, n_cpu = 1, max_length = 800, overlap = FALSE, well_metadata = wm)
+  md <- S4Vectors::metadata(sce)$songbird
+  expect_equal(md$max_length, 800)
+  expect_false(md$overlap)
+  expect_identical(sce$well_row, c(1L, NA, 2L))
+  expect_equal(sce$well_total_reads, c(2e6, NA, 4e5))
+  # an unusable well_metadata stops before any cell is processed
+  local_mocked_bindings(process.cell = function(...) stop("should not run"))
+  expect_error(process.batch(bedpes = b, n_cpu = 1, well_metadata = data.frame(id = 1)), "cell_id")
+})
+
+test_that("the provenance lists the run's cells, so runs combined with cbind() can be told apart (review F5)", {
+  local_mocked_bindings(process.cell = function(...) list(...),
+                        create_sce = function(res) {
+                          ids <- sub("\\.bam\\.bedpe\\.gz$", "", basename(vapply(res, function(x) x$bedpe, "")))
+                          SingleCellExperiment::SingleCellExperiment(
+                            assays = list(counts = matrix(1, 2, length(ids), dimnames = list(NULL, ids))))
+                        },
+                        add_overlap_expectations = function(res, ...) res,
+                        summarise_overlap = function(sbird_sce, ...) sbird_sce)
+  s1 <- process.batch(bedpes = c("d1/x-R01-C01.bam.bedpe.gz", "d1/x-R01-C02.bam.bedpe.gz"), n_cpu = 1)
+  s2 <- process.batch(bedpes = "d2/y-R03-C03.bam.bedpe.gz", n_cpu = 1, dup_window = 3)
+  expect_identical(S4Vectors::metadata(s1)$songbird$cells, c("x-R01-C01", "x-R01-C02"))
+  expect_identical(S4Vectors::metadata(s2)$songbird$cells, "y-R03-C03")
+  both <- SummarizedExperiment::cbind(s1, s2)   # base cbind finds the method only once the packages are attached
+  md <- S4Vectors::metadata(both)
+  runs <- unname(md[names(md) == "songbird"])                 # the documented way to get every run
+  expect_length(runs, 2L)
+  expect_identical(lapply(runs, `[[`, "cells"), list(c("x-R01-C01", "x-R01-C02"), "y-R03-C03"))
+  expect_equal(vapply(runs, `[[`, 0, "dup_window"), c(0, 3))
+  expect_identical(unlist(lapply(runs, `[[`, "cells")), colnames(both))
+  expect_identical(md$songbird$dup_window, 0)                 # `$` gives the first run only, as documented
+})
+
 test_that("bams and bedpes must pair up by name (TODO 0.8, review M8)", {
   mock_cell_and_sce()
   expect_error(process.batch(bams = c("d/a.bam", "d/b.bam"), bedpes = c("d/b.bam.bedpe.gz", "d/a.bam.bedpe.gz"), n_cpu = 1),

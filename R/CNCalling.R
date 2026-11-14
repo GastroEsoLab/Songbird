@@ -248,7 +248,8 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): the mean Viterbi copy
 #' number over the autosomal overlap bins. Cells with fewer than \code{min_fragments} fragments in those bins
 #' get the pooled ratio 1/(1 - r/g) instead, and cells with fewer than \code{min_fragments_pooled} get no
-#' ploidy (NA; \code{copyCall} then searches modal states 2-8). There is no clustering and no WGD test: a G2
+#' ploidy (NA; \code{copyCall} then searches modal states 2-8). Cells with r/g >= 1 (\code{ploidy_source =
+#' "above_range"}) also get NA, and no copy calls. There is no clustering and no WGD test: a G2
 #' cell or a cell after whole-genome doubling simply reads about twice the ploidy. \code{wgd} is NA (not
 #' assessed).
 #'
@@ -373,13 +374,14 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 #' "overlap")} is present), cells whose ploidy came from the overlap HMM (\code{ploidy_source == "hmm"}) take their
 #' scale from it: reads per copy = the median of segmented / hmm_cn over the HMM bins. The other cells, and all
 #' cells with \code{anchor = "peak"}, use the search over modal states around \code{corr.ploidy} (1.4.0 and earlier).
+#' Cells with \code{ploidy_source == "above_range"} (r/g >= 1) get NA copy calls (\code{copy_anchor = "none"}).
 #'
 #' @param sbird_sce the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}
 #' @param n_cpu number of cores for parallel processing; NULL uses all but one
 #' @param anchor "hmm" or "peak"; NULL chooses "hmm" when the assay \code{hmm_cn} is present
 #'
 #' @return the songbird object with the assay 'copy', the per-cell noise estimate \code{bin_noise} and the
-#'   scale used per cell, \code{copy_anchor} ("hmm" or "peak")
+#'   scale used per cell, \code{copy_anchor} ("hmm", "peak" or "none")
 #' @export
 copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL){
   if(is.null(n_cpu)){
@@ -404,7 +406,11 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL){
   sigmas[is.na(sigmas)] <- min(sigmas[sigmas > 0], na.rm = T)
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 
+  # above_range cells (r/g >= 1): no scale can be set from the overlaps, and the 2-8 search would silently
+  # report too few copies, so their copy calls are NA (1.8.0)
+  above <- src %in% 'above_range'
   cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){
+    if(above[i]) return(rep(NA_real_, nrow(segmented_matrix)))
     fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i],
              cn_anchor = if(use_anchor[i]) hmm_cn[, i] else NULL)
   }, mc.cores = n_cpu)
@@ -412,7 +418,7 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL){
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix
   sbird_sce$bin_noise <- sigmas
-  sbird_sce$copy_anchor <- ifelse(use_anchor, 'hmm', 'peak')
+  sbird_sce$copy_anchor <- ifelse(above, 'none', ifelse(use_anchor, 'hmm', 'peak'))
   return(sbird_sce)
 }
 

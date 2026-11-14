@@ -16,7 +16,14 @@ utils::globalVariables(c(
   "rev1", "rev2", "k_lo", "k_lo_rev", "k_hi", "k_hi_rev", "n_key", "pscore", "chr1", "chr2", "pos1", "pos2",
   "width1", "width2", "mapq1", "mapq2", "start1", "start2", "cigar", "flag", "pos", "mapq", "contigs", "name",
   "r2", "qcfail", "qcfail1", "qcfail2", "kc_lo", "kc_hi", "qc_both", "nchr", "n", "i.mapped", "weight", "idx",
-  "rank", "multi"
+  "rank", "multi",
+  # 1.8.0: chip contamination (chipContamination.R) and chip QC maps (plotChipQC.R)
+  "a", "b", "w", "nw", "experiment", "control", "M", "s", "column", "tw", "tw_all", "sr", "sc", "cls", "na", "nb",
+  "xa", "xb", "Ma", "Mb", "dr", "dc", "ep", "null_pairs", "null_twins", "chance_pairs", "own", "kchance", "expct",
+  "D", "dbin", "region", "kap", "hop", "wt", "k_new", "i.k_new", "mu", "chi2", "df", "phi", "ha", "hb", "resid_line",
+  "typ", "phi_p", "h_rec", "Md", "inr", "contam_hop", "contam_local", "contam_local_model", "contam_noindex",
+  "exchange_share", "d_lo", "twins", "chance", "excess", "exposure", "o1", "o2", "kappa", "source",
+  "chip_column", "chip_row", "fill", "xmin", "xmax", "ymin", "ymax", "vj", "c1", "c2", "v"
 ))
 
 #' @importFrom stats aggregate density median quantile var

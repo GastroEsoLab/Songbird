@@ -43,19 +43,42 @@
 #' }
 #' Cells without any fragment get no file; they are listed in a warning and in \code{split_summary.tsv}.
 #'
+#' Provenance, so that \code{outdir} stays self-contained once the BAMs are archived:
+#' \itemize{
+#'   \item \code{split_manifest.tsv} in \code{outdir} gets one row per call (rows accumulate over resumed runs):
+#'     \code{date}, \code{status}, \code{songbird_version}, \code{r_version}; \code{bam}, \code{bam_bytes},
+#'     \code{bam_mtime} and \code{bam_index} (absolute paths, sizes in bytes, modification times and index files of
+#'     the input BAMs, separated by \code{;} when there are several); \code{cell_tag}, \code{min_mapq},
+#'     \code{subdir}, \code{overwrite}; \code{cells_requested}, \code{cells_to_write} (not done before),
+#'     \code{cells_written} (cells given a fragment file in this call), \code{cells_without_fragments},
+#'     \code{fragments_written}; and \code{tmpdir}. \code{status} is \code{completed}, or \code{stopped} for a call
+#'     that ended in an error or was interrupted after its arguments were checked and its metadata files copied
+#'     (the row is written on exit, with the written-cell and fragment counts empty; fragment files written before
+#'     the stop stay and a resumed call skips them). A call with nothing left to write adds a \code{completed} row
+#'     with zero counts. A call stopped by an invalid argument or a metadata conflict writes nothing;
+#'   \item \code{metadata_files} are copied into \code{outdir/metadata/} under the file names they were given (a
+#'     symbolic link is copied as its target's content, under the link's name), and
+#'     \code{metadata/metadata_manifest.tsv} records each copy: \code{source} (absolute path as given, links not
+#'     resolved), \code{source_resolved} (links resolved), \code{source_mtime}, \code{copied} (absolute path),
+#'     \code{bytes}, \code{md5} (\code{tools::md5sum}) and \code{date}. A file already there with the same md5 is not
+#'     copied again (and recorded once); a file there with other content is never overwritten: the call stops before
+#'     any file is copied or any read is processed.
+#' }
+#'
 #' Memory: a worker holds one contig group's passing reads (base qualities are read again only for duplicate
 #' candidates), about 1.4 KB per read at its peak. Contigs are packed into at least 24 groups, so chromosome 1 forms a
 #' group of its own whatever \code{cores} is, and the total scales with \code{cores}. Measured: a 12 GB merged BAM
 #' (49 cells, about 117 million passing reads) peaked at 13 GB in the chromosome 1 worker; allow about that much per
 #' worker for BAMs of this size. Disk: temporary text about the size of the uncompressed output, in a temporary folder
-#' inside \code{outdir}.
+#' (\code{.split_tmp_*}) inside \code{tmpdir}, removed at the end.
 #'
 #' @param bam path(s) to coordinate-sorted, indexed (\code{.bai} or \code{.csi}) merged BAM file(s). Give all BAMs of
 #'   a library in one call: a cell's reads in several files are combined and deduplicated together. A file given twice
 #'   is used once.
 #' @param outdir output directory. Fragment files are written to
 #'   \code{file.path(outdir, subdir, paste0(cell, ".bam.bedpe.gz"))}, the layout of the shell pipeline, together with
-#'   \code{CellIDList.txt} (all cells written so far) and \code{split_summary.tsv} (counts per cell)
+#'   \code{CellIDList.txt} (all cells written so far), \code{split_summary.tsv} (counts per cell),
+#'   \code{split_manifest.tsv} (one row per call) and, with \code{metadata_files}, the folder \code{metadata/}
 #' @param cells cell IDs to write; \code{NULL} (default) takes the \code{@CO CB:} lines of the BAM header(s)
 #' @param cell_tag the read tag holding the cell ID
 #' @param min_mapq minimum mapping quality of each mate
@@ -65,6 +88,14 @@
 #'   fragments) are skipped, so an interrupted run can be resumed. Rerun with \code{TRUE} after changing the inputs or
 #'   \code{min_mapq}.
 #' @param verbose print progress messages
+#' @param metadata_files \code{NULL} (default) or paths of small tables that belong with the BAMs, such as the DLP+
+#'   \code{alignment_metrics.csv.gz} and \code{hmmcopy_metrics.csv.gz}. They are copied into
+#'   \code{file.path(outdir, "metadata")} under the file names given here (which must differ from each other; a
+#'   symbolic link keeps its own name) and listed with their md5 in \code{metadata/metadata_manifest.tsv}. Read them
+#'   back with \code{\link{read_well_metadata}}.
+#' @param tmpdir an existing folder in which the temporary folder is created (default \code{outdir}, which is created
+#'   if needed). Choose one on a disk with room for about the uncompressed output; it is removed at the end of the
+#'   call.
 #'
 #' @return invisibly, a data.table with one row per cell written in this call: \code{cell_id}, \code{reads} (records
 #'   passing the read filter), \code{pairs} (read pairs before duplicate removal), \code{duplicates} (pairs removed),
@@ -76,10 +107,16 @@
 #' @examples
 #' \dontrun{
 #' split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8)
+#' # with the DLP+ metrics kept next to the fragments, and the temporary text on another disk
+#' split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8,
+#'                  metadata_files = c("hTert-1-BLT-1X_139571A/alignment/alignment_metrics.csv.gz",
+#'                                     "hTert-1-BLT-1X_139571A/hmmcopy/hmmcopy_metrics.csv.gz"),
+#'                  tmpdir = "/scratch")
 #' }
 #' @export
 split_merged_bam <- function(bam, outdir, cells = NULL, cell_tag = 'CB', min_mapq = 30L, cores = 4L,
-                             subdir = 'individualBams', overwrite = FALSE, verbose = TRUE){
+                             subdir = 'individualBams', overwrite = FALSE, verbose = TRUE,
+                             metadata_files = NULL, tmpdir = outdir){
   for(p in c('Rsamtools', 'GenomicAlignments', 'Biostrings', 'IRanges', 'GenomicRanges')){
     if(!requireNamespace(p, quietly = TRUE)) stop('split_merged_bam needs the Bioconductor package ', p)
   }
@@ -97,6 +134,11 @@ split_merged_bam <- function(bam, outdir, cells = NULL, cell_tag = 'CB', min_map
   if(.Platform$OS.type == 'windows') cores <- 1L
   if(length(cell_tag) != 1 || !grepl('^[A-Za-z][A-Za-z0-9]$', cell_tag)) stop('cell_tag must be a two-character SAM tag')
   if(length(outdir) != 1 || is.na(outdir)) stop('outdir must be one path')
+  if(!is.character(tmpdir) || length(tmpdir) != 1 || is.na(tmpdir)) stop('tmpdir must be one path')
+  if(!dir.exists(tmpdir) && canonical_path(tmpdir) != canonical_path(outdir)){
+    stop('tmpdir does not exist: ', tmpdir)
+  }
+  metadata_files <- check_metadata_files(metadata_files)
   say <- function(...) if(verbose) message(sprintf(...))
   for(b in bam){
     if(!isTRUE(tryCatch({Rsamtools::idxstatsBam(b); TRUE}, error = function(e) FALSE))){
@@ -114,21 +156,37 @@ split_merged_bam <- function(bam, outdir, cells = NULL, cell_tag = 'CB', min_map
   if(any(grepl('[/\\\\]', cells))) stop('cell IDs must not contain path separators')
   out_dir <- file.path(outdir, subdir)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  n_meta <- copy_metadata_files(metadata_files, outdir)
+  if(n_meta > 0) say('copied %d metadata file(s) to %s', n_meta, file.path(outdir, 'metadata'))
+  if(!dir.exists(tmpdir)) stop('tmpdir does not exist: ', tmpdir)
+  # one split_manifest.tsv row per call from here on: 'completed' at the end, or 'stopped' (written on exit; a
+  # failure to write it is ignored so that it never hides the error) when the call ends in an error or is
+  # interrupted, so that fragment files written by a failed call keep a trace. manifest() reads todo, sm and status
+  # as they are when it runs.
+  todo <- NULL; sm <- NULL; status <- 'stopped'
+  manifest <- function() append_tsv_rows(split_manifest_row(bam, cells, todo, sm, cell_tag, min_mapq, subdir, overwrite,
+                                                            tmpdir, status), file.path(outdir, 'split_manifest.tsv'))
+  on.exit(if(identical(status, 'stopped')) try(manifest(), silent = TRUE), add = TRUE)
   files <- file.path(out_dir, paste0(cells, '.bam.bedpe.gz'))
   sum_file <- file.path(outdir, 'split_summary.tsv')
   old <- if(file.exists(sum_file)) fread(sum_file, colClasses = list(character = c('cell_id', 'file'))) else NULL
   done_empty <- if(!overwrite && !is.null(old) && 'fragments' %in% names(old)) old[fragments == 0, cell_id] else character(0)
   todo <- if(overwrite) cells else cells[!file.exists(files) & !(cells %in% done_empty)]
   say('%d cells, %d to write', length(cells), length(todo))
-  if(length(todo) == 0) return(invisible(summary_template()))
+  if(length(todo) == 0){
+    sm <- summary_template()
+    status <- 'completed'
+    manifest()
+    return(invisible(sm))
+  }
 
   # contigs of all BAM headers in header order; idxstats only balance the groups
   ct <- contig_table(bam)
   if(nrow(ct) == 0) stop('the BAM header(s) list no contigs')
   chunks <- pack_contigs(ct, n_groups = max(24L, 2L * cores))
   targets <- lapply(bam, function(b) names(Rsamtools::scanBamHeader(b, what = 'targets')[[1]]$targets))
-  tmp <- tempfile('.split_tmp_', tmpdir = outdir)
-  if(!dir.create(tmp)) stop('could not create a temporary folder in ', outdir)
+  tmp <- tempfile('.split_tmp_', tmpdir = tmpdir)
+  if(!dir.create(tmp)) stop('could not create a temporary folder in ', tmpdir)
   on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   say('%d BAM file(s), %d contigs in %d groups, %d workers', length(bam), nrow(ct), length(chunks), cores)
 
@@ -201,6 +259,8 @@ split_merged_bam <- function(bam, outdir, cells = NULL, cell_tag = 'CB', min_map
   id_file <- file.path(outdir, 'CellIDList.txt')
   ids <- unique(c(if(file.exists(id_file)) fread(id_file, header = FALSE, colClasses = 'character')[[1]], sm$cell_id[written]))
   write_atomic(data.table(ids, ids), id_file, col.names = FALSE)
+  status <- 'completed'
+  manifest()
   say('wrote %d cells: %s fragments (median %.0f per cell), %s duplicate pairs removed, %s orphan reads, in %.1f min',
       sum(written), format(sum(sm$fragments), big.mark = ','), stats::median(sm$fragments),
       format(sum(sm$duplicates), big.mark = ','), format(sum(sm$orphans), big.mark = ','),
@@ -227,6 +287,116 @@ write_atomic <- function(x, file, ...){
   tmpf <- paste0(file, '.tmp')
   fwrite(x, tmpf, sep = '\t', ...)
   if(!file.rename(tmpf, file)) stop('could not write ', file)
+}
+
+# append rows to a tab-separated table (all columns kept as text; new columns are added), via write_atomic
+append_tsv_rows <- function(rows, file){
+  old <- if(file.exists(file)) fread(file, sep = '\t', colClasses = 'character') else NULL
+  new <- as.data.table(lapply(rows, as.character))
+  write_atomic(rbind(old, new, fill = TRUE), file)
+}
+
+fmt_time <- function(x) format(x, '%Y-%m-%d %H:%M:%S %Z')
+
+# the index file next to a BAM (x.bam.bai, x.bai, x.bam.csi or x.csi), or NA. Only a name ending in .bam has its
+# extension replaced, so that a BAM named otherwise is never recorded as its own index.
+bam_index_path <- function(b){
+  stem <- if(grepl('\\.bam$', b)) sub('\\.bam$', '', b) else NULL
+  cand <- c(paste0(b, '.bai'), if(!is.null(stem)) paste0(stem, '.bai'), paste0(b, '.csi'), if(!is.null(stem)) paste0(stem, '.csi'))
+  cand <- cand[file.exists(cand) & !dir.exists(cand)]
+  if(length(cand)) normalizePath(cand[1]) else NA_character_
+}
+
+# a path made absolute, its longest existing part canonical (normalizePath) and the rest appended, so that spellings
+# of a folder that does not exist yet ('out', 'out/', './out') compare equal
+canonical_path <- function(p){
+  p <- path.expand(p)
+  rest <- character(0)
+  while(!file.exists(p)){
+    d <- dirname(p)
+    if(identical(d, p)) break
+    rest <- c(basename(p), rest)
+    p <- d
+  }
+  rest <- rest[!(rest %in% c('', '.'))]
+  base <- normalizePath(p, mustWork = FALSE)
+  if(length(rest)) paste(c(sub('[/\\\\]+$', '', base), rest), collapse = '/') else base
+}
+
+# one row of split_manifest.tsv (TODO Q.D1); several BAMs are joined with ';'. A 'stopped' call has no written-cell
+# or fragment counts (NA), and cells_to_write is NA if it stopped before they were known.
+split_manifest_row <- function(bam, cells, todo, sm, cell_tag, min_mapq, subdir, overwrite, tmpdir, status = 'completed'){
+  j <- function(x) paste(x, collapse = ';')
+  done <- identical(status, 'completed')
+  data.table(date = fmt_time(Sys.time()), status = status, songbird_version = songbird_version(),
+             r_version = paste(R.version$major, R.version$minor, sep = '.'),
+             bam = j(normalizePath(bam)), bam_bytes = j(sprintf('%.0f', file.size(bam))),
+             bam_mtime = j(fmt_time(file.mtime(bam))), bam_index = j(vapply(bam, bam_index_path, '')),
+             cell_tag = cell_tag, min_mapq = min_mapq, subdir = subdir, overwrite = overwrite,
+             cells_requested = length(cells), cells_to_write = if(is.null(todo)) NA_integer_ else length(todo),
+             cells_written = if(done) sum(!is.na(sm$file)) else NA_integer_,
+             cells_without_fragments = if(done) sum(is.na(sm$file)) else NA_integer_,
+             fragments_written = if(done) sprintf('%.0f', sum(as.numeric(sm$fragments))) else NA_character_,
+             tmpdir = normalizePath(tmpdir))
+}
+
+# validate metadata_files: existing files with distinct names; returns absolute paths that keep the given file names
+# (only the folders are resolved, so a symbolic link keeps its own name, not its target's); a path given twice once
+check_metadata_files <- function(files){
+  if(is.null(files) || length(files) == 0) return(character(0))
+  if(!is.character(files) || anyNA(files) || any(files == '')) stop('metadata_files must be file paths')
+  miss <- files[!file.exists(files) | dir.exists(files)]
+  if(length(miss)) stop('metadata file(s) not found: ', paste(miss, collapse = ', '))
+  files <- unique(file.path(normalizePath(dirname(files)), basename(files)))
+  nm <- basename(files)
+  if(anyDuplicated(nm)){
+    stop('metadata_files must have distinct file names (they are copied into one folder); repeated: ',
+         paste(unique(nm[duplicated(nm)]), collapse = ', '))
+  }
+  if('metadata_manifest.tsv' %in% nm) stop('metadata_manifest.tsv is the name of the manifest; rename that file')
+  files
+}
+
+# copy metadata files into <outdir>/metadata and record them in metadata_manifest.tsv (TODO Q.D1). Every target is
+# checked before anything is copied: an identical file (same md5) is skipped, a different one stops the call.
+# Returns the number of files copied.
+copy_metadata_files <- function(files, outdir){
+  if(length(files) == 0) return(0L)
+  mdir <- file.path(outdir, 'metadata')
+  dest <- file.path(mdir, basename(files))
+  src_md5 <- unname(tools::md5sum(files))
+  same <- rep(FALSE, length(files))
+  there <- file.exists(dest)
+  if(any(there)){
+    same[there] <- (unname(tools::md5sum(dest[there])) == src_md5[there]) %in% TRUE
+    bad <- there & !same
+    if(any(bad)){
+      stop('metadata file(s) with different content already in ', mdir, ': ', paste(basename(files[bad]), collapse = ', '),
+           '. Existing files are never overwritten; give the new files other names or move the old ones away.')
+    }
+  }
+  dir.create(mdir, recursive = TRUE, showWarnings = FALSE)
+  man_file <- file.path(mdir, 'metadata_manifest.tsv')
+  recorded <- if(file.exists(man_file)) fread(man_file, sep = '\t', colClasses = 'character')$copied else character(0)
+  rows <- list()
+  for(i in seq_along(files)){
+    if(same[i] && normalizePath(dest[i]) %in% recorded) next
+    if(!same[i]){
+      part <- paste0(dest[i], '.part')
+      if(!file.copy(files[i], part, overwrite = TRUE, copy.date = TRUE)) stop('could not copy ', files[i], ' to ', mdir)
+      if(!identical(unname(tools::md5sum(part)), src_md5[i])){
+        unlink(part)
+        stop('the copy of ', files[i], ' differs from the source (disk full?)')
+      }
+      if(!file.rename(part, dest[i])) stop('could not write ', dest[i])
+    }
+    rows[[length(rows) + 1L]] <- data.table(source = files[i], source_resolved = normalizePath(files[i]),
+                                            source_mtime = fmt_time(file.mtime(files[i])),
+                                            copied = normalizePath(dest[i]), bytes = sprintf('%.0f', file.size(files[i])),
+                                            md5 = src_md5[i], date = fmt_time(Sys.time()))
+  }
+  if(length(rows)) append_tsv_rows(rbindlist(rows), man_file)
+  sum(!same)
 }
 
 # cell IDs from the header's @CO lines (CellIDGenerator.R: '.*CB:(.*)')

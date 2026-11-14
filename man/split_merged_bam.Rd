@@ -13,7 +13,9 @@ split_merged_bam(
   cores = 4L,
   subdir = "individualBams",
   overwrite = FALSE,
-  verbose = TRUE
+  verbose = TRUE,
+  metadata_files = NULL,
+  tmpdir = outdir
 )
 }
 \arguments{
@@ -23,7 +25,8 @@ is used once.}
 
 \item{outdir}{output directory. Fragment files are written to
 \code{file.path(outdir, subdir, paste0(cell, ".bam.bedpe.gz"))}, the layout of the shell pipeline, together with
-\code{CellIDList.txt} (all cells written so far) and \code{split_summary.tsv} (counts per cell)}
+\code{CellIDList.txt} (all cells written so far), \code{split_summary.tsv} (counts per cell),
+\code{split_manifest.tsv} (one row per call) and, with \code{metadata_files}, the folder \code{metadata/}}
 
 \item{cells}{cell IDs to write; \code{NULL} (default) takes the \code{@CO CB:} lines of the BAM header(s)}
 
@@ -40,6 +43,16 @@ fragments) are skipped, so an interrupted run can be resumed. Rerun with \code{T
 \code{min_mapq}.}
 
 \item{verbose}{print progress messages}
+
+\item{metadata_files}{\code{NULL} (default) or paths of small tables that belong with the BAMs, such as the DLP+
+\code{alignment_metrics.csv.gz} and \code{hmmcopy_metrics.csv.gz}. They are copied into
+\code{file.path(outdir, "metadata")} under the file names given here (which must differ from each other; a
+symbolic link keeps its own name) and listed with their md5 in \code{metadata/metadata_manifest.tsv}. Read them
+back with \code{\link{read_well_metadata}}.}
+
+\item{tmpdir}{an existing folder in which the temporary folder is created (default \code{outdir}, which is created
+if needed). Choose one on a disk with room for about the uncompressed output; it is removed at the end of the
+call.}
 }
 \value{
 invisibly, a data.table with one row per cell written in this call: \code{cell_id}, \code{reads} (records
@@ -86,15 +99,42 @@ with these deliberate exceptions, all on input that does not occur in DLP+ BWA o
 Cells without any fragment get no file; they are listed in a warning and in \code{split_summary.tsv}.
 }
 \details{
+Provenance, so that \code{outdir} stays self-contained once the BAMs are archived:
+\itemize{
+  \item \code{split_manifest.tsv} in \code{outdir} gets one row per call (rows accumulate over resumed runs):
+    \code{date}, \code{status}, \code{songbird_version}, \code{r_version}; \code{bam}, \code{bam_bytes},
+    \code{bam_mtime} and \code{bam_index} (absolute paths, sizes in bytes, modification times and index files of
+    the input BAMs, separated by \code{;} when there are several); \code{cell_tag}, \code{min_mapq},
+    \code{subdir}, \code{overwrite}; \code{cells_requested}, \code{cells_to_write} (not done before),
+    \code{cells_written} (cells given a fragment file in this call), \code{cells_without_fragments},
+    \code{fragments_written}; and \code{tmpdir}. \code{status} is \code{completed}, or \code{stopped} for a call
+    that ended in an error or was interrupted after its arguments were checked and its metadata files copied
+    (the row is written on exit, with the written-cell and fragment counts empty; fragment files written before
+    the stop stay and a resumed call skips them). A call with nothing left to write adds a \code{completed} row
+    with zero counts. A call stopped by an invalid argument or a metadata conflict writes nothing;
+  \item \code{metadata_files} are copied into \code{outdir/metadata/} under the file names they were given (a
+    symbolic link is copied as its target's content, under the link's name), and
+    \code{metadata/metadata_manifest.tsv} records each copy: \code{source} (absolute path as given, links not
+    resolved), \code{source_resolved} (links resolved), \code{source_mtime}, \code{copied} (absolute path),
+    \code{bytes}, \code{md5} (\code{tools::md5sum}) and \code{date}. A file already there with the same md5 is not
+    copied again (and recorded once); a file there with other content is never overwritten: the call stops before
+    any file is copied or any read is processed.
+}
+
 Memory: a worker holds one contig group's passing reads (base qualities are read again only for duplicate
 candidates), about 1.4 KB per read at its peak. Contigs are packed into at least 24 groups, so chromosome 1 forms a
 group of its own whatever \code{cores} is, and the total scales with \code{cores}. Measured: a 12 GB merged BAM
 (49 cells, about 117 million passing reads) peaked at 13 GB in the chromosome 1 worker; allow about that much per
 worker for BAMs of this size. Disk: temporary text about the size of the uncompressed output, in a temporary folder
-inside \code{outdir}.
+(\code{.split_tmp_*}) inside \code{tmpdir}, removed at the end.
 }
 \examples{
 \dontrun{
 split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8)
+# with the DLP+ metrics kept next to the fragments, and the temporary text on another disk
+split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8,
+                 metadata_files = c("hTert-1-BLT-1X_139571A/alignment/alignment_metrics.csv.gz",
+                                    "hTert-1-BLT-1X_139571A/hmmcopy/hmmcopy_metrics.csv.gz"),
+                 tmpdir = "/scratch")
 }
 }

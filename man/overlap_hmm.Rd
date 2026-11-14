@@ -35,13 +35,18 @@ overlap_hmm(
 out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0 every state
 fits equally). Their \code{hmm_cn} is NA.}
 
-\item{n_cpu}{number of cores; NULL uses all but one}
+\item{n_cpu}{number of cores; NULL uses all but one
+
+Cells with r/g >= 1 (more DNA than about 8-10 copies, e.g. multi-cell or flooded wells) have no finite
+overlap ploidy: \code{pooled_ploidy} is Inf and \code{ploidy_source} is "above_range", whatever their depth
+(before 1.8.0 both were NA, or "hmm" with an HMM pinned at its top state).}
 }
 \value{
 the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins)
   and colData \code{hmm_ploidy} (mean Viterbi copy number), \code{hmm_frac_modal}, \code{hmm_bins},
-  \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the same bins),
-  \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow" or NA) and \code{overlap_g} (the g used)
+  \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the HMM's bins,
+  near-empty bins left out; Inf when r/g >= 1), \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow",
+  "above_range", or NA when no bin has a finite expectation) and \code{overlap_g} (the g used)
 }
 \description{
 Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},

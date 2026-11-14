@@ -62,7 +62,8 @@ Sets each cell's ploidy (\code{corr.ploidy}), which \code{copyCall} uses.
 present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): the mean Viterbi copy
 number over the autosomal overlap bins. Cells with fewer than \code{min_fragments} fragments in those bins
 get the pooled ratio 1/(1 - r/g) instead, and cells with fewer than \code{min_fragments_pooled} get no
-ploidy (NA; \code{copyCall} then searches modal states 2-8). There is no clustering and no WGD test: a G2
+ploidy (NA; \code{copyCall} then searches modal states 2-8). Cells with r/g >= 1 (\code{ploidy_source =
+"above_range"}) also get NA, and no copy calls. There is no clustering and no WGD test: a G2
 cell or a cell after whole-genome doubling simply reads about twice the ploidy. \code{wgd} is NA (not
 assessed).
 

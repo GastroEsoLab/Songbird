@@ -261,6 +261,8 @@ adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask
 #'   \item \code{qc_depth_vs_hmm}: read depth and HMM states disagree, i.e. the bin-weighted mean of
 #'     |depth / state - 1| over HMM segments of at least 5 bins exceeds \code{depth_hmm_max};
 #'   \item \code{qc_shallow}: the ploidy did not come from the HMM (too few fragments);
+#'   \item \code{qc_above_range}: r/g >= 1, more DNA than the overlap model can read (\code{ploidy_source =
+#'     "above_range"}; before 1.8.0 such cells were flagged as shallow);
 #'   \item \code{qc_adjacency} (if the adjacency assays exist and \code{adjacency = TRUE}): the cell is off the
 #'     overlap / same-molecule-neighbour line (\code{adjacency_qc}); NA where that line does not hold.
 #' }
@@ -342,13 +344,15 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   sbird_sce$qc_karyotype <- (kary_dev > karyotype_max) %in% TRUE
   sbird_sce$qc_missing_chromosome <- (min_chr < missing_max) %in% TRUE
   sbird_sce$qc_depth_vs_hmm <- (dev > depth_hmm_max) %in% TRUE
-  sbird_sce$qc_shallow <- !(cd$ploidy_source %in% 'hmm')
+  # 1.8.0: above-range cells (r/g >= 1) have their own flag instead of being called shallow
+  sbird_sce$qc_above_range <- cd$ploidy_source %in% 'above_range'
+  sbird_sce$qc_shallow <- !(cd$ploidy_source %in% c('hmm', 'above_range'))
   adj_flag <- rep(FALSE, n)
   if(adjacency && all(c('overlap_D_sig', 'overlap_D_bg') %in% SummarizedExperiment::assayNames(sbird_sce))){
     sbird_sce <- adjacency_qc(sbird_sce, group = group)
     adj_flag <- sbird_sce$qc_adjacency %in% TRUE
   }
   sbird_sce$qc_pass <- !(sbird_sce$qc_top_state | sbird_sce$qc_karyotype | sbird_sce$qc_missing_chromosome |
-                           sbird_sce$qc_depth_vs_hmm | sbird_sce$qc_shallow | adj_flag)
+                           sbird_sce$qc_depth_vs_hmm | sbird_sce$qc_shallow | sbird_sce$qc_above_range | adj_flag)
   sbird_sce
 }

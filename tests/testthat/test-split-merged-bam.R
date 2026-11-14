@@ -187,6 +187,190 @@ test_that('split_merged_bam rejects BAMs without an index or cells', {
   expect_error(split_merged_bam(file.path(dir, 'x.bam'), file.path(dir, 'o'), verbose = FALSE), 'cells')
 })
 
+test_that('split_merged_bam writes a manifest per call, copies metadata files with their md5, and uses tmpdir (TODO Q.D1)', {
+  dir <- withr::local_tempdir()
+  bam <- write_test_bam(c(sam_header(c('cellA', 'cellB')), hand_cases()), file.path(dir, 'm.bam'))
+  src <- file.path(dir, 'raw'); dir.create(src)
+  m1 <- file.path(src, 'alignment_metrics.csv.gz'); m2 <- file.path(src, 'hmmcopy_metrics.csv.gz')
+  data.table::fwrite(data.frame(cell_id = c('cellA', 'cellB'), total_reads = c(100, 200)), m1)
+  data.table::fwrite(data.frame(cell_id = c('cellA', 'cellB'), quality = c(0.9, 0.1)), m2)
+  tdir <- file.path(dir, 'scratch'); dir.create(tdir)
+  o <- file.path(dir, 'out')
+  # the temporary folder is made in tmpdir while the contig groups are read
+  seen_tmpdir <- character(0); seen_outdir <- character(0)
+  real_run_parallel <- run_parallel
+  local_mocked_bindings(run_parallel = function(x, f, cores){
+    seen_tmpdir <<- c(seen_tmpdir, list.files(tdir, all.files = TRUE, no.. = TRUE))
+    seen_outdir <<- c(seen_outdir, list.files(o, pattern = '^\\.split_tmp_', all.files = TRUE))
+    real_run_parallel(x, f, cores)
+  })
+  sm <- split_merged_bam(bam, o, cells = 'cellA', cores = 1, verbose = FALSE, metadata_files = c(m1, m2), tmpdir = tdir)
+  expect_gt(length(seen_tmpdir), 0)
+  expect_true(all(startsWith(seen_tmpdir, '.split_tmp_')))
+  expect_length(seen_outdir, 0)
+  expect_length(list.files(tdir, all.files = TRUE, no.. = TRUE), 0)          # removed at the end
+  # manifest: one row for this call
+  man <- data.table::fread(file.path(o, 'split_manifest.tsv'), colClasses = 'character')
+  expect_equal(nrow(man), 1L)
+  expect_identical(man$status, 'completed')
+  expect_identical(man$bam, normalizePath(bam))
+  expect_identical(man$bam_bytes, sprintf('%.0f', file.size(bam)))
+  expect_identical(man$bam_index, normalizePath(paste0(bam, '.bai')))
+  expect_identical(man$songbird_version, as.character(utils::packageVersion('Songbird')))
+  expect_identical(man$r_version, paste(R.version$major, R.version$minor, sep = '.'))
+  expect_identical(man$cell_tag, 'CB')
+  expect_identical(man$min_mapq, '30')
+  expect_identical(man$subdir, 'individualBams')
+  expect_identical(man$cells_requested, '1')
+  expect_identical(man$cells_written, '1')
+  expect_identical(man$fragments_written, sprintf('%.0f', sum(sm$fragments)))
+  expect_identical(man$tmpdir, normalizePath(tdir))
+  expect_true(all(c('date', 'bam_mtime', 'overwrite', 'cells_to_write', 'cells_without_fragments') %in% names(man)))
+  # metadata: copied byte for byte, recorded with md5
+  cp <- file.path(o, 'metadata', basename(c(m1, m2)))
+  expect_true(all(file.exists(cp)))
+  expect_identical(unname(tools::md5sum(cp)), unname(tools::md5sum(c(m1, m2))))
+  mm <- data.table::fread(file.path(o, 'metadata', 'metadata_manifest.tsv'), colClasses = 'character')
+  expect_identical(mm$source, normalizePath(c(m1, m2)))
+  expect_identical(mm$source_resolved, normalizePath(c(m1, m2)))
+  expect_identical(mm$copied, normalizePath(cp))
+  expect_identical(mm$md5, unname(tools::md5sum(c(m1, m2))))
+  expect_identical(mm$bytes, sprintf('%.0f', file.size(c(m1, m2))))
+  expect_true(all(c('date', 'source_mtime') %in% names(mm)))
+  expect_identical(read_well_metadata(cp[1], cp[2])$well_quality, c(0.9, 0.1))   # readable from the copies
+  # resumed run (default tmpdir = outdir): one more row; the identical metadata file is neither copied nor recorded again.
+  # The copy's time is moved back: a new copy would carry m1's time again (copy.date = TRUE)
+  t_old <- as.POSIXct('2001-02-03 04:05:06', tz = 'UTC')
+  Sys.setFileTime(cp[1], t_old)
+  split_merged_bam(bam, o, cores = 1, verbose = FALSE, metadata_files = m1)
+  expect_equal(as.numeric(file.mtime(cp[1])), as.numeric(t_old))
+  man <- data.table::fread(file.path(o, 'split_manifest.tsv'), colClasses = 'character')
+  expect_equal(nrow(man), 2L)
+  expect_identical(man$status, c('completed', 'completed'))
+  expect_identical(man$cells_requested, c('1', '2'))
+  expect_identical(man$cells_written, c('1', '1'))
+  expect_identical(man$tmpdir[2], normalizePath(o))
+  expect_length(list.files(o, pattern = '^\\.split_tmp_', all.files = TRUE), 0)
+  expect_equal(nrow(data.table::fread(file.path(o, 'metadata', 'metadata_manifest.tsv'))), 2L)
+  # nothing left to write: still one row, with zero counts
+  expect_equal(nrow(split_merged_bam(bam, o, cores = 1, verbose = FALSE)), 0L)
+  man <- data.table::fread(file.path(o, 'split_manifest.tsv'), colClasses = 'character')
+  expect_equal(nrow(man), 3L)
+  expect_identical(man$cells_written[3], '0')
+  expect_identical(man$fragments_written[3], '0')
+  # a different file of the same name is never overwritten; the call stops before reading any BAM
+  m3 <- file.path(dir, 'other', 'alignment_metrics.csv.gz'); dir.create(dirname(m3))
+  data.table::fwrite(data.frame(cell_id = 'cellA', total_reads = 999), m3)
+  expect_error(split_merged_bam(bam, o, cores = 1, verbose = FALSE, metadata_files = m3), 'different content.*alignment_metrics')
+  expect_identical(unname(tools::md5sum(cp[1])), unname(tools::md5sum(m1)))
+  expect_equal(nrow(data.table::fread(file.path(o, 'split_manifest.tsv'))), 3L)
+  # validation
+  expect_error(split_merged_bam(bam, o, verbose = FALSE, metadata_files = c(m1, m3)), 'distinct file names')
+  expect_error(split_merged_bam(bam, o, verbose = FALSE, metadata_files = file.path(dir, 'none.csv')), 'not found')
+  expect_error(split_merged_bam(bam, file.path(dir, 'o2'), verbose = FALSE, tmpdir = file.path(dir, 'none')), 'tmpdir does not exist')
+  expect_false(dir.exists(file.path(dir, 'o2')))
+})
+
+test_that('split_merged_bam copies symbolically linked metadata files under the names given (review F1)', {
+  skip_on_os('windows')
+  dir <- withr::local_tempdir()
+  bam <- write_test_bam(c(sam_header(c('cellA', 'cellB')), hand_cases()), file.path(dir, 'm.bam'))
+  src <- file.path(dir, 'raw'); dir.create(src)
+  t1 <- file.path(src, 'v2_metrics_export.csv.gz'); t2 <- file.path(src, 'hmm_v7.csv')
+  data.table::fwrite(data.frame(cell_id = c('cellA', 'cellB'), total_reads = c(100, 200)), t1)
+  data.table::fwrite(data.frame(cell_id = c('cellA', 'cellB'), quality = c(0.9, 0.1)), t2)
+  lk <- file.path(dir, 'links'); dir.create(lk)
+  l1 <- file.path(lk, 'alignment_metrics.csv.gz'); l2 <- file.path(lk, 'hmmcopy_metrics.csv')
+  skip_if_not(file.symlink(t1, l1) && file.symlink(t2, l2), 'symbolic links not supported')
+  o <- file.path(dir, 'out')
+  split_merged_bam(bam, o, cells = 'cellA', cores = 1, verbose = FALSE, metadata_files = c(l1, l2))
+  cp <- file.path(o, 'metadata', basename(c(l1, l2)))
+  expect_true(all(file.exists(cp)))
+  expect_false(any(file.exists(file.path(o, 'metadata', basename(c(t1, t2))))))   # not under the targets' names
+  expect_identical(Sys.readlink(cp), c('', ''))                                     # real files, not links
+  expect_identical(unname(tools::md5sum(cp)), unname(tools::md5sum(c(t1, t2))))
+  mm <- data.table::fread(file.path(o, 'metadata', 'metadata_manifest.tsv'), colClasses = 'character')
+  expect_identical(mm$source, file.path(normalizePath(lk), basename(c(l1, l2))))   # the link, as given
+  expect_identical(mm$source_resolved, normalizePath(c(t1, t2)))                     # its target
+  expect_identical(mm$copied, normalizePath(cp))
+  expect_identical(read_well_metadata(cp[1], cp[2])$well_quality, c(0.9, 0.1))
+  # two links of one name in two folders are refused, although their targets' names differ
+  lk2 <- file.path(dir, 'links2'); dir.create(lk2)
+  l3 <- file.path(lk2, 'alignment_metrics.csv.gz'); file.symlink(t2, l3)
+  expect_error(split_merged_bam(bam, o, verbose = FALSE, metadata_files = c(l1, l3)), 'distinct file names.*alignment_metrics')
+  # two differently named links to one target: each is kept under its own name
+  l4 <- file.path(lk, 'alignment_metrics_b.csv.gz'); file.symlink(t1, l4)
+  split_merged_bam(bam, o, cells = 'cellA', cores = 1, verbose = FALSE, metadata_files = c(l1, l4))
+  expect_true(file.exists(file.path(o, 'metadata', 'alignment_metrics_b.csv.gz')))
+  mm <- data.table::fread(file.path(o, 'metadata', 'metadata_manifest.tsv'), colClasses = 'character')
+  expect_identical(basename(mm$copied), c(basename(c(l1, l2)), 'alignment_metrics_b.csv.gz'))
+  expect_identical(mm$source_resolved[3], normalizePath(t1))
+})
+
+test_that('the manifest records the index file, never the BAM itself (review F3)', {
+  d <- withr::local_tempdir()
+  mk <- function(...) { p <- file.path(d, ...); file.create(p); p }
+  x <- mk('merged.sorted'); mk('merged.sorted.csi')
+  expect_identical(bam_index_path(x), normalizePath(file.path(d, 'merged.sorted.csi')))
+  expect_true(is.na(bam_index_path(mk('no_index'))))
+  expect_true(is.na(bam_index_path(mk('no_index.bam'))))
+  z <- mk('z.bam'); mk('z.bai')
+  expect_identical(bam_index_path(z), normalizePath(file.path(d, 'z.bai')))
+  w <- mk('w.bam'); mk('w.bam.csi')
+  expect_identical(bam_index_path(w), normalizePath(file.path(d, 'w.bam.csi')))
+  v <- mk('v.bam'); mk('v.bam.bai'); mk('v.bam.csi')
+  expect_identical(bam_index_path(v), normalizePath(file.path(d, 'v.bam.bai')))   # .bai first
+})
+
+test_that('split_merged_bam: a call that stops leaves a "stopped" manifest row; tmpdir may spell outdir differently (review F6, F8)', {
+  dir <- withr::local_tempdir()
+  bam <- write_test_bam(c(sam_header(c('cellA', 'cellB')), hand_cases()), file.path(dir, 'm.bam'))
+  m1 <- file.path(dir, 'alignment_metrics.csv')
+  data.table::fwrite(data.frame(cell_id = 'cellA', total_reads = 1), m1)
+  o <- file.path(dir, 'out')
+  man_file <- file.path(o, 'split_manifest.tsv')
+  read_man <- function() data.table::fread(man_file, colClasses = 'character')
+  counts_empty <- function(man, i) all(c(man$cells_written[i], man$cells_without_fragments[i], man$fragments_written[i]) %in% c('', NA))
+  # an invalid argument: nothing is written
+  expect_error(split_merged_bam(bam, o, min_mapq = -1, verbose = FALSE), 'min_mapq')
+  expect_false(file.exists(man_file))
+  # stopped after the metadata were copied (no read of the requested cell passes): one 'stopped' row, counts empty
+  expect_error(split_merged_bam(bam, o, cells = 'nobody', cores = 1, verbose = FALSE, metadata_files = m1), 'no read passed')
+  expect_true(file.exists(file.path(o, 'metadata', 'alignment_metrics.csv')))
+  man <- read_man()
+  expect_equal(nrow(man), 1L)
+  expect_identical(man$status, 'stopped')
+  expect_identical(man$cells_requested, '1')
+  expect_identical(man$cells_to_write, '1')
+  expect_true(counts_empty(man, 1))
+  expect_identical(man$bam, normalizePath(bam))
+  # a worker that dies: another 'stopped' row; the temporary folder is still removed
+  die <- function(){
+    local_mocked_bindings(run_parallel = function(x, f, cores) list(NULL))
+    split_merged_bam(bam, o, cells = 'cellA', cores = 1, verbose = FALSE)
+  }
+  expect_error(die(), 'worker died')
+  expect_length(list.files(o, pattern = '^\\.split_tmp_', all.files = TRUE), 0)
+  # resumed: 'completed'
+  sm <- split_merged_bam(bam, o, cells = 'cellA', cores = 1, verbose = FALSE)
+  man <- read_man()
+  expect_identical(man$status, c('stopped', 'stopped', 'completed'))
+  expect_true(counts_empty(man, 2))
+  expect_identical(man$cells_written[3], '1')
+  expect_identical(man$fragments_written[3], sprintf('%.0f', sum(sm$fragments)))
+  # tmpdir naming a folder that does not exist yet but is outdir, spelled differently
+  o3 <- file.path(dir, 'o3')
+  expect_equal(nrow(split_merged_bam(bam, o3, cells = 'cellA', cores = 1, verbose = FALSE, tmpdir = paste0(o3, '/'))), 1L)
+  o4 <- file.path(dir, 'o4')
+  split_merged_bam(bam, o4, cells = 'cellA', cores = 1, verbose = FALSE, tmpdir = file.path(dir, '.', 'o4'))
+  expect_identical(data.table::fread(file.path(o4, 'split_manifest.tsv'), colClasses = 'character')$tmpdir, normalizePath(o4))
+  expect_identical(canonical_path(file.path(dir, 'nx', 'y', '')), canonical_path(file.path(dir, '.', 'nx', 'y')))
+  expect_false(identical(canonical_path(file.path(dir, 'nx')), canonical_path(file.path(dir, 'ny'))))
+  # a tmpdir that is neither an existing folder nor outdir still stops before anything is written
+  expect_error(split_merged_bam(bam, file.path(dir, 'o5'), verbose = FALSE, tmpdir = file.path(dir, 'o5', 'tmp')), 'tmpdir does not exist')
+  expect_false(dir.exists(file.path(dir, 'o5')))
+})
+
 test_that('process.batch runs on bedpe files alone: cell IDs from the file names, empty files tolerated', {
   skip_if_not_installed('QDNAseq.hg38')
   dir <- withr::local_tempdir()

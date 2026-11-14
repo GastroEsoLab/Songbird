@@ -1,7 +1,7 @@
 Package: Songbird
 Type: Package
 Title: Wavelet Based Segmentation and Copy Number Estimation for DLP+ scDNAseq data
-Version: 1.7.0
+Version: 1.8.0
 Author: Ben Wesley
 Maintainer: Ben Wesley <bkw2118@columbia.edu>
 Description: Segments Structural Variants and Identifies
@@ -20,6 +20,7 @@ Imports:
     grid,
     igraph,
     IRanges,
+    Matrix,
     methods,
     parallel,
     pbmcapply,
@@ -27,11 +28,13 @@ Imports:
     QDNAseq.hg38,
     QDNAseq.hg19,
     RANN,
+    S4Vectors,
     scico,
     SingleCellExperiment,
     stats,
     SummarizedExperiment,
     tidyr,
+    tools,
     unbalhaar,
     utils
 Suggests:

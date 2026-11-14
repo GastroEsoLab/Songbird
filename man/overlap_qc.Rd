@@ -43,6 +43,8 @@ Per-cell QC flags for the overlap-based ploidy and the anchored copy calls:
   \item \code{qc_depth_vs_hmm}: read depth and HMM states disagree, i.e. the bin-weighted mean of
     |depth / state - 1| over HMM segments of at least 5 bins exceeds \code{depth_hmm_max};
   \item \code{qc_shallow}: the ploidy did not come from the HMM (too few fragments);
+  \item \code{qc_above_range}: r/g >= 1, more DNA than the overlap model can read (\code{ploidy_source =
+    "above_range"}; before 1.8.0 such cells were flagged as shallow);
   \item \code{qc_adjacency} (if the adjacency assays exist and \code{adjacency = TRUE}): the cell is off the
     overlap / same-molecule-neighbour line (\code{adjacency_qc}); NA where that line does not hold.
 }

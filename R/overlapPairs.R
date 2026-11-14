@@ -293,6 +293,6 @@ summarise_overlap <- function(sbird_sce, expectation = 'panel'){
     SummarizedExperiment::colData(sbird_sce)[[paste0('overlap_r_', model)]] <- r
   }
   r <- SummarizedExperiment::colData(sbird_sce)[[paste0('overlap_r_', expectation)]]
-  sbird_sce$overlap_ploidy <- ifelse(is.finite(r) & r < 1, 1 / (1 - r), NA_real_)
+  sbird_sce$overlap_ploidy <- ifelse(is.finite(r) & r < 1, 1 / (1 - r), ifelse(is.finite(r), Inf, NA_real_))
   sbird_sce
 }

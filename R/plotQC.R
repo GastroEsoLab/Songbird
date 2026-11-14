@@ -106,6 +106,58 @@ plot_cn_profile <- function(prof, title, subtitle = NULL){
     ggplot2::guides(colour = ggplot2::guide_legend(nrow = 1, override.aes = list(size = 2, linewidth = 1)))
 }
 
+#' qc_page_note
+#'
+#' Second subtitle line of a \code{plot_cn_qc} page: the per-cell results of the 1.8.0 QC modules, for those
+#' present in colData (parts whose columns are missing are left out).
+#' \itemize{
+#'   \item QC: \code{qc_class} and \code{qc_flags} (\code{cell_qc_score});
+#'   \item S phase: \code{s_phase} (yes / no / not called; "uncalibrated" when \code{s_uncalibrated}), with
+#'     \code{s_rt_slope} as \% per SD of replication timing, \code{s_rt_t} and \code{s_power};
+#'   \item contamination: \code{contam_line} and \code{contam_local} in \%, with \code{contam_scale};
+#'   \item prior: \code{ploidy_prior}, the call (\code{ploidy_call}) or class (\code{ploidy_class}),
+#'     \code{ploidy_posterior}, and \code{dna_content} with \code{dna_content_lo} - \code{dna_content_hi}.
+#' }
+#'
+#' @param cd colData as a data.frame
+#' @param j cell index
+#'
+#' @return a character string ('' when none of the columns exist)
+qc_page_note <- function(cd, j){
+  has <- function(v) !is.null(cd[[v]]) && length(cd[[v]]) >= j
+  get <- function(v) if(has(v)) cd[[v]][j] else NA
+  parts <- character(0)
+  if(has('qc_class')){
+    fl <- get('qc_flags')
+    parts <- c(parts, sprintf('QC %s%s', ifelse(is.na(get('qc_class')), 'NA', get('qc_class')),
+                              if(!is.na(fl) && nzchar(fl)) paste0(' (', gsub(';', ', ', fl), ')') else ''))
+  }
+  if(has('s_phase') || has('s_uncalibrated')){
+    s <- get('s_phase')
+    state <- if(isTRUE(get('s_uncalibrated'))) 'uncalibrated (multi-cell well)' else if(is.na(s)) 'not called' else if(isTRUE(s)) 'yes' else 'no'
+    sl <- get('s_rt_slope'); tt <- get('s_rt_t'); pw <- get('s_power')
+    parts <- c(parts, sprintf('S phase %s%s%s', state,
+                              if(is.finite(sl) && is.finite(tt)) sprintf(' (slope %+.1f%%/SD, t %.1f)', 100 * sl, tt) else '',
+                              if(!is.na(pw)) sprintf(', power %s', pw) else ''))
+  }
+  if(has('contam_line')){
+    ln <- get('contam_line'); lc <- get('contam_local'); sc <- get('contam_scale')
+    if(is.finite(ln)) parts <- c(parts, sprintf('contamination %.2f%%%s%s', 100 * ln,
+                                                if(is.finite(lc)) sprintf(' (local %.2f%%)', 100 * lc) else '',
+                                                if(!is.na(sc) && sc %in% 'twin_share') ' [twin share, lower bound]' else ''))
+  }
+  if(has('ploidy_class') || has('dna_content')){
+    pr <- get('ploidy_prior'); call <- get('ploidy_call'); cls <- get('ploidy_class'); po <- get('ploidy_posterior')
+    v <- get('dna_content'); lo <- get('dna_content_lo'); hi <- get('dna_content_hi')
+    what <- if(is.finite(call)) sprintf('call %d', as.integer(call)) else sprintf('class %s', ifelse(is.na(cls), 'NA', cls))
+    parts <- c(parts, sprintf('prior %s: %s%s%s', ifelse(is.na(pr), 'NA', pr), what,
+                              if(is.finite(po)) sprintf(' (posterior %.2f)', po) else '',
+                              if(is.finite(v)) sprintf(', DNA content %.2f%s', v,
+                                                       if(is.finite(lo) && is.finite(hi)) sprintf(' [%.2f, %.2f]', lo, hi) else '') else ''))
+  }
+  paste(parts, collapse = '; ')
+}
+
 #' plot_cn_qc
 #'
 #' Writes a PDF to check the copy-number calls cell by cell. Page 1 summarises the run: each cell's HMM ploidy
@@ -122,6 +174,9 @@ plot_cn_profile <- function(prof, title, subtitle = NULL){
 #' }
 #' The overall level of read depth matches the overlap HMM by construction; the comparison is about segment
 #' levels and shapes. The overlap and adjacency estimates are independent of read depth and of each other.
+#' When the 1.8.0 per-cell results are present, a second subtitle line shows them (\code{qc_page_note}): the QC
+#' class and its reasons (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
+#' (\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}).
 #'
 #' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall};
 #'   \code{cell_cycle_label}, \code{overlap_qc} and \code{adjacency_qc} add information if run
@@ -144,7 +199,7 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
     pick <- pick[base::order(lab[pick], cd$hmm_ploidy[pick], na.last = TRUE)]
   }
   qc_cols <- intersect(c('qc_top_state', 'qc_karyotype', 'qc_missing_chromosome', 'qc_depth_vs_hmm', 'qc_shallow',
-                         'qc_adjacency'), names(cd))
+                         'qc_above_range', 'qc_adjacency'), names(cd))
 
   grDevices::pdf(file, width = width, height = height)
   on.exit(grDevices::dev.off(), add = TRUE)
@@ -189,6 +244,8 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
                    val('hmm_ploidy', j), val('ploidy_source', j), mean(prof$bins$copy, na.rm = TRUE),
                    val('cycle_label', j), g, if(is.finite(mu)) sprintf(', mu\' = %.1f', mu) else '',
                    if(length(failed)) paste0('; QC: ', paste(sub('^qc_', '', failed), collapse = ', ')) else '')
+    note <- qc_page_note(cd, j)
+    if(nzchar(note)) sub <- paste0(sub, '\n', note)
     print(plot_cn_profile(prof, ids[j], sub))
   }
   invisible(file)

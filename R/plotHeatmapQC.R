@@ -133,7 +133,7 @@ plot_cn_heatmaps <- function(sbird_sce, file, cells = NULL, segmentation = c('de
   cd <- as.data.frame(SummarizedExperiment::colData(sbird_sce))[est$cells, , drop = FALSE]
   ord <- seq_along(est$cells)
   if(order && !is.null(cd$hmm_ploidy)){
-    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else NA
+    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else rep(NA, nrow(cd))
     ord <- base::order(lab, cd$hmm_ploidy, na.last = TRUE)
   }
   col_fun <- circlize::colorRamp2(breaks = 0:11,
@@ -148,7 +148,9 @@ plot_cn_heatmaps <- function(sbird_sce, file, cells = NULL, segmentation = c('de
   }
   if(!is.null(cd$ploidy_source)){
     ann_df$source <- cd$ploidy_source[ord]
-    ann_col$source <- c(hmm = '#66a61e', pooled_ratio = '#e6ab02', too_shallow = '#a6761d')
+    src_col <- c(hmm = '#66a61e', pooled_ratio = '#e6ab02', too_shallow = '#a6761d', above_range = '#e7298a')
+    extra <- setdiff(unique(stats::na.omit(ann_df$source)), names(src_col))
+    ann_col$source <- c(src_col, stats::setNames(rep('#969696', length(extra)), extra))
   }
   if(!is.null(cd$qc_pass)){
     ann_df$qc_pass <- as.character(cd$qc_pass[ord])

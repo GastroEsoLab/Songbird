@@ -46,4 +46,7 @@ copy-number estimates on one axis, along the autosomes:
 }
 The overall level of read depth matches the overlap HMM by construction; the comparison is about segment
 levels and shapes. The overlap and adjacency estimates are independent of read depth and of each other.
+When the 1.8.0 per-cell results are present, a second subtitle line shows them (\code{qc_page_note}): the QC
+class and its reasons (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
+(\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}).
 }

@@ -27,3 +27,11 @@ test_that("plot_cn_heatmaps writes a PDF", {
   expect_equal(plot_cn_heatmaps(sce, f), f)
   expect_gt(file.size(f), 10000)
 })
+
+test_that("plot_cn_heatmaps colours every ploidy source, including above_range and unknown ones", {
+  sce <- profile_sce(list(prof2, rep(2, 300), rep(4, 300)))
+  sce$ploidy_source <- c("hmm", "above_range", "something_new")
+  f <- withr::local_tempfile(fileext = ".pdf")
+  expect_equal(plot_cn_heatmaps(sce, f), f)
+  expect_gt(file.size(f), 10000)
+})

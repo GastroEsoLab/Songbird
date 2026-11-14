@@ -113,6 +113,14 @@ hmm_overlap <- function(C, E, chr, states = 1:12, g = 1, p_stay = 0.999, eps = 0
        transition = A, ok = ok)
 }
 
+# bins x cells logical: bins with at least min_bin_fraction x the cell's median fragments per bin (bins with > 0)
+bin_mask <- function(N, min_bin_fraction){
+  med <- apply(N, 2, function(n) stats::median(n[is.finite(n) & n > 0]))
+  m <- is.finite(N) & sweep(N, 2, min_bin_fraction * med, '>=')
+  m[is.na(m)] <- FALSE
+  m
+}
+
 #' overlap_hmm
 #'
 #' Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},
@@ -138,10 +146,15 @@ hmm_overlap <- function(C, E, chr, states = 1:12, g = 1, p_stay = 0.999, eps = 0
 #'   fits equally). Their \code{hmm_cn} is NA.
 #' @param n_cpu number of cores; NULL uses all but one
 #'
+#' Cells with r/g >= 1 (more DNA than about 8-10 copies, e.g. multi-cell or flooded wells) have no finite
+#' overlap ploidy: \code{pooled_ploidy} is Inf and \code{ploidy_source} is "above_range", whatever their depth
+#' (before 1.8.0 both were NA, or "hmm" with an HMM pinned at its top state).
+#'
 #' @return the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins)
 #'   and colData \code{hmm_ploidy} (mean Viterbi copy number), \code{hmm_frac_modal}, \code{hmm_bins},
-#'   \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the same bins),
-#'   \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow" or NA) and \code{overlap_g} (the g used)
+#'   \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the HMM's bins,
+#'   near-empty bins left out; Inf when r/g >= 1), \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow",
+#'   "above_range", or NA when no bin has a finite expectation) and \code{overlap_g} (the g used)
 #' @export
 overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, states = 1:12, min_fragments = 3e5,
                         min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL){
@@ -160,11 +173,10 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   E <- SummarizedExperiment::assay(sbird_sce, paste0('overlap_E_', expectation))[idx, , drop = FALSE]
   N <- SummarizedExperiment::assay(sbird_sce, 'overlap_N')[idx, , drop = FALSE]
 
+  keep_bins <- bin_mask(N, min_bin_fraction)
   fits <- parallel::mclapply(seq_len(ncol(sbird_sce)), function(i){
     e <- E[, i]
-    n <- N[, i]
-    med <- stats::median(n[is.finite(n) & n > 0])
-    e[!(is.finite(n) & n >= min_bin_fraction * med)] <- NA_real_    # near-empty bins: left to read depth
+    e[!keep_bins[, i]] <- NA_real_                                    # near-empty bins: left to read depth
     hmm_overlap(C[, i], e, chr[idx], states = states, g = g, eps = eps)
   }, mc.cores = n_cpu)
   failed <- vapply(fits, function(f) !is.list(f), logical(1))
@@ -179,9 +191,12 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   }
   SummarizedExperiment::assay(sbird_sce, 'hmm_cn', withDimnames = FALSE) <- hmm_cn
 
-  ok <- is.finite(E) & E > 0 & is.finite(C)
+  # pooled ratio over the same bins as the HMM (near-empty bins left out, 1.8.0)
+  ok <- is.finite(E) & E > 0 & is.finite(C) & bin_mask(N, min_bin_fraction)
   r <- colSums(ifelse(ok, C, 0)) / colSums(ifelse(ok, E, 0)) / g
-  pooled <- ifelse(is.finite(r) & r < 1, 1 / (1 - r), NA_real_)
+  # r/g >= 1: more DNA than the overlap model can read (about 8-10 copies and more); Inf, not NA (1.8.0)
+  above <- is.finite(r) & r >= 1
+  pooled <- ifelse(is.finite(r) & r < 1, 1 / (1 - r), ifelse(above, Inf, NA_real_))
   frags <- colSums(N, na.rm = TRUE)
   hmm_ploidy <- pick('viterbi_mean')
 
@@ -190,9 +205,10 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   sbird_sce$hmm_bins <- pick('n_bins')
   sbird_sce$overlap_fragments <- frags
   sbird_sce$pooled_ploidy <- pooled
-  sbird_sce$ploidy_source <- ifelse(frags >= min_fragments & is.finite(hmm_ploidy), 'hmm',
-                             ifelse(frags < min_fragments_pooled, 'too_shallow',
-                             ifelse(is.finite(pooled), 'pooled_ratio', NA_character_)))
+  sbird_sce$ploidy_source <- ifelse(frags < min_fragments_pooled, 'too_shallow',
+                             ifelse(above, 'above_range',
+                             ifelse(frags >= min_fragments & is.finite(hmm_ploidy), 'hmm',
+                             ifelse(is.finite(pooled), 'pooled_ratio', NA_character_))))
   sbird_sce$overlap_g <- g
   sbird_sce
 }

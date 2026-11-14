@@ -22,6 +22,8 @@
 #' @param near_start_exclusion overlapping fragments that start within this many bp of each other are not
 #'   counted (all-pairs counting only)
 #' @param expectation 'panel' or 'mask': which expectation gives \code{overlap_ploidy}
+#' @param well_metadata \code{NULL} or per-well metadata from \code{\link{read_well_metadata}} (a data.frame with
+#'   \code{cell_id}), joined into colData by cell ID at the end (\code{\link{add_well_metadata}})
 #'
 #' @details With \code{overlap = TRUE} the run is read twice. The first pass processes the cells in chunks of
 #'   2 x \code{n_cpu}. Each cell returns, next to its bins, its all-pairs counts and its fragment starts per
@@ -43,10 +45,21 @@
 #'     \item colData \code{overlap_r_panel}, \code{overlap_r_mask} (sum C / sum E over the autosomal bin set),
 #'       \code{overlap_ploidy} (1/(1 - r), pooled and uncalibrated) and \code{overlap_max_length}.
 #'   }
+#'   The run's settings are recorded in \code{metadata(sbird_sce)$songbird}, a list with \code{version} (Songbird),
+#'   \code{date}, \code{genome}, \code{bin.size}, \code{min_length}, \code{max_length} (as passed; NULL = per-cell
+#'   99th percentile), \code{tag_overlap}, \code{dup_window}, \code{overlap} (TRUE when overlaps were counted),
+#'   \code{near_start_exclusion}, \code{expectation}, \code{n_bedpe}, \code{bedpe_dirs} (the folders of the bedpe
+#'   files), \code{n_bam} and \code{cells} (the cell IDs of this run). After \code{cbind()} of several runs,
+#'   \code{metadata()} holds one \code{songbird} element per run and \code{metadata(sbird_sce)$songbird} returns the
+#'   first only: use \code{metadata(sbird_sce)[names(metadata(sbird_sce)) == "songbird"]}, and \code{cells} to tell
+#'   the runs apart. With \code{well_metadata}, its columns are in colData.
 #' @export
 process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, dup_window = 0,
-                          overlap = TRUE, near_start_exclusion = 10, expectation = c('panel', 'mask')){
+                          overlap = TRUE, near_start_exclusion = 10, expectation = c('panel', 'mask'), well_metadata = NULL){
   expectation <- match.arg(expectation)
+  if(!is.null(well_metadata)){
+    well_metadata <- check_well_metadata(well_metadata)   # fail before the run, not after it
+  }
   if(is.null(n_cpu)){
     n_cpu <- parallel::detectCores() - 1
   }
@@ -103,6 +116,21 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
   sbird_sce <- create_sce(res)
   if(overlap){
     sbird_sce <- summarise_overlap(sbird_sce, expectation)
+  }
+
+  # provenance (TODO Q.D3); only an object with metadata can hold it
+  if(methods::is(sbird_sce, 'SummarizedExperiment')){
+    md <- S4Vectors::metadata(sbird_sce)
+    md$songbird <- list(version = songbird_version(), date = format(Sys.time(), '%Y-%m-%d %H:%M:%S %Z'),
+                        genome = genome, bin.size = bin.size, min_length = min_length, max_length = max_length,
+                        tag_overlap = tag_overlap, dup_window = dup_window, overlap = overlap,
+                        near_start_exclusion = near_start_exclusion, expectation = expectation,
+                        n_bedpe = length(bedpes), bedpe_dirs = unique(dirname(as.character(bedpes))),
+                        n_bam = length(bams), cells = colnames(sbird_sce))
+    S4Vectors::metadata(sbird_sce) <- md
+  }
+  if(!is.null(well_metadata)){
+    sbird_sce <- add_well_metadata(sbird_sce, well_metadata)
   }
   return(sbird_sce)
 }

@@ -1,0 +1,135 @@
+# Whole-cell summaries shared by the QC modules of 1.8.0 (S phase, offset F, prior, QC score, chip maps):
+# plate position from the cell ID, whole-cell overlap copies K and DNA content v, flatness of the read-depth
+# segmentation, and the adjacency molecule count with its G1/G2 label. Ported from the 2026-11 prototypes
+# (p13_lib.R cell_basics / add_ratio).
+
+#' well_position
+#'
+#' Plate row and column of each well, read from the DLP+ cell ID, which ends in \code{-R<row>-C<column>} (e.g.
+#' \code{...-R03-C07}). IDs without that pattern get NA.
+#'
+#' @param cell_ids character vector of cell IDs (e.g. \code{colnames(sbird_sce)})
+#' @param pattern regular expression with two groups, row and column
+#'
+#' @return a data.frame with \code{cell_id}, \code{row} and \code{column} (integers)
+#' @export
+well_position <- function(cell_ids, pattern = '-R([0-9]+)-C([0-9]+)'){
+  cell_ids <- as.character(cell_ids)
+  m <- regmatches(cell_ids, regexec(pattern, cell_ids))
+  get <- function(j) vapply(m, function(x) if(length(x) == 3) as.integer(x[j]) else NA_integer_, integer(1))
+  data.frame(cell_id = cell_ids, row = get(2), column = get(3), stringsAsFactors = FALSE)
+}
+
+# a per-cell vector from a scalar, a vector along the cells, or the name of a colData column
+per_cell <- function(sbird_sce, x, name){
+  n <- ncol(sbird_sce)
+  if(is.character(x) && length(x) == 1 && x %in% names(SummarizedExperiment::colData(sbird_sce))){
+    x <- SummarizedExperiment::colData(sbird_sce)[[x]]
+  }
+  if(length(x) == 1) x <- rep(x, n)
+  if(length(x) != n) stop(name, ' must be a single value, one value per cell, or a colData column name')
+  as.numeric(x)
+}
+
+#' cell_overlap_summary
+#'
+#' Whole-cell overlap summary over the autosomal HMM bins (\code{overlap_bin_set}), with near-empty bins left out
+#' as in \code{overlap_hmm} (fewer than \code{min_bin_fraction} x the cell's median fragments per bin):
+#' \itemize{
+#'   \item \code{wc_C}, \code{wc_E}: summed observed and expected overlap counts; \code{wc_r} = wc_C / wc_E
+#'     (uncalibrated);
+#'   \item \code{wc_K} = 1 / (1 - r/g), the whole-cell overlap copies (Inf when r/g >= 1). In the overlap model
+#'     C/E = g (k + N F - 1)/(k + N F), a well of N cells with k own copies reads K = k + N F;
+#'   \item \code{wc_v} = K - N F, the DNA content in copies, and \code{wc_cells_per_well} = N;
+#'   \item \code{flat_share}: share of the bins (same mask, \code{segmented} > 0) whose segmented read depth is
+#'     within \code{flat_dev} of the cell's median level; NA with \code{min_flat_bins} bins or fewer. A flat
+#'     cell (>= 0.9) has no copy-number change larger than about 10\% of the genome;
+#'   \item \code{km}: number of DNA molecules in the library estimated from same-molecule neighbours, sum N / p
+#'     with capture fraction p = (sum D_sig - 3/26 sum D_bg) / sum N (needs the adjacency assays);
+#'   \item \code{km_ratio}: km / the lowest clear peak of km among cells with at least \code{km_min_fragments}
+#'     fragments (per group), and \code{km_label}: "G1" (<= 1.15), "between" (1.15-1.40), "S" (1.40-1.65),
+#'     "G2" (1.65-2.2) or ">G2", the adjacency labels of the 2026-11 tests. This
+#'     DNA-content label does not use the overlap copies, so it can label cells for \code{fit_offset_F}. It
+#'     assumes the lowest peak is G1 of the main population; on poor chips it can sit on low-quality libraries.
+#' }
+#'
+#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} (or with the overlap assays)
+#' @param g calibration factor: a number, one per cell, or NULL to use colData \code{overlap_g} (K is NA when
+#'   neither is available). Use the cross-cell g of \code{fit_overlap_g_pairs}.
+#' @param F per-cell offset in copies (a number or one per cell); 0 = none
+#' @param cells_per_well cells per well: a number, one per cell, or a colData column name
+#' @param group NULL or a colData column name: km peaks are found per group
+#' @param expectation 'panel' or 'mask' expected counts
+#' @param min_bin_fraction near-empty bin threshold (as in \code{overlap_hmm})
+#' @param flat_dev,min_flat_bins flatness tolerance and minimum number of bins
+#' @param km_min_fragments,km_bw,km_breaks cells used for the km peak, density bandwidth (log2 scale) and label
+#'   boundaries
+#'
+#' @return the songbird object with the columns above in colData
+#' @export
+cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1, group = NULL,
+                                 expectation = c('panel', 'mask'), min_bin_fraction = 0.1, flat_dev = 0.2,
+                                 min_flat_bins = 100, km_min_fragments = 3e5, km_bw = 0.06,
+                                 km_breaks = c(1.15, 1.40, 1.65, 2.2)){
+  expectation <- match.arg(expectation)
+  an <- SummarizedExperiment::assayNames(sbird_sce)
+  needed <- c('overlap_N', 'overlap_C', paste0('overlap_E_', expectation))
+  if(!all(needed %in% an)) stop('cell_overlap_summary needs the assays ', paste(needed, collapse = ', '))
+  cd <- SummarizedExperiment::colData(sbird_sce)
+  if(is.null(g)) g <- if('overlap_g' %in% names(cd)) cd$overlap_g else NA_real_
+  g <- per_cell(sbird_sce, g, 'g')
+  Fv <- per_cell(sbird_sce, F, 'F')
+  Nw <- per_cell(sbird_sce, cells_per_well, 'cells_per_well')
+
+  idx <- hmm_rows(sbird_sce)
+  asy <- function(a) as.matrix(SummarizedExperiment::assay(sbird_sce, a)[idx, , drop = FALSE])
+  N <- asy('overlap_N'); C <- asy('overlap_C'); E <- asy(paste0('overlap_E_', expectation))
+  keep <- bin_mask(N, min_bin_fraction)
+  ok <- keep & is.finite(C) & is.finite(E) & E > 0
+  wc_C <- unname(colSums(ifelse(ok, C, 0))); wc_E <- unname(colSums(ifelse(ok, E, 0)))
+  r <- wc_C / wc_E
+  r[!is.finite(r)] <- NA_real_
+  rg <- r / g
+  K <- ifelse(is.finite(rg) & rg < 1, 1 / (1 - rg), ifelse(is.finite(rg), Inf, NA_real_))
+
+  flat <- rep(NA_real_, ncol(sbird_sce))
+  if('segmented' %in% an){
+    S <- asy('segmented')
+    flat <- vapply(seq_len(ncol(S)), function(j){
+      s <- S[, j]; os <- keep[, j] & is.finite(s) & s > 0
+      if(sum(os) <= min_flat_bins) return(NA_real_)
+      lev <- stats::median(s[os])
+      mean(abs(s[os] / lev - 1) <= flat_dev)
+    }, numeric(1))
+  }
+
+  km <- rep(NA_real_, ncol(sbird_sce))
+  if(all(c('overlap_D_sig', 'overlap_D_bg') %in% an)){
+    Ds <- asy('overlap_D_sig'); Db <- asy('overlap_D_bg')
+    okd <- ok & is.finite(Ds) & is.finite(Db)
+    nN <- colSums(ifelse(okd, N, 0))
+    p <- (colSums(ifelse(okd, Ds, 0)) - 3 / 26 * colSums(ifelse(okd, Db, 0))) / nN
+    km <- unname(ifelse(is.finite(p) & p > 0, nN / p, NA_real_))
+  }
+  frags <- unname(colSums(ifelse(keep, N, 0)))
+  grp <- if(is.null(group)) rep('all', ncol(sbird_sce)) else as.character(cd[[group]])
+  km_ratio <- rep(NA_real_, ncol(sbird_sce))
+  for(gname in unique(grp)){
+    i <- which(grp == gname)
+    v <- km[i][is.finite(km[i]) & km[i] > 0 & frags[i] >= km_min_fragments]
+    if(length(v) >= 5) km_ratio[i] <- km[i] / lowest_peak(v, bw = km_bw, min_rel_height = 0.25)
+  }
+  km_label <- as.character(cut(km_ratio, c(-Inf, km_breaks, Inf), labels = c('G1', 'between', 'S', 'G2', '>G2')))
+
+  sbird_sce$wc_C <- wc_C
+  sbird_sce$wc_E <- wc_E
+  sbird_sce$wc_r <- r
+  sbird_sce$wc_K <- K
+  sbird_sce$wc_v <- K - Nw * Fv
+  sbird_sce$wc_cells_per_well <- Nw
+  sbird_sce$flat_share <- flat
+  sbird_sce$km <- km
+  sbird_sce$km_ratio <- km_ratio
+  sbird_sce$km_label <- km_label
+  sbird_sce
+}

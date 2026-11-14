@@ -15,7 +15,7 @@ copyCall(sbird_sce, n_cpu = NULL, anchor = NULL)
 }
 \value{
 the songbird object with the assay 'copy', the per-cell noise estimate \code{bin_noise} and the
-  scale used per cell, \code{copy_anchor} ("hmm" or "peak")
+  scale used per cell, \code{copy_anchor} ("hmm", "peak" or "none")
 }
 \description{
 Calls the copy number of every bin of every cell with \code{fitMeans} on the segmented read depth.
@@ -25,4 +25,5 @@ With \code{anchor = "hmm"} (the default when the assay \code{hmm_cn} from \code{
 "overlap")} is present), cells whose ploidy came from the overlap HMM (\code{ploidy_source == "hmm"}) take their
 scale from it: reads per copy = the median of segmented / hmm_cn over the HMM bins. The other cells, and all
 cells with \code{anchor = "peak"}, use the search over modal states around \code{corr.ploidy} (1.4.0 and earlier).
+Cells with \code{ploidy_source == "above_range"} (r/g >= 1) get NA copy calls (\code{copy_anchor = "none"}).
 }
