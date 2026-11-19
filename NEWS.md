@@ -12,6 +12,24 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.10.0 (branch `overlap_hmm`, 2026-11-19)
+
+Change set A of the reduced model (`TODO.md` items R1 and R2; evidence in `reviews/gap_checks_2026-11-19.md` and in the report section "1.9.0 diagnostics", 10.1, both outside the repository). The overlap model does not change.
+
+## Changed results
+
+- **Segmentation (R1, closes N1 / D1).** `process.cell` gave the bins that QDNAseq filtered to `ubh_segment` as 0 reads, and the segmentation made breakpoints around them. The new `segment_reads()` leaves these bins out of the segmentation. They keep the value 0 in `segmented`, as before. The `segmented` assay of the other bins changes, and with it everything that reads it: `copyCall`, `hmm_rpcn` and `hmm_ploidy` of cells with bins above the HMM ceiling, `flat_share`, the S-phase mask and the QC flags from depth. Objects must be made again with `process.batch` to get the new segmentation.
+- `create_sce_from_res` is not changed (it has no record of the filtered bins).
+
+## New
+
+- **`depth_dispersion()` (R2, first step of N12).** Per cell: `depth_cv2`, the extra-Poisson squared CV of the fragment counts per bin against the pooled profile of the other cells, with one normaliser per chromosome (or per depth segment); `depth_index`, the same as an index of dispersion; `depth_cv2_bins`. Autosomal bins only. It is a noise measure. No expected overlap count is corrected with it.
+- The per-cell table of `process.cell` has a new column `reads_filtered`.
+
+## Tests
+
+- `tests/testthat/test-depth-noise.R` (synthetic): the filtered bins do not make breakpoints; `depth_cv2` is 0 for count noise and tau / k for a per-copy variance; the normaliser per chromosome takes out the variance between chromosomes; `unit = "segment"` takes out a copy-number change inside a chromosome.
+
 # Songbird 1.9.0 (branch `overlap_hmm`, user decisions 2026-11-14)
 
 HMM ceiling at 9, a per-cell offset F, one combined QC verdict, and a plot of F against index hopping. The design, with the user's decisions and the evidence, is in `reviews/v190_design.md` (outside the repository). It follows report section 7 ("1.8.0 QC modules, Q.8"), finding 1 (wells at the HMM's top state), and reports 7k/7l (the cap rule).

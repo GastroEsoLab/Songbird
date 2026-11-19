@@ -213,7 +213,7 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
   }
 
   if(sum(!is.na(reads.cor$reads))>100){
-    reads.cor$ubh_tx <- ubh_segment(reads.cor$reads)
+    reads.cor$ubh_tx <- segment_reads(reads.cor$reads, reads.cor$reads_filtered)
     reads.cor$bin.depth <- reads.cor$reads / reads.cor$ubh_tx
   }else{
     reads.cor$ubh_tx <- NA
@@ -353,6 +353,9 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     bin_data$reads <- (bin_data$reads/sum(bin_data$reads, na.rm = T))*10000
     bin_data$uncorrected.reads <- bin_data$Bin.Reads
   }
+  # Bins that QDNAseq filtered have no corrected reads. They are set to 0 below; keep their positions, so that the
+  # segmentation can leave them out (1.10.0, TODO R1)
+  bin_data$reads_filtered <- is.na(bin_data$reads)
   bin_data$reads[is.na(bin_data$reads)] <- 0
 
   # Get Doublet Proportion per bin & calc prop available genome
@@ -471,6 +474,30 @@ ubh_segment <- function(values){
   main_singlets <- main_singlets[main_singlets > 1]
   out[main_singlets] <- out[main_singlets - 1]
   return(out)
+}
+
+#' segment_reads
+#'
+#' Segments a cell's corrected reads with \code{ubh_segment}, without the bins that QDNAseq filtered. Up to
+#' 1.9.0 these bins went into the segmentation as 0 reads, and the wavelet transform made breakpoints around
+#' them (HEK-1 G1 cells: 126 breakpoints instead of 73). Now they are NA for the segmentation, which bridges
+#' them, and they get the value 0 afterwards, as before, so that "segmented > 0" still means "bin with depth".
+#'
+#' @param reads corrected reads per bin (filtered bins hold 0)
+#' @param filtered logical, TRUE for the bins that QDNAseq filtered; NULL: no bin is left out
+#'
+#' @return the segmented values, one per bin; 0 at the filtered bins
+segment_reads <- function(reads, filtered = NULL){
+  filtered <- if(is.null(filtered)) rep(FALSE, length(reads)) else filtered %in% TRUE
+  values <- reads
+  values[filtered] <- NA
+  if(sum(!is.na(values)) <= 100){
+    # too few bins are left: segment as before
+    return(ubh_segment(reads))
+  }
+  out <- ubh_segment(values)
+  out[filtered] <- 0
+  out
 }
 
 #' calc_madOffset

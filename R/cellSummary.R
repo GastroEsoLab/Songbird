@@ -157,3 +157,80 @@ cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1,
   sbird_sce$km_label <- km_label
   sbird_sce
 }
+
+#' depth_dispersion
+#'
+#' Noise of the read depth of each cell, from the fragment counts per bin (1.10.0, TODO R2). For a cell with
+#' counts n_b and the pooled counts P_b of the other cells (its own counts left out), the extra-Poisson squared
+#' coefficient of variation is
+#' \deqn{depth\_cv2 = \frac{\sum_u \sum_{b \in u} n_b (n_b - 1)}{\sum_u (\sum_{b \in u} n_b P_b) \, n_u / P_u} - 1}
+#' with one normaliser \eqn{n_u / P_u} per unit u (a chromosome, or a depth segment of the cell). Count noise
+#' alone gives 0. The pooled profile takes out what all cells share (mappability, GC). What is left is the
+#' variation of the recovery along the genome of this cell. In the 2026-11 checks it was per copy inside
+#' chromosomes (depth_cv2 = tau / k), it was higher in cells with fewer fragments, and it is the amount by which
+#' the expected overlap count E is too high (\code{reviews/gap_checks_2026-11-19.md}). This function only
+#' measures it; no expectation is corrected.
+#'
+#' Only the autosomal bins of \code{overlap_bin_set} are used, without near-empty bins (as in
+#' \code{overlap_hmm}). \code{unit = "chromosome"} is right for cells without copy-number changes inside
+#' chromosomes; a change inside a chromosome that the other cells do not have raises the value.
+#' \code{unit = "segment"} uses the runs of constant \code{segmented} depth of the cell inside each chromosome;
+#' it takes such changes out, but the segmentation also follows a part of the noise, so the value is a lower
+#' limit.
+#'
+#' @param sbird_sce songbird object with the assay \code{overlap_N} (or \code{counts})
+#' @param unit "chromosome" or "segment" (needs the assay \code{segmented})
+#' @param cells cells whose counts make the pooled profile (logical, indices or column names); NULL = all
+#'   cells with at least \code{min_fragments} fragments in the bins used
+#' @param assay the assay with the fragment counts per bin
+#' @param min_fragments minimum number of fragments for a cell of the pool
+#' @param min_bin_fraction near-empty bin threshold (as in \code{overlap_hmm})
+#' @param min_unit_bins units with fewer bins are left out
+#'
+#' @return the songbird object with colData \code{depth_cv2}, \code{depth_index} (index of dispersion,
+#'   1 + depth_cv2 x mean count per bin) and \code{depth_cv2_bins} (number of bins used); NA for a cell with
+#'   fewer than 100 bins or without a pool
+#' @export
+depth_dispersion <- function(sbird_sce, unit = c('chromosome', 'segment'), cells = NULL,
+                             assay = if('overlap_N' %in% SummarizedExperiment::assayNames(sbird_sce)) 'overlap_N' else 'counts',
+                             min_fragments = 1e5, min_bin_fraction = 0.1, min_unit_bins = 10){
+  unit <- match.arg(unit)
+  an <- SummarizedExperiment::assayNames(sbird_sce)
+  if(!(assay %in% an)) stop('depth_dispersion needs the assay ', assay)
+  if(unit == 'segment' && !('segmented' %in% an)) stop('unit = "segment" needs the assay segmented')
+  idx <- hmm_rows(sbird_sce)
+  if(length(idx) == 0) stop('no autosomal bins in overlap_bin_set')
+  chr <- as.character(SummarizedExperiment::rowData(sbird_sce)$chr)[idx]
+  N <- as.matrix(SummarizedExperiment::assay(sbird_sce, assay)[idx, , drop = FALSE])
+  keep <- bin_mask(N, min_bin_fraction)
+  N0 <- ifelse(keep, N, 0)
+  in_pool <- cell_index(sbird_sce, cells) & colSums(N0, na.rm = TRUE) >= min_fragments
+  pool <- rowSums(N0[, in_pool, drop = FALSE], na.rm = TRUE)
+  seg <- if(unit == 'segment') as.matrix(SummarizedExperiment::assay(sbird_sce, 'segmented')[idx, , drop = FALSE]) else NULL
+  chr_id <- match(chr, unique(chr))
+
+  res <- vapply(seq_len(ncol(N)), function(j){
+    P <- pool - if(in_pool[j]) N0[, j] else 0
+    o <- keep[, j] & is.finite(P) & P > 0
+    if(unit == 'segment') o <- o & is.finite(seg[, j])
+    if(sum(o) < 100) return(c(NA_real_, NA_real_, sum(o)))
+    n <- N[o, j]; P <- P[o]
+    u <- chr_id[o]
+    if(unit == 'segment'){
+      s <- seg[o, j]
+      u <- cumsum(c(TRUE, diff(s) != 0 | diff(u) != 0))
+    }
+    nb <- tabulate(u)
+    ok <- nb[u] >= min_unit_bins
+    if(sum(ok) < 100) return(c(NA_real_, NA_real_, sum(ok)))
+    n <- n[ok]; P <- P[ok]; u <- u[ok]
+    s1 <- sum(n * (n - 1))
+    nP <- rowsum(n * P, u)[, 1]; nu <- rowsum(n, u)[, 1]; Pu <- rowsum(P, u)[, 1]
+    cv2 <- s1 / sum(nP * nu / Pu) - 1
+    c(cv2, 1 + cv2 * mean(n), length(n))
+  }, numeric(3))
+  sbird_sce$depth_cv2 <- res[1, ]
+  sbird_sce$depth_index <- res[2, ]
+  sbird_sce$depth_cv2_bins <- as.integer(res[3, ])
+  sbird_sce
+}
