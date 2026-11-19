@@ -153,7 +153,14 @@ excess_fit_cell <- function(sg, g, A0, s0, states_max, phi, sigma, bounds, depth
 #'   centre of the second-pass prior is then a linear fit of A on these columns within the group
 #' @param tau "none" or "cell" (needs colData \code{depth_index})
 #' @param rate rate-type term (0 = none)
-#' @param A_bounds limits of A
+#' @param A_bounds limits of A. The lower limit is 0 from 1.11.1 (it was -0.05): an excess below 0 has no
+#'   physical meaning, and with room below 0 a cell could be put at a higher scale with a negative excess. A
+#'   small negative estimate can also come from an error of g or of the expectation; with the limit at 0 such
+#'   an error goes into the copy numbers of single segments instead. A cell whose A ends within 0.005 of the
+#'   lower limit gets the status "at_limit": the fit had no room below. This is expected for many cells of a
+#'   group whose excess is near the limit, and it is also what a scale that is too high looks like; the flag
+#'   cannot tell the two apart, and \code{A_cell_se} is NA there. The first pass uses a lower limit that is
+#'   0.05 smaller, so that the prior of the second pass is not built from values cut at the limit.
 #' @param depth_sd relative SD of the depth level of a segment (noise of the depth of one cell)
 #' @param min_posterior a best scale with a smaller \code{scale_posterior} is "ambiguous"
 #' @param max_low_state a cell without a state at or below this copy number is "no_low_state"
@@ -166,13 +173,14 @@ excess_fit_cell <- function(sg, g, A0, s0, states_max, phi, sigma, bounds, depth
 #'   \code{A_prior_sd}, \code{scale_k} (copies of the reference depth level), \code{scale_ploidy} (mean copy
 #'   number of the fitted autosomal bins), \code{scale_rpcn} (segmented depth per copy),
 #'   \code{scale_posterior}, \code{A_states} (number of copy states), \code{A_min_state} and \code{A_status}
-#'   ("ok", "ambiguous", "no_low_state", "off_prior": A more than 3 prior SD from the prior centre, or
-#'   "no_estimate"), and the assay \code{copy_A}: the fitted copy number of its segment for a bin of a fitted
+#'   ("ok", "ambiguous", "no_low_state", "at_limit": A at its lower limit, "off_prior": A more than 3 prior SD
+#'   from the prior centre, or "no_estimate"; when several apply, the order of precedence is "ambiguous",
+#'   "no_low_state", "at_limit", "off_prior"), and the assay \code{copy_A}: the fitted copy number of its segment for a bin of a fitted
 #'   autosomal segment, and \code{round(segmented / scale_rpcn)} for every other bin, chrX and chrY included.
 #' @export
 cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('panel', 'mask'), states_max = 9L,
                           phi = 1.3, sigma = 0.02, prior = c(0.15, 0.15), prior_min_sd = 0.03,
-                          prior_covariates = NULL, tau = c('none', 'cell'), rate = 0, A_bounds = c(-0.05, 0.9),
+                          prior_covariates = NULL, tau = c('none', 'cell'), rate = 0, A_bounds = c(0, 0.9),
                           depth_sd = 0.15, min_posterior = 0.9, max_low_state = 4, min_fragments = 3e5,
                           min_bin_fraction = 0.1, min_segment_bins = 10L, n_cpu = 1L){
   expectation <- match.arg(expectation)
@@ -189,6 +197,10 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
     stop('prior_covariates must be colData columns: ', paste(setdiff(prior_covariates, names(cd)), collapse = ', '))
   }
   if(length(prior) != 2 || !all(is.finite(prior)) || prior[2] <= 0) stop('prior must be a centre and an SD > 0')
+  if(length(A_bounds) != 2 || !all(is.finite(A_bounds)) || A_bounds[1] >= A_bounds[2]){
+    stop('A_bounds must be a lower and a higher limit of A')
+  }
+  if(prior[1] < A_bounds[1] || prior[1] > A_bounds[2]) stop('the centre of prior must lie inside A_bounds')
   if(tau == 'cell' && !('depth_index' %in% names(cd))) stop('tau = "cell" needs colData depth_index (depth_dispersion)')
 
   idx <- hmm_rows(sbird_sce)
@@ -209,16 +221,18 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
     if(!is.finite(g[j]) || frags[j] < min_fragments) return(NULL)
     excess_segments(S[, j], chr_id, C[, j], E[, j], keep[, j], min_segment_bins)
   })
-  run <- function(A0, s0){
+  run <- function(A0, s0, bounds){
     parallel::mclapply(seq_len(n), function(j){
       if(is.null(segs[[j]])) return(NULL)
-      excess_fit_cell(segs[[j]], g[j], A0[j], s0[j], states_max, phi, sigma, A_bounds, depth_sd)
+      excess_fit_cell(segs[[j]], g[j], A0[j], s0[j], states_max, phi, sigma, bounds, depth_sd)
     }, mc.cores = n_cpu)
   }
   get <- function(fits, what) vapply(fits, function(f) if(is.null(f)) NA_real_ else as.numeric(f[[what]]), numeric(1))
 
-  # pass 1: one wide prior for all cells
-  fit1 <- run(rep(prior[1], n), rep(prior[2], n))
+  # pass 1: one wide prior for all cells. Its lower limit of A is 0.05 below A_bounds[1]: the prior of pass 2 is
+  # the median and the robust SD of these values, and values cut at the limit make that SD too small and move
+  # the centre (1.11.1; in a group with an excess near 0 the cut prior changed the scale of cells).
+  fit1 <- run(rep(prior[1], n), rep(prior[2], n), c(A_bounds[1] - 0.05, A_bounds[2]))
   A1 <- get(fit1, 'A'); post1 <- get(fit1, 'posterior')
   # pass 2: prior per group from the cells of pass 1 that are not ambiguous
   grp <- if(is.null(group)) rep('all', n) else as.character(cd[[group]])
@@ -243,16 +257,23 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
     A0[i] <- pmin(pmax(centre, A_bounds[1]), A_bounds[2])
     s0[i] <- max(stats::mad(resid), prior_min_sd)
   }
-  fit2 <- run(A0, s0)
+  fit2 <- run(A0, s0, A_bounds)
 
   A <- get(fit2, 'A'); post <- get(fit2, 'posterior'); min_state <- get(fit2, 'min_state'); rho <- get(fit2, 'rho')
   status <- rep('ok', n)
   status[is.finite(A) & abs(A - A0) > 3 * s0] <- 'off_prior'
+  # 1.11.1: the fit had no room below this A. Either the excess of the cell is at the limit (expected for many
+  # cells of a group whose excess is near the limit), or the scale is too high and the fit wanted a smaller
+  # excess to explain the overlap rate. The flag cannot tell the two apart.
+  at_limit <- is.finite(A) & A <= A_bounds[1] + 0.005
+  status[at_limit] <- 'at_limit'
   status[is.finite(A) & min_state > max_low_state] <- 'no_low_state'
   status[is.finite(A) & post < min_posterior] <- 'ambiguous'
   status[!is.finite(A)] <- 'no_estimate'
   sbird_sce$A_cell <- A
-  sbird_sce$A_cell_se <- get(fit2, 'se')
+  se <- get(fit2, 'se')
+  se[at_limit | (is.finite(A) & A >= A_bounds[2] - 0.005)] <- NA_real_     # no valid SE for an estimate at a limit
+  sbird_sce$A_cell_se <- se
   sbird_sce$A_prior <- ifelse(is.finite(A), A0, NA_real_)
   sbird_sce$A_prior_sd <- ifelse(is.finite(A), s0, NA_real_)
   sbird_sce$scale_k <- get(fit2, 'scale_k')

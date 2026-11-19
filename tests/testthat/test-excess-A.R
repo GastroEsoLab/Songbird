@@ -145,6 +145,61 @@ test_that("cell_excess_A checks its input and gives NA for cells without data", 
   expect_error(fit_A(sce, g = 0.97), "segmented")
 })
 
+test_that("the excess is not negative, and a cell at the lower limit is flagged (1.11.1)", {
+  sce <- excess_sce(rep(list(aneu), 16), A = 0, seed = 32)
+  out <- fit_A(sce, g = 0.97)
+  expect_true(all(out$A_cell >= 0))
+  expect_true(all(out$scale_k == 2))
+  at <- out$A_cell <= 0.005
+  expect_true(any(at))
+  expect_true(all(out$A_status[at] %in% c("at_limit", "ambiguous", "no_low_state")))
+  expect_true(any(out$A_status == "at_limit"))
+  expect_false(any(out$A_status[!at] == "at_limit"))
+  expect_true(all(is.na(out$A_cell_se[at])))
+  # with the limit of 1.11.0 the estimates of these cells scatter around 0, far from that limit: no flag
+  old <- fit_A(sce, g = 0.97, A_bounds = c(-0.05, 0.9))
+  expect_true(any(old$A_cell < 0))
+  expect_false(any(old$A_status == "at_limit"))
+  # cells with a clear excess are not flagged
+  expect_false(any(fit_A(excess_sce(rep(list(aneu), 8), A = 0.15, seed = 33), g = 0.97)$A_status == "at_limit"))
+  # the flag follows the limit that is given, not the default: hand-set limit 0.05, cells with A = 0.05
+  hand <- fit_A(excess_sce(rep(list(aneu), 16), A = 0.05, seed = 34), g = 0.97, A_bounds = c(0.05, 0.9), prior = c(0.15, 0.15))
+  expect_true(all(hand$A_cell >= 0.05))
+  expect_equal(hand$A_status == "at_limit", hand$A_cell <= 0.055)
+  expect_error(fit_A(sce, g = 0.97, A_bounds = c(0.9, 0)), "A_bounds")
+  expect_error(fit_A(sce, g = 0.97, A_bounds = c(0.2, 0.9)), "prior")
+})
+
+test_that("a flat cell with an excess far above its group: the scale with the limit 0 and with the old limit (1.11.1)", {
+  # 16 flat diploid cells with A = 0.06 and one with a larger excess. Its rate at 2 copies, (1 + A) / 2, is close
+  # to the rate of 3 copies with a negative excess. Counts over 4 seeds, because single seeds can flip.
+  one <- function(a, s, ...) {
+    sce <- excess_sce(c(rep(list(flat(2)), 16), list(flat(2))), A = c(rep(0.06, 16), a), seed = s)
+    out <- fit_A(sce, g = 0.97, ...)
+    list(k = out$scale_k[17], status = out$A_status[17], group_ok = all(out$scale_k[1:16] == 2))
+  }
+  seeds <- 101:104
+  # A = 0.25: the old limit puts the cell at 3 copies with A = -0.05; the limit 0 keeps it at 2 copies
+  old <- lapply(seeds, function(s) one(0.25, s, A_bounds = c(-0.05, 0.9)))
+  new <- lapply(seeds, function(s) one(0.25, s))
+  expect_gte(sum(vapply(old, function(x) x$k == 3, logical(1))), 3)
+  expect_gte(sum(vapply(new, function(x) x$k == 2, logical(1))), 3)
+  expect_true(all(vapply(new, function(x) x$group_ok, logical(1))))
+  # A = 0.31: the cell stays at 3 copies (known limit of the fix), but it is now flagged
+  far <- lapply(seeds, function(s) one(0.31, s))
+  expect_gte(sum(vapply(far, function(x) x$k == 3 && x$status %in% c("at_limit", "ambiguous"), logical(1))), 3)
+  expect_gte(sum(vapply(far, function(x) x$status == "at_limit", logical(1))), 3)
+})
+
+test_that("the prior of the second pass is not built from values cut at the limit (1.11.1)", {
+  # a group with an excess of 0.02: half of the first-pass estimates would be cut at 0
+  out <- fit_A(excess_sce(rep(list(aneu), 30), A = 0.02, seed = 35), g = 0.97)
+  free <- fit_A(excess_sce(rep(list(aneu), 30), A = 0.02, seed = 35), g = 0.97, A_bounds = c(-0.5, 0.9))
+  expect_equal(out$A_prior[1], free$A_prior[1], tolerance = 0.005)
+  expect_equal(out$A_prior_sd[1], free$A_prior_sd[1], tolerance = 0.005)
+  expect_true(all(out$scale_k == 2))
+})
+
 test_that("count_sisters counts same-orientation and opposite-orientation shared ends (R8)", {
   bed <- data.table::data.table(
     Chr = c("chr1", "chr1", "chr1", "chr1", "chr1", "chr1", "chr2"),

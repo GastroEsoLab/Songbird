@@ -12,6 +12,25 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.11.1 (branch `overlap_hmm`, 2026-11-19)
+
+Fix of `cell_excess_A()` (`TODO.md` item R9). No other function changes. `DESCRIPTION`: the `Maintainer` field has the form `Name <address>` again (with the address in round brackets the package did not build).
+
+## Changed
+
+- **No negative excess.** The default `A_bounds` is `c(0, 0.9)`; it was `c(-0.05, 0.9)`. With room below 0, a cell could be put one copy above the call of `overlap_hmm`, with a negative excess that explained the overlap rate. The first pass keeps a limit that is 0.05 lower, so that the prior of the second pass is not built from values cut at the limit.
+  - Effect in the comparison on five samples: cells more than 0.75 copies above | below the call of `overlap_hmm`: tumour sample 81 | 38 → 44 | 46, normal sample 39 | 1 → 31 | 1.
+  - What this does not show: the call of `overlap_hmm` is not a truth. On the independent truths nothing changed measurably (male chrX at half the copies of the main level: 454 → 453 of 587 cells; cells of the control at a planned copy number: 72 → 70 of 98; diploid line identical).
+  - Known limits: the repair holds in a narrow range of the excess; an error of g can now go into the copy number of single high-copy segments.
+- **New status "at_limit".** A cell whose A ends within 0.005 of the lower limit: the fit had no room below. This happens when the excess really is near the limit and when the scale is too high; the flag cannot tell the two apart. In the male normal sample chrX had the right copy number in 46 of the 91 flagged cells and in 407 of the 496 others. `A_cell_se` is NA for a cell at a limit. Order of precedence of the status: "no_estimate", "ambiguous", "no_low_state", "at_limit", "off_prior", "ok".
+- `A_bounds` is checked (two finite increasing numbers, the centre of `prior` inside).
+
+## Tests
+
+- `tests/testthat/test-excess-A.R` (now 73 expectations), three more tests: cells with A = 0 (no negative estimate, flag at the limit, hand-set limit, input checks); a flat cell with an excess far above its group (the old limit puts it at 3 copies, the new one keeps it at 2; with a larger excess it stays at 3 and is flagged); the prior of the second pass with a group excess near 0.
+- `tests/testthat/test-overlap-calibration.R`: two calls used 3 cores, which `R CMD check` does not allow; now 2.
+- `R CMD check`: 0 errors, 0 warnings, 4 notes.
+
 # Songbird 1.11.0 (branch `overlap_hmm`, 2026-11-19)
 
 Change set B of the reduced model (`TODO.md` items R3 to R6 and R8; evidence in `reviews/gap_checks_2026-11-19.md`, outside the repository). All of it is new: no existing function, default or result changes. The only exception is that `process.batch` adds four colData columns (below).

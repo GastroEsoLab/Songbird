@@ -1,9 +1,9 @@
 Package: Songbird
 Type: Package
 Title: Wavelet Based Segmentation and Copy Number Estimation for DLP+ scDNAseq data
-Version: 1.11.0
+Version: 1.11.1
 Author: Karol Nowicki-Osuch (Ben Wesley - original version)
-Maintainer: Karol Nowicki-Osuch (karol.nowicki-osuch@dkfz-heidelberg.de)
+Maintainer: Karol Nowicki-Osuch <karol.nowicki-osuch@dkfz-heidelberg.de>
 Description: Segments Structural Variants and Identifies
     Copy Number of Cells sequenced following the DLP+ method.
 License: GPL (>= 3)

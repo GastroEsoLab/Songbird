@@ -210,12 +210,12 @@ test_that("fit_overlap_g_pairs on a non-uniform density: E as process.batch, exp
   expect_lt(abs(fit$g / within_g(sce, which(ks == 4), 4) - 1), 0.01)
   expect_true(fit$lo < fit$g && fit$g < fit$hi)
   expect_equal(fit$pairing, "reuse")
-  fit_m <- fit_overlap_g_pairs(sce, n_pairs = 3, expectation = "mask", min_fragments = 1e4, B = 100, n_cpu = 3)
+  fit_m <- fit_overlap_g_pairs(sce, n_pairs = 3, expectation = "mask", min_fragments = 1e4, B = 100, n_cpu = 2)
   expect_gt(fit_m$g / fit$g - 1, 0.05)                                                     # 1.108 vs 1.001
   expect_equal(fit_m$params$expectation, "mask")
   # reproducible at another n_cpu, and the caller's RNG is left alone
   set.seed(5); before <- stats::runif(1); set.seed(5)
-  fit2 <- fit_overlap_g_pairs(sce, n_pairs = 6, pairing = "reuse", min_fragments = 1e4, B = 300, n_cpu = 3)
+  fit2 <- fit_overlap_g_pairs(sce, n_pairs = 6, pairing = "reuse", min_fragments = 1e4, B = 300, n_cpu = 2)
   expect_equal(stats::runif(1), before)
   expect_equal(fit2$g, fit$g)
   expect_equal(fit2$boot, fit$boot)

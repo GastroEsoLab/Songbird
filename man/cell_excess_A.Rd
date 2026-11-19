@@ -17,7 +17,7 @@ cell_excess_A(
   prior_covariates = NULL,
   tau = c("none", "cell"),
   rate = 0,
-  A_bounds = c(-0.05, 0.9),
+  A_bounds = c(0, 0.9),
   depth_sd = 0.15,
   min_posterior = 0.9,
   max_low_state = 4,
@@ -55,7 +55,14 @@ centre of the second-pass prior is then a linear fit of A on these columns withi
 
 \item{rate}{rate-type term (0 = none)}
 
-\item{A_bounds}{limits of A}
+\item{A_bounds}{limits of A. The lower limit is 0 from 1.11.1 (it was -0.05): an excess below 0 has no
+physical meaning, and with room below 0 a cell could be put at a higher scale with a negative excess. A
+small negative estimate can also come from an error of g or of the expectation; with the limit at 0 such
+an error goes into the copy numbers of single segments instead. A cell whose A ends within 0.005 of the
+lower limit gets the status "at_limit": the fit had no room below. This is expected for many cells of a
+group whose excess is near the limit, and it is also what a scale that is too high looks like; the flag
+cannot tell the two apart, and \code{A_cell_se} is NA there. The first pass uses a lower limit that is
+0.05 smaller, so that the prior of the second pass is not built from values cut at the limit.}
 
 \item{depth_sd}{relative SD of the depth level of a segment (noise of the depth of one cell)}
 
@@ -74,8 +81,9 @@ the songbird object with colData \code{A_cell}, \code{A_cell_se}, \code{A_prior}
   \code{A_prior_sd}, \code{scale_k} (copies of the reference depth level), \code{scale_ploidy} (mean copy
   number of the fitted autosomal bins), \code{scale_rpcn} (segmented depth per copy),
   \code{scale_posterior}, \code{A_states} (number of copy states), \code{A_min_state} and \code{A_status}
-  ("ok", "ambiguous", "no_low_state", "off_prior": A more than 3 prior SD from the prior centre, or
-  "no_estimate"), and the assay \code{copy_A}: the fitted copy number of its segment for a bin of a fitted
+  ("ok", "ambiguous", "no_low_state", "at_limit": A at its lower limit, "off_prior": A more than 3 prior SD
+  from the prior centre, or "no_estimate"; when several apply, the order of precedence is "ambiguous",
+  "no_low_state", "at_limit", "off_prior"), and the assay \code{copy_A}: the fitted copy number of its segment for a bin of a fitted
   autosomal segment, and \code{round(segmented / scale_rpcn)} for every other bin, chrX and chrY included.
 }
 \description{
