@@ -169,6 +169,18 @@ resolve_ploidy_F <- function(F, groups){
 #' \code{wc_r} is missing) gives K = 1/(1 - r/g) overlap copies and the DNA content v = K - N F, with N cells per
 #' well and offset F per cell (the model is C/E = g (k + N F - 1)/(k + N F)).
 #'
+#' \strong{Per-cell F} (1.9.0): with \code{F = "cell"}, each cell uses its own offset, colData \code{F_cell} from
+#' \code{cell_offset_F} (or \code{ploidy_correction} / \code{overlap_hmm} with \code{F = "cell"}), so v = K - N
+#' F_cell. Cells whose \code{F_reliable} is FALSE or NA (F_cell above \code{F_max} of \code{cell_offset_F}, or no
+#' estimate) are gated as \code{"F_unreliable"} with any prior, \code{"none"} included; their DNA content is still
+#' reported (NA when F_cell is NA). The group gate \code{"F_unidentified"} does not apply, and
+#' \code{params$by_group$F} is the group median of F_cell (used for the reachability table). F_cell is measured on
+#' the same overlap counts as \code{wc_r}: v = k* + (K_wc - K_m), with k* = \code{F_modal_state} and K_m the
+#' overlap copies of the modal bins. For a cell whose usable bins all share the modal state, \code{dna_content}
+#' therefore equals \code{F_modal_state} exactly. \code{ploidy_z} and the posterior then reflect only the
+#' window's choice of k*, so "between" and "out_of_model" cannot catch an offset problem; only
+#' \code{"F_unreliable"} does.
+#'
 #' \strong{Gates}, in this order (the first that applies sets \code{ploidy_class}):
 #' \enumerate{
 #'   \item \code{"multi"}: \code{cells_per_well} != 1 (or NA);
@@ -176,8 +188,11 @@ resolve_ploidy_F <- function(F, groups){
 #'     sum of \code{overlap_N} over the autosomal HMM bins);
 #'   \item \code{"qc_fail"}: colData \code{qc_col} is "fail";
 #'   \item \code{"S"}: colData \code{s_col} is TRUE;
-#'   \item \code{"F_unidentified"} (only when \code{ploidy_prior != "none"}): F flagged as not identified
-#'     (\code{identified} FALSE in the \code{fit_offset_F} result), non-finite, or |F| >= \code{max_F};
+#'   \item \code{"F_unreliable"} (only with \code{F = "cell"}, and with any prior): colData \code{F_reliable} is
+#'     FALSE or NA;
+#'   \item \code{"F_unidentified"} (only when \code{ploidy_prior != "none"}, and not with \code{F = "cell"}): F
+#'     flagged as not identified (\code{identified} FALSE in the \code{fit_offset_F} result), non-finite, or
+#'     |F| >= \code{max_F};
 #'   \item \code{"no_estimate"}: no finite r, g or v (e.g. no bin with a finite expectation);
 #'   \item \code{"above_range"}: r/g >= \code{above_rg} (K infinite included) or v >= \code{above_v};
 #'   \item \code{"below_range"}: v < \code{below_v};
@@ -207,7 +222,7 @@ resolve_ploidy_F <- function(F, groups){
 #' \strong{Interval}: \code{dna_content_lo}/\code{_hi} = v -/+ 1.96 K (K - 1) sd_k, the 95\% delta-method interval
 #' from dK/dlog r = K (K - 1), with sd_k = sqrt(sig_k^2 + 1/C) at the argmax state (\code{ploidy_argmax} for
 #' eligible cells; the argmax under flat weights for gated cells). It does not include the uncertainty of g
-#' or F. NA where K is not finite.
+#' or F (with \code{F = "cell"}, nor that of F_cell). NA where K is not finite.
 #'
 #' A non-finite F (e.g. a \code{fit_offset_F} result with reason "too_few_cells" or "insufficient_G2") is replaced
 #' by F = 0 with a warning, so \code{dna_content} is K for that group; with a prior its cells are
@@ -226,12 +241,19 @@ resolve_ploidy_F <- function(F, groups){
 #'   non-positive g is an error; an NA g gives \code{"no_estimate"}.
 #' @param F offset in copies per cell: a number, the list from \code{fit_offset_F} (its \code{F},
 #'   \code{identified} and, when \code{sigma} is NULL, \code{details$sig}), a vector or list named by the groups,
-#'   or NULL (F = 0, identification unknown). A non-finite F is replaced by 0 with a warning.
+#'   NULL (F = 0, identification unknown), or \code{"cell"}: colData \code{F_cell} per cell (from
+#'   \code{cell_offset_F}), with the gate \code{"F_unreliable"} on colData \code{F_reliable} (when that column is
+#'   missing, a finite F_cell <= F_max counts as reliable, with a message; F_max is
+#'   \code{metadata()$cell_offset_F$F_max}, else 0.6). A non-finite group F is replaced by 0 with a warning; with
+#'   \code{"cell"}, a non-finite F_cell gives an NA DNA content and the gate \code{"F_unreliable"}. With
+#'   \code{"cell"}, the DNA content is close to \code{F_modal_state} by construction (see Per-cell F)
 #' @param sigma \code{c(sig_G1, sig_G2)}, the per-cell spread of log r beyond Poisson at 2 and at 4 copies (log-rate
 #'   units), floored at \code{sigma_floor}; NULL takes them from the \code{fit_offset_F} result
 #'   (\code{details$sig}, the values named "2" and "4", else the first two), else
 #'   \code{c(sigma_floor, sigma_floor)}
-#' @param cells_per_well cells per well: a number, one value per cell, or a colData column name
+#' @param cells_per_well cells per well: a number, one value per cell, or a colData column name (default 1). With
+#'   \code{F = "cell"}, colData \code{F_cells_per_well} (the N of F_cell = o / N) is the default when present (with
+#'   a message), and a \code{cells_per_well} that differs from it gives a warning
 #' @param group NULL (all cells together) or a colData column (experiment or sample): g, F, sigma and the sample
 #'   gate are per group
 #' @param states copy-number states of the posterior
@@ -249,8 +271,10 @@ resolve_ploidy_F <- function(F, groups){
 #' @param sample_gate apply the per-group sample gate
 #' @param gate_min_cells,gate_max_between,gate_bw,gate_tol sample-gate settings (see above)
 #'
-#' @return the songbird object with colData \code{dna_content} (v), \code{dna_content_lo}, \code{dna_content_hi},
-#'   \code{ploidy_class}, \code{ploidy_call} (integer; NA unless a confident lattice call with the prior applied),
+#' @return the songbird object with colData \code{dna_content} (v = K - N F, with F_cell per cell for
+#'   \code{F = "cell"}), \code{dna_content_lo}, \code{dna_content_hi}, \code{ploidy_class} (a gate above, a
+#'   posterior class, or the called state), \code{ploidy_call} (integer; NA unless a confident lattice call with
+#'   the prior applied),
 #'   \code{ploidy_posterior}, \code{ploidy_argmax}, \code{ploidy_z} (NA for gated cells), \code{ploidy_prior}
 #'   (the option used) and \code{prior_applied} (logical), plus the \code{cell_overlap_summary} columns when they
 #'   were missing (existing columns are kept). \code{S4Vectors::metadata(sbird_sce)$ploidy_prior} holds a list:
@@ -258,7 +282,8 @@ resolve_ploidy_F <- function(F, groups){
 #'   \code{gate_ok}, \code{reason}), \code{reachability} (\code{ploidy_reachability} per group at the group's g,
 #'   F, sigma and median C of eligible cells, with the gate settings of this run), \code{max_posterior} (per
 #'   group and state, the highest posterior reachable at those settings) and \code{params} (settings, and g, F,
-#'   \code{F_fallback}, identification and sigma per group in \code{params$by_group}).
+#'   \code{F_fallback}, identification and sigma per group in \code{params$by_group}; with \code{F = "cell"},
+#'   \code{F} is the group median of F_cell and \code{F_source} is "cell (colData F_cell)").
 #' @export
 ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = NULL, F = NULL, sigma = NULL,
                         cells_per_well = 1, group = NULL, states = 1:10, prior_weight = 10, sigma_floor = 0.03,
@@ -281,10 +306,40 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
     stop('ploidy_call: g must be positive (got ', paste(unique(signif(g_cell[is.finite(g_cell) & g_cell <= 0], 4)),
                                                         collapse = ', '), ')')
   }
-  Fl <- resolve_ploidy_F(F, groups)
+  # F = "cell" (1.9.0): the per-cell F of cell_offset_F (colData F_cell), gated by F_reliable
+  F_by_cell <- is.character(F) && length(F) == 1 && identical(F, 'cell')
+  if(F_by_cell){
+    if(!('F_cell' %in% names(cd))){
+      stop('ploidy_call: F = "cell" needs colData F_cell (cell_offset_F, or ploidy_correction / overlap_hmm with ',
+           'F = "cell")')
+    }
+    F_percell <- as.numeric(cd$F_cell)
+    if('F_reliable' %in% names(cd)){
+      F_rel <- as.logical(cd$F_reliable)
+    }else{
+      # the rule of cell_offset_F (1.9.0 review S3): F_cell above F_max is unreliable
+      Fm <- S4Vectors::metadata(sbird_sce)$cell_offset_F$F_max
+      if(!(is.numeric(Fm) && length(Fm) == 1 && is.finite(Fm))) Fm <- 0.6
+      message('ploidy_call: colData F_reliable not found; cells with a finite F_cell <= ', Fm, ' count as reliable')
+      F_rel <- is.finite(F_percell) & F_percell <= Fm
+    }
+    # F_cell = o / N is in the units of the N used by cell_offset_F (colData F_cells_per_well, 1.9.0 review S2)
+    if('F_cells_per_well' %in% names(cd) && missing(cells_per_well)){
+      message('ploidy_call: cells_per_well is colData F_cells_per_well (the N of F_cell)')
+      cells_per_well <- 'F_cells_per_well'
+    }
+    Fl <- lapply(groups, function(gname){
+      list(F = stats::median(F_percell[grp == gname], na.rm = TRUE), identified = NA, sig = NULL,
+           source = 'cell (colData F_cell)')
+    })
+    names(Fl) <- groups
+  }else{
+    Fl <- resolve_ploidy_F(F, groups)
+  }
   # a non-finite F (e.g. a fit_offset_F result with reason too_few_cells or insufficient_G2): F = 0 is used for v,
-  # with a warning; with a prior these groups stay F_unidentified
-  F_fb <- vapply(Fl, function(x) !is.finite(x$F), logical(1))
+  # with a warning; with a prior these groups stay F_unidentified. Not for F = "cell": there the group F (the
+  # median F_cell) is only reported, and cells without a reliable F_cell are F_unreliable.
+  F_fb <- vapply(Fl, function(x) !is.finite(x$F), logical(1)) & !F_by_cell
   if(any(F_fb)){
     warning('ploidy_call: F is not finite for group(s) ', paste(groups[F_fb], collapse = ', '),
             '; F = 0 is used, so dna_content is K', if(ploidy_prior != 'none') ' and these cells are F_unidentified',
@@ -318,11 +373,15 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
   by_group$sigma_source <- if(!is.null(sigma)) 'argument' else
     vapply(Fl, function(x) if(length(x$sig)) 'fit list' else 'sigma_floor', character(1))
   gi <- match(grp, groups)
-  F_cell <- by_group$F[gi]
+  F_cell <- if(F_by_cell) F_percell else by_group$F[gi]
   F_id <- by_group$F_identified[gi]
   F_fb_cell <- by_group$F_fallback[gi]
   sig1 <- by_group$sig_G1[gi]; sig2 <- by_group$sig_G2[gi]
   N <- per_cell(sbird_sce, cells_per_well, 'cells_per_well')
+  if(F_by_cell && 'F_cells_per_well' %in% names(cd) && (n_diff <- cpw_mismatch(N, cd$F_cells_per_well)) > 0){
+    warning('ploidy_call: cells_per_well differs from colData F_cells_per_well (the N of F_cell) in ', n_diff,
+            ' cell(s); v = K - N F_cell then mixes per-cell and per-well units', call. = FALSE)
+  }
 
   # whole-cell values: from cell_overlap_summary() when missing (only columns not yet in colData are added)
   if(!all(c('wc_r', 'wc_C', 'flat_share') %in% names(cd))){
@@ -364,7 +423,11 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
   gate(!((frags >= min_fragments) %in% TRUE), 'shallow')
   gate(qc_fail, 'qc_fail')
   gate(s_flag, 'S')
-  if(ploidy_prior != 'none'){
+  if(F_by_cell){
+    # per-cell F: an unreliable or missing F_cell is gated with any prior, 'none' included (1.9.0); the group
+    # gate F_unidentified does not apply
+    gate(!(F_rel %in% TRUE), 'F_unreliable')
+  }else if(ploidy_prior != 'none'){
     gate((F_id %in% FALSE) | F_fb_cell | !is.finite(F_cell) | abs(F_cell) >= max_F, 'F_unidentified')
   }
   gate(is.na(K) | !is.finite(g_cell), 'no_estimate')

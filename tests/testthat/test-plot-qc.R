@@ -38,6 +38,35 @@ test_that("qc_page_note shows the 1.8.0 per-cell results that are present, and n
   expect_match(qc_page_note(cd, 1), "S phase uncalibrated (multi-cell well)", fixed = TRUE)
 })
 
+test_that("qc_page_note adds the 1.9.0 results (overall verdict, F_cell, unidentified bins) on a line of their own", {
+  sce <- profile_sce(list(cn1, rep(2, 300), rep(4, 300)))
+  cd <- as.data.frame(SummarizedExperiment::colData(sce))
+  cd$qc_class <- c("warn", "pass", "fail"); cd$qc_flags <- c("S_phase", "", "contam_local")
+  base <- vapply(1:3, function(j) qc_page_note(cd, j), "")
+  expect_false(any(grepl("\n", base)))                        # without the 1.9.0 columns: one line, as in 1.8.0
+  expect_identical(base[2], "QC pass")
+  cd$qc_overall <- c("warn", NA, "fail")
+  cd$qc_overall_flags <- c("S_phase;karyotype", "contamination_not_assessed", "F_unreliable")
+  cd$F_cell <- c(0.0823, NA, 0.71); cd$F_cell_se <- c(0.0104, NA, NA)
+  cd$F_status <- c("ok", "no_estimate", "unreliable")
+  cd$hmm_unidentified_frac <- c(0.15, 0, NA)
+  n <- vapply(1:3, function(j) qc_page_note(cd, j), "")
+  expect_identical(n[1], paste0("overall warn (S_phase, karyotype); F_cell 0.082 +- 0.010 (ok); unidentified bins 15.0%\n",
+                                base[1]))
+  expect_identical(n[2], paste0("F_cell no_estimate; unidentified bins 0.0%\n", base[2]))  # qc_overall NA: left out
+  expect_identical(n[3], paste0("overall fail (F_unreliable); F_cell 0.710 (unreliable)\n", base[3]))  # NA SE, NA share
+  # 1.9.0 columns only: the 1.9.0 line alone; F_cell without SE or status column
+  cd0 <- as.data.frame(SummarizedExperiment::colData(sce))
+  cd0$F_cell <- c(0.1, -0.05, NA)
+  expect_identical(qc_page_note(cd0, 1), "F_cell 0.100")
+  expect_identical(qc_page_note(cd0, 2), "F_cell -0.050")
+  expect_identical(qc_page_note(cd0, 3), "")
+  cd0$F_cell <- NULL; cd0$qc_overall <- c("pass", "fail", NA); cd0$hmm_unidentified_frac <- c(NA, 0.02, NA)
+  expect_identical(qc_page_note(cd0, 1), "overall pass")
+  expect_identical(qc_page_note(cd0, 2), "overall fail; unidentified bins 2.0%")
+  expect_identical(qc_page_note(cd0, 3), "")
+})
+
 test_that("plot_cn_qc writes one PDF with a summary and a page per cell", {
   sce <- profile_sce(list(cn1, rep(2, 300), rep(4, 300)))
   sce$cycle_label <- c("S", "G1", "G2")
@@ -53,4 +82,11 @@ test_that("plot_cn_qc writes one PDF with a summary and a page per cell", {
   f3 <- withr::local_tempfile(fileext = ".pdf")
   expect_equal(plot_cn_qc(sce, f3), f3)
   expect_gt(file.size(f3), 10000)
+  # and with the 1.9.0 columns a third line
+  sce$qc_overall <- c("pass", "warn", "fail"); sce$qc_overall_flags <- c("", "S_phase", "contam_local;F_unreliable")
+  sce$F_cell <- c(0.02, 0.1, 0.7); sce$F_cell_se <- 0.01; sce$F_status <- c("ok", "ok", "unreliable")
+  sce$hmm_unidentified_frac <- c(0, 0.15, 0.01)
+  f4 <- withr::local_tempfile(fileext = ".pdf")
+  expect_equal(plot_cn_qc(sce, f4), f4)
+  expect_gt(file.size(f4), 10000)
 })

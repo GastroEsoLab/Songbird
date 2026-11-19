@@ -66,4 +66,27 @@ test_that("overlap_qc flags a lost chromosome, an odd karyotype and depth that d
   expect_true(sce$qc_karyotype[6])
   expect_true(sce$qc_depth_vs_hmm[6])
   expect_false(any(sce$qc_top_state))
+  expect_equal(sce$qc_unidentified_frac, rep(0, 6))
+})
+
+test_that("overlap_qc: qc_unidentified_frac, and qc_above_range for too few identified bins and pooled cells above 9", {
+  cells <- list(flat(2, 701), flat(12, 702), flat(10, 703, n_per_copy = 25))   # cell 3: 150,000 fragments
+  sce <- ploidy_correction(qc_sce(cells), n_cpu = 1)
+  expect_equal(sce$ploidy_source, c("hmm", "above_range", "above_range"))
+  expect_true(all(is.finite(sce$pooled_ploidy)))         # reasons (b) and (c), not r/g >= 1
+  expect_gt(sce$pooled_ploidy[3], 9)
+  q <- overlap_qc(copyCall(sce, n_cpu = 1), adjacency = FALSE)
+  expect_equal(q$qc_above_range, c(FALSE, TRUE, TRUE))
+  expect_equal(q$qc_shallow, c(FALSE, FALSE, FALSE))
+  expect_equal(q$qc_pass[2:3], c(FALSE, FALSE))
+  expect_equal(q$qc_unidentified_frac, sce$hmm_unidentified_frac)
+  expect_equal(q$qc_unidentified_frac[1], 0)
+  expect_gt(q$qc_unidentified_frac[2], 0.9)
+  # an object from 1.8.0 (no hmm_max_identified_state): NA, with a message; the flags do not change
+  old <- q
+  old$hmm_max_identified_state <- NULL
+  expect_message(o2 <- overlap_qc(old, adjacency = FALSE), "hmm_max_identified_state is missing")
+  expect_true(all(is.na(o2$qc_unidentified_frac)))
+  expect_equal(o2$qc_above_range, q$qc_above_range)
+  expect_equal(o2$qc_pass, q$qc_pass)
 })

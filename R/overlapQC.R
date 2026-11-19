@@ -261,13 +261,20 @@ adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask
 #'   \item \code{qc_depth_vs_hmm}: read depth and HMM states disagree, i.e. the bin-weighted mean of
 #'     |depth / state - 1| over HMM segments of at least 5 bins exceeds \code{depth_hmm_max};
 #'   \item \code{qc_shallow}: the ploidy did not come from the HMM (too few fragments);
-#'   \item \code{qc_above_range}: r/g >= 1, more DNA than the overlap model can read (\code{ploidy_source =
-#'     "above_range"}; before 1.8.0 such cells were flagged as shallow);
+#'   \item \code{qc_above_range}: the cell's \code{ploidy_source} is "above_range" (before 1.8.0 such cells were
+#'     flagged as shallow). It follows \code{overlap_hmm}, so from 1.9.0 it fires for r/g >= 1 (more DNA than the
+#'     overlap model can read), for an HMM cell with less than \code{min_identified_share} of its bins identified
+#'     (at most \code{max_identified_state}), and for a pooled-ratio cell whose DNA content K - N F exceeds
+#'     \code{max_identified_state};
 #'   \item \code{qc_adjacency} (if the adjacency assays exist and \code{adjacency = TRUE}): the cell is off the
 #'     overlap / same-molecule-neighbour line (\code{adjacency_qc}); NA where that line does not hold.
 #' }
 #' \code{qc_pass} is TRUE when no flag is set (NA counts as not set). Relative depth is the chromosome's median
 #' corrected read depth divided by the cell's genome-wide median (autosomal QDNAseq \code{use} bins).
+#'
+#' The value \code{qc_unidentified_frac} (1.9.0, no flag of its own) is the share of the cell's HMM bins called
+#' above colData \code{hmm_max_identified_state}: the bins whose copy number comes from read depth only. It is NA
+#' for objects without that column (from Songbird 1.8.0 or earlier).
 #'
 #' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}
 #' @param group NULL (all cells) or the name of a colData column defining groups with a shared karyotype
@@ -277,8 +284,8 @@ adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask
 #' @param adjacency run \code{adjacency_qc} when the adjacency assays exist
 #'
 #' @return the songbird object with the flags and the underlying values (\code{qc_top_state_frac},
-#'   \code{qc_karyotype_dev}, \code{qc_min_chr_depth}, \code{qc_depth_hmm_dev}, and the \code{adjacency_qc}
-#'   columns) in colData
+#'   \code{qc_unidentified_frac}, \code{qc_karyotype_dev}, \code{qc_min_chr_depth}, \code{qc_depth_hmm_dev}, and
+#'   the \code{adjacency_qc} columns) in colData
 #' @export
 overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 0.25, missing_max = 0.2,
                        depth_hmm_max = 0.25, adjacency = TRUE){
@@ -295,6 +302,19 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   top_frac <- vapply(seq_len(n), function(j){
     h <- H[hidx, j]; h <- h[is.finite(h)]
     if(length(h)) mean(h == top_state) else NA_real_
+  }, numeric(1))
+
+  # share of HMM bins above the ceiling (1.9.0): copy number from read depth only
+  max_id <- cd$hmm_max_identified_state
+  if(is.null(max_id)){
+    message('overlap_qc: colData hmm_max_identified_state is missing (object from Songbird 1.8.0 or earlier); ',
+            'qc_unidentified_frac is NA')
+    max_id <- rep(NA_real_, n)
+  }
+  max_id <- as.numeric(max_id)
+  unid_frac <- vapply(seq_len(n), function(j){
+    h <- H[hidx, j]; h <- h[is.finite(h)]
+    if(length(h) && is.finite(max_id[j])) mean(h > max_id[j]) else NA_real_
   }, numeric(1))
 
   # per-chromosome relative depth and its deviation from the group profile
@@ -315,7 +335,8 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   }
   min_chr <- apply(rel, 2, min, na.rm = TRUE)
 
-  # read depth vs HMM state per HMM segment, with the copyCall anchor (median of segmented / hmm_cn)
+  # read depth vs HMM state per HMM segment, with the 1.8.0 copyCall anchor (median of segmented / hmm_cn over all
+  # HMM bins; unchanged in 1.9.0, although copyCall now anchors on the identified bins only)
   hchr <- chr[hidx]
   dev <- vapply(seq_len(n), function(j){
     h <- H[hidx, j]; s <- seg[hidx, j]; r <- reads[hidx, j]
@@ -337,6 +358,7 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   }, numeric(1))
 
   sbird_sce$qc_top_state_frac <- top_frac
+  sbird_sce$qc_unidentified_frac <- unid_frac
   sbird_sce$qc_karyotype_dev <- kary_dev
   sbird_sce$qc_min_chr_depth <- min_chr
   sbird_sce$qc_depth_hmm_dev <- dev
@@ -344,7 +366,8 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   sbird_sce$qc_karyotype <- (kary_dev > karyotype_max) %in% TRUE
   sbird_sce$qc_missing_chromosome <- (min_chr < missing_max) %in% TRUE
   sbird_sce$qc_depth_vs_hmm <- (dev > depth_hmm_max) %in% TRUE
-  # 1.8.0: above-range cells (r/g >= 1) have their own flag instead of being called shallow
+  # 1.8.0: above-range cells have their own flag instead of being called shallow; it follows ploidy_source, so
+  # from 1.9.0 it also covers too few identified bins and a pooled DNA content above the ceiling
   sbird_sce$qc_above_range <- cd$ploidy_source %in% 'above_range'
   sbird_sce$qc_shallow <- !(cd$ploidy_source %in% c('hmm', 'above_range'))
   adj_flag <- rep(FALSE, n)

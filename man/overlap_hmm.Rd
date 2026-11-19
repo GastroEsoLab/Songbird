@@ -13,15 +13,24 @@ overlap_hmm(
   min_fragments_pooled = 1e+05,
   eps = 0.01,
   min_bin_fraction = 0.1,
-  n_cpu = NULL
+  n_cpu = NULL,
+  max_identified_state = 9,
+  min_identified_share = 0.5,
+  F = 0,
+  cells_per_well = 1,
+  F_window = c(-0.1, 0.9),
+  F_max = 0.6,
+  F_passes = 3,
+  min_modal_bins = 50
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object with the assays overlap_N, overlap_C and overlap_E_panel / overlap_E_mask}
+\item{sbird_sce}{songbird object with the assays overlap_N, overlap_C and overlap_E_panel / overlap_E_mask,
+and (for the ceiling) segmented}
 
 \item{expectation}{'panel' or 'mask': which expected counts to use}
 
-\item{g}{calibration factor (1 = uncalibrated)}
+\item{g}{calibration factor (1 = uncalibrated): one finite number > 0, or one value per cell}
 
 \item{states}{copy-number states}
 
@@ -35,28 +44,147 @@ overlap_hmm(
 out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0 every state
 fits equally). Their \code{hmm_cn} is NA.}
 
-\item{n_cpu}{number of cores; NULL uses all but one
+\item{n_cpu}{number of cores; NULL uses all but one}
 
-Cells with r/g >= 1 (more DNA than about 8-10 copies, e.g. multi-cell or flooded wells) have no finite
-overlap ploidy: \code{pooled_ploidy} is Inf and \code{ploidy_source} is "above_range", whatever their depth
-(before 1.8.0 both were NA, or "hmm" with an HMM pinned at its top state).}
+\item{max_identified_state}{highest HMM state the overlaps identify (default 9, so that 8 copies, a dividing
+tetraploid cell, fits); bins called above it are unidentified. Stored per cell as
+\code{hmm_max_identified_state} for \code{copyCall}.}
+
+\item{min_identified_share}{HMM cells with a smaller share of identified bins are \code{"above_range"}. For a
+uniform genome the share acts as a cutoff on its copies near the ceiling (the 2026-11 prototype at limit 8:
+about 8.5 copies at 0.5 and 8.0 at 0.8).}
+
+\item{F}{per-cell offset in copies: a number, one value per cell, a colData column name, or "cell" (estimated
+per cell, see above). The HMM uses the well offset \code{cells_per_well * F}. Non-finite values are replaced
+by 0 with a warning.}
+
+\item{cells_per_well}{cells per well N: a number, one value per cell, or a colData column name. Only used where
+F is not 0.}
+
+\item{F_window, F_max, F_passes, min_modal_bins}{used only with \code{F = "cell"}: the window of the well offset
+in one copy (default [-0.1, 0.9)), the per-cell F above which a cell is unreliable, the maximum number of HMM
+passes in all, and the minimum number of modal-state bins (see \code{cell_offset_F})}
 }
 \value{
-the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins)
-  and colData \code{hmm_ploidy} (mean Viterbi copy number), \code{hmm_frac_modal}, \code{hmm_bins},
-  \code{overlap_fragments} (fragments in the HMM bins), \code{pooled_ploidy} (1/(1 - r/g) over the HMM's bins,
-  near-empty bins left out; Inf when r/g >= 1), \code{ploidy_source} ("hmm", "pooled_ratio", "too_shallow",
-  "above_range", or NA when no bin has a finite expectation) and \code{overlap_g} (the g used)
+the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins) and
+  colData:
+  \itemize{
+    \item \code{hmm_ploidy} (the ploidy anchored on the identified bins, see above) and \code{hmm_ploidy_raw}
+      (mean Viterbi state, the \code{hmm_ploidy} of 1.8.0);
+    \item \code{hmm_rpcn} (reads per copy of the identified bins), \code{hmm_unidentified_frac} (share of HMM
+      bins above \code{max_identified_state}), \code{hmm_identified_bins} and \code{hmm_max_identified_state}
+      (the setting);
+    \item \code{hmm_frac_modal}, \code{hmm_bins}, \code{overlap_fragments} (fragments in the HMM bins);
+    \item \code{pooled_ploidy}: K - N F with K = 1/(1 - r/g) over the HMM's bins, near-empty bins left out (K with
+      F = 0); Inf when r/g >= 1;
+    \item \code{ploidy_source}: "hmm", "pooled_ratio", "too_shallow", "above_range", or NA when no bin has a
+      finite expectation;
+    \item \code{overlap_g} (the g used, per cell);
+    \item with \code{F = "cell"} only: the columns of \code{cell_offset_F} (\code{F_cell}, \code{F_cell_se},
+      \code{F_status}, \code{F_reliable}, \code{F_modal_state}, \code{F_modal_hmm_state}, \code{F_modal_bins},
+      \code{F_modal_share}, \code{F_modal_K}, \code{F_modal_C}, \code{F_cells_per_well}) for the final pass,
+      \code{F_passes_used} (HMM passes run for the cell), \code{F_converged} (TRUE when the passes stopped by
+      the rule above before \code{F_passes} ran out) and \code{S4Vectors::metadata(sbird_sce)$cell_offset_F}
+      (the settings, with \code{run_by = 'overlap_hmm(F = "cell")'} and \code{n_not_converged}).
+  }
+  Without \code{F = "cell"}, the per-cell F columns of an earlier run (those above, \code{F_passes_used} and
+  \code{F_converged}) and \code{metadata()$cell_offset_F} are removed, with a message: they described an
+  earlier \code{hmm_cn}. A colData column given as \code{F} or \code{cells_per_well} is kept (with
+  \code{F = "F_cell"}, so is \code{F_cells_per_well}, the N of F_cell).
+  A cell whose \code{hmm_overlap} call fails gets NA HMM results, and a warning names it with the first error;
+  the other cells are not affected (1.9.0; before, the error stopped the call with \code{n_cpu = 1}, and spoilt
+  the cells sharing its core otherwise).
 }
 \description{
 Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},
-using the autosomal bins of \code{overlap_bin_set}. The cell's ploidy source is chosen by its number of
-fragments in those bins:
+using the autosomal bins of \code{overlap_bin_set}, and sets each cell's overlap-based ploidy.
+}
+\details{
+\strong{Ploidy source.} The cell's ploidy source is set in this order (fragments counted in those bins, r the
+pooled overlap ratio sum C / sum E over them):
 \itemize{
-  \item at least \code{min_fragments}: the HMM (\code{ploidy_source = "hmm"});
-  \item at least \code{min_fragments_pooled}: the pooled ratio 1/(1 - r/g) (\code{"pooled_ratio"}). Below about
-    2-5 x 10^5 fragments the HMM's mean state is biased upwards, while the pooled ratio is not;
-  \item fewer: no overlap-based ploidy (\code{"too_shallow"}). On thinned real cells the pooled ratio was off by
-    up to 6 copies at 5 x 10^4 fragments.
+  \item fewer than \code{min_fragments_pooled}: no overlap-based ploidy (\code{"too_shallow"}). On thinned real
+    cells the pooled ratio was off by up to 6 copies at 5 x 10^4 fragments;
+  \item r/g >= 1 (more DNA than about 8-10 copies, e.g. multi-cell or flooded wells): \code{"above_range"},
+    whatever the depth, with \code{pooled_ploidy} Inf (1.8.0; before, both were NA, or "hmm" with an HMM
+    pinned at its top state);
+  \item at least \code{min_fragments}: the HMM (\code{"hmm"}), or \code{"above_range"} when less than
+    \code{min_identified_share} of its HMM bins are identified (see below);
+  \item at least \code{min_fragments_pooled}: the pooled ratio (\code{"pooled_ratio"}), or \code{"above_range"}
+    when its DNA content K - N F exceeds \code{max_identified_state}. Below about 2-5 x 10^5 fragments the HMM's
+    mean state is biased upwards, while the pooled ratio is not.
+}
+Cells that are \code{"above_range"} get no ploidy and no copy calls downstream (\code{ploidy_correction},
+\code{copyCall}).
+
+\strong{HMM ceiling (1.9.0, "cap-9").} The HMM keeps its states (default 1-12, so that 8 copies is not at the
+edge), but the overlaps cannot tell the upper states apart: the overlap rate (k - 1)/k changes by about 1\% from
+9 to 10 copies, and a 1-2\% error in g moves a call by about one copy. Bins called above
+\code{max_identified_state} are therefore \emph{unidentified}; the others are \emph{identified}. The cell's
+ploidy is anchored on the identified bins:
+\itemize{
+  \item reads per copy, \code{hmm_rpcn}, is the median of \code{segmented / hmm_cn} over identified bins with
+    \code{segmented} > 1e-3 (NA with fewer than 10 such bins);
+  \item \code{hmm_ploidy} is the mean over the HMM bins of a per-bin copy number: the HMM state for an
+    identified bin, \code{round(segmented / hmm_rpcn)} for an unidentified bin (left out of the mean where
+    \code{segmented} <= 1e-3 or \code{hmm_rpcn} is NA). Without unidentified bins this is the mean Viterbi
+    state, as in 1.8.0, which is kept as \code{hmm_ploidy_raw};
+  \item without the assay \code{segmented}, \code{hmm_ploidy} is the mean state over the identified bins only
+    (with a message);
+  \item so is the \code{hmm_ploidy} of a cell that has unidentified bins but no usable segmented depth
+    (\code{hmm_rpcn} NA: its segmented values are NA or <= 1e-3, or it has fewer than 10 usable identified
+    bins). That value is biased low; a message names such cells (except "above_range" ones, which get no
+    ploidy).
+}
+The assay \code{hmm_cn} keeps the raw Viterbi states (unidentified bins included); \code{copyCall} masks the
+unidentified bins out of its anchor.
+
+\strong{Read depth with a well offset.} \code{hmm_rpcn} assumes that read depth is proportional to the
+well's own copies. With a well offset F != 0 the foreign DNA also adds read depth (delta between about N F / 2
+and N F copies, depending on how diffuse it is). \code{hmm_rpcn} is then inflated by (k_m + delta)/k_m, with k_m
+the modal state, and copy numbers taken from depth are pulled toward the modal state: the unidentified bins in
+\code{hmm_ploidy}, and every bin in \code{copyCall(anchor = "hmm")}. In a diploid with delta = 0.45, 5 copies
+read as 4 and 10-12 copies about one copy low. The cap-9 accuracy (within 0.05 copies for a diploid with 15\%
+of its bins at 10-12) was verified at F = 0.
+
+\strong{Well offset F.} A well of N cells (\code{cells_per_well}) that carries F foreign copies per cell
+(contamination, index hopping) reads like k + N F copies. The HMM of that cell uses the emission
+\code{(k + N F - 1)/(k + N F)} (\code{hmm_overlap(F = N F)}), so its states stay the well's own copies, and
+\code{pooled_ploidy} is the DNA content K - N F, with K = 1/(1 - r/g). With F = 0 (the default) both equal
+1.8.0. \code{F = "cell"} estimates F per cell from the HMM's modal state (\code{cell_offset_F}): a first pass at
+F = 0, then passes at the well offset N F_cell (0 where F_cell is NA; unreliable cells keep their estimate and
+are only flagged), repeated per cell while its modal bins change or F_cell moves by more than 0.01, up to
+\code{F_passes} HMM passes in all. A cell whose next offset equals that of its last pass (e.g. no estimate after
+the pass at F = 0) stops, since the pass would repeat. \code{F_cell} and the other \code{cell_offset_F} columns
+are those of the final \code{hmm_cn}, and \code{pooled_ploidy} is K - N F_cell. \code{F_converged} is TRUE for a
+cell whose passes stopped by that rule (or whose next offset would repeat its last one) and FALSE for a cell
+that ran out of \code{F_passes}; FALSE cells are named in a message. This needs a calibrated g (the cross-cell
+g of \code{fit_overlap_g_pairs}); with g = 1 a warning is given.
+
+\strong{Limits of F = "cell"} (1.9.0 review):
+\itemize{
+  \item \emph{Pass 1 at F = 0.} A k-copy bin reads like k + F, and the Poisson boundary between the states k and
+    k + 1 lies near k + k/(2k + 1): 2.40 at k = 2 and 3.43 at k = 3. With F >= about 0.4, pass 1 therefore pools
+    bins of adjacent copy numbers (with F = 0.45 a bin of 2 copies reads like 2.45 and one of 3 like 3.45).
+    Cells with bins at adjacent copy numbers can then need more than the default 3 passes (\code{F_converged}
+    FALSE; their \code{F_cell}, \code{hmm_cn}, \code{hmm_ploidy}, \code{corr.ploidy} and \code{pooled_ploidy}
+    may be biased), or can settle on a wrong F with status "ok". In cells with one copy number in all bins, pass
+    1 only splits bins of the same copy number between two states; their final F_cell is right, but they too
+    can end with \code{F_converged} FALSE after 3 passes (seen at F of about 0.25-0.45 in synthetic cells), since
+    the rule needs the modal bins unchanged.
+  \item \emph{Downward wrap.} A modal offset below \code{F_window[1]} (a true F below -0.1, or g too high by
+    about 1\% at 4 copies: K moves by K (K - 1) e for a relative error e of g) wraps to k* - 1 with an offset
+    near \code{F_window[2]}. The next pass then labels the whole cell one copy lower, so \code{hmm_cn},
+    \code{hmm_ploidy}, \code{corr.ploidy}, \code{pooled_ploidy}, the \code{copy} of \code{copyCall} and the
+    \code{dna_content} of \code{ploidy_call} are one copy low. With an offset above \code{F_max} the cell is
+    "unreliable" (\code{qc_overall} fail, \code{ploidy_call} gate "F_unreliable"), but its copy assay is still
+    written. With an offset in [F_window[2] - 0.5, F_max] (an F-equivalent of about -0.5 to -0.3 copies) it is
+    "ok", and the overlaps cannot detect it.
+  \item \emph{Wells of N >= 2 cells.} F_cell = o / N stays below F_window[2] / N <= 0.45, so \code{F_max} never
+    fires: a per-cell F at or above F_window[2] / N is reported as a smaller F at one copy more
+    (\code{F_modal_state} too high), with status "ok".
+  \item \emph{Shallow cells.} Below about 2 x 10^5 fragments in the HMM bins (pooled-ratio cells), noisy HMM
+    labels bias \code{F_cell} and spread it beyond \code{F_cell_se}; cells are then flagged unreliable from
+    noise, and \code{pooled_ploidy} = K - N F_cell is noisier than K.
 }
 }

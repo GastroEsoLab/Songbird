@@ -142,9 +142,10 @@ get_peak <- function(vals){
 #' @param sigma estimate of the noise within the bins - calculated by the residual of the reads - segmented state
 #' @param expected_ploidy noisy estimator of true cell ploidy - NA results in testing all Cell Ploidies 2-8
 #' @param cn_anchor NULL, or a copy number per bin (e.g. the overlap HMM's \code{hmm_cn}) that sets the scale:
-#'   reads per copy = the median of \code{means / cn_anchor} over bins with \code{cn_anchor >= 1}, and every
-#'   bin's copy number is \code{round(means / reads per copy)}. This replaces the search over modal states and
-#'   the tuning of reads per copy. It needs at least 10 such bins; otherwise the search is used.
+#'   reads per copy = the median of \code{means / cn_anchor} over bins with a finite \code{cn_anchor >= 1}, and
+#'   every bin's copy number is \code{round(means / reads per copy)}. This replaces the search over modal states
+#'   and the tuning of reads per copy. It needs at least 10 such bins; otherwise the search is used. Bins with an
+#'   NA anchor (e.g. HMM bins above the ceiling, masked by \code{copyCall}) set no scale but are still called.
 #'
 #' @return The final CN state for each bin
 #' @export
@@ -245,13 +246,16 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' Sets each cell's ploidy (\code{corr.ploidy}), which \code{copyCall} uses.
 #'
 #' \code{method = "overlap"} (the default when the overlap assays of \code{process.batch(overlap = TRUE)} are
-#' present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): the mean Viterbi copy
-#' number over the autosomal overlap bins. Cells with fewer than \code{min_fragments} fragments in those bins
-#' get the pooled ratio 1/(1 - r/g) instead, and cells with fewer than \code{min_fragments_pooled} get no
-#' ploidy (NA; \code{copyCall} then searches modal states 2-8). Cells with r/g >= 1 (\code{ploidy_source =
-#' "above_range"}) also get NA, and no copy calls. There is no clustering and no WGD test: a G2
-#' cell or a cell after whole-genome doubling simply reads about twice the ploidy. \code{wgd} is NA (not
-#' assessed).
+#' present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): \code{hmm_ploidy}, the mean
+#' copy number over the autosomal overlap bins, with the HMM state in bins up to \code{max_identified_state} and
+#' read depth (\code{round(segmented / hmm_rpcn)}) in the bins called above it (1.9.0; before, the mean Viterbi
+#' state, now \code{hmm_ploidy_raw}). Cells with fewer than \code{min_fragments} fragments in those bins
+#' get the pooled DNA content K - N F, with K = 1/(1 - r/g) (K when F = 0), instead, and cells with fewer than
+#' \code{min_fragments_pooled} get no ploidy (NA; \code{copyCall} then searches modal states 2-8). Cells with
+#' \code{ploidy_source = "above_range"} also get NA, and no copy calls: r/g >= 1, an HMM cell with less than
+#' \code{min_identified_share} of its bins identified, or a pooled-ratio cell with K - N F above
+#' \code{max_identified_state}. There is no clustering and no WGD test: a G2 cell or a cell after whole-genome
+#' doubling simply reads about twice the ploidy. \code{wgd} is NA (not assessed).
 #'
 #' \code{method = "window"} (1.4.0 and earlier): clusters cells on their segmented profiles
 #' (\code{identify_subclones}, stored as \code{pc_groups}) and gives each cell the mean \code{est_ploidy} of the
@@ -266,7 +270,7 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #'   used)
 #' @param method "overlap" or "window"; NULL chooses "overlap" when the overlap assays are present
 #' @param expectation ("overlap") 'panel' or 'mask' expected counts
-#' @param g ("overlap") calibration factor; 1 = uncalibrated
+#' @param g ("overlap") calibration factor; 1 = uncalibrated. One finite number > 0, or one value per cell
 #' @param states ("overlap") copy-number states of the HMM
 #' @param min_fragments ("overlap") cells with fewer fragments in the HMM bins use the pooled ratio
 #' @param min_fragments_pooled ("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)
@@ -274,14 +278,26 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' @param min_bin_fraction ("overlap") bins with fewer fragments than this fraction of the cell's median are left
 #'   out of the HMM
 #' @param n_cpu ("overlap") number of cores; NULL uses all but one
+#' @param max_identified_state ("overlap") highest HMM state the overlaps identify (default 9); bins called above
+#'   it take their copy number from read depth, see \code{overlap_hmm}
+#' @param min_identified_share ("overlap") HMM cells with a smaller share of identified bins are "above_range"
+#' @param F ("overlap") per-cell offset in copies: a number, one value per cell, a colData column name, or "cell"
+#'   (estimated per cell from the HMM's modal state); 0 = none. See \code{overlap_hmm}
+#' @param cells_per_well ("overlap") cells per well N: a number, one value per cell, or a colData column name;
+#'   the HMM uses the well offset N F
+#' @param F_window,F_max,F_passes,min_modal_bins ("overlap", \code{F = "cell"} only) see \code{overlap_hmm}
 #'
 #' @return the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "window" adds
 #'   \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
-#'   \code{ploidy_source}, ...)
+#'   \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
+#'   the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
+#'   \code{F_converged}; without it, per-cell F columns of an earlier run are removed)
 #' @export
 ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = TRUE, method = NULL,
                               expectation = 'panel', g = 1, states = 1:12, min_fragments = 3e5,
-                              min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL){
+                              min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL,
+                              max_identified_state = 9, min_identified_share = 0.5, F = 0, cells_per_well = 1,
+                              F_window = c(-0.1, 0.9), F_max = 0.6, F_passes = 3, min_modal_bins = 50){
   if(is.null(method)){
     method <- if('overlap_C' %in% SummarizedExperiment::assayNames(sbird_sce)) 'overlap' else 'window'
   }
@@ -289,7 +305,11 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
   if(method == 'overlap'){
     sbird_sce <- overlap_hmm(sbird_sce, expectation = expectation, g = g, states = states,
                              min_fragments = min_fragments, min_fragments_pooled = min_fragments_pooled,
-                             eps = eps, min_bin_fraction = min_bin_fraction, n_cpu = n_cpu)
+                             eps = eps, min_bin_fraction = min_bin_fraction, n_cpu = n_cpu,
+                             max_identified_state = max_identified_state,
+                             min_identified_share = min_identified_share, F = F, cells_per_well = cells_per_well,
+                             F_window = F_window, F_max = F_max, F_passes = F_passes,
+                             min_modal_bins = min_modal_bins)
     src <- sbird_sce$ploidy_source
     sbird_sce$corr.ploidy <- ifelse(src %in% 'hmm', sbird_sce$hmm_ploidy,
                                     ifelse(src %in% 'pooled_ratio', sbird_sce$pooled_ploidy, NA_real_))
@@ -372,9 +392,19 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 #'
 #' With \code{anchor = "hmm"} (the default when the assay \code{hmm_cn} from \code{ploidy_correction(method =
 #' "overlap")} is present), cells whose ploidy came from the overlap HMM (\code{ploidy_source == "hmm"}) take their
-#' scale from it: reads per copy = the median of segmented / hmm_cn over the HMM bins. The other cells, and all
-#' cells with \code{anchor = "peak"}, use the search over modal states around \code{corr.ploidy} (1.4.0 and earlier).
-#' Cells with \code{ploidy_source == "above_range"} (r/g >= 1) get NA copy calls (\code{copy_anchor = "none"}).
+#' scale from it: reads per copy = the median of segmented / hmm_cn over the identified HMM bins, those called at
+#' most colData \code{hmm_max_identified_state} (1.9.0, default 9; the overlaps cannot tell the states above it
+#' apart). Every bin, unidentified ones included, then gets \code{round(segmented / reads per copy)}. Objects
+#' without \code{hmm_max_identified_state} (from Songbird 1.8.0 or earlier) use all HMM bins, as before, with a
+#' message; so does a cell where it is NA. The other cells, and all cells with \code{anchor = "peak"}, use the
+#' search over modal states around \code{corr.ploidy} (1.4.0 and earlier). Cells with \code{ploidy_source ==
+#' "above_range"} (r/g >= 1, too few identified bins, or a pooled DNA content above the ceiling; see
+#' \code{overlap_hmm}) get NA copy calls (\code{copy_anchor = "none"}).
+#'
+#' The HMM anchor assumes that read depth is proportional to the well's own copies. With a well offset F != 0
+#' (\code{ploidy_correction(F = )}), foreign DNA also adds read depth, so reads per copy is inflated and the copy
+#' numbers are pulled toward the modal state (e.g. in a diploid with 0.45 foreign copies, 5 copies read as 4 and
+#' 10-12 copies about one copy low; see \code{overlap_hmm}, "Read depth with a well offset").
 #'
 #' @param sbird_sce the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}
 #' @param n_cpu number of cores for parallel processing; NULL uses all but one
@@ -395,24 +425,42 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL){
   if(is.null(src)) src <- rep(NA_character_, ncol(sbird_sce))
   use_anchor <- (anchor == 'hmm') & (src %in% 'hmm')
   hmm_cn <- if(any(use_anchor)) SummarizedExperiment::assay(sbird_sce, 'hmm_cn') else NULL
+  # anchor only on identified bins (state <= hmm_max_identified_state, 1.9.0); Inf = all bins (1.8.0)
+  max_id <- rep(Inf, ncol(sbird_sce))
+  if(any(use_anchor)){
+    mi <- SummarizedExperiment::colData(sbird_sce)$hmm_max_identified_state
+    if(is.null(mi)){
+      message('copyCall: colData hmm_max_identified_state is missing (object from Songbird 1.8.0 or earlier); ',
+              'the HMM anchor uses all HMM bins')
+    }else{
+      max_id <- as.numeric(mi)
+      max_id[is.na(max_id)] <- Inf
+    }
+  }
   # Fit means to produce the final copy matrix
   cn_matrix <- c()
   segmented_matrix <- SummarizedExperiment::assay(sbird_sce, 'segmented')
   reads_matrix <- SummarizedExperiment::assay(sbird_sce, 'reads')
 
   use <- TRUE
-  var_matrix <- segmented_matrix[use,] - reads_matrix[use,]
+  # drop = FALSE: a one-cell object stays a matrix (1.9.0 review E9)
+  var_matrix <- segmented_matrix[use, , drop = FALSE] - reads_matrix[use, , drop = FALSE]
   sigmas <- apply(var_matrix, 2, function(x) sqrt(sum(x^2, na.rm = T)))
   sigmas[is.na(sigmas)] <- min(sigmas[sigmas > 0], na.rm = T)
   sigmas[sigmas == 0] <- min(sigmas[sigmas > 0], na.rm = T)
 
-  # above_range cells (r/g >= 1): no scale can be set from the overlaps, and the 2-8 search would silently
-  # report too few copies, so their copy calls are NA (1.8.0)
+  # above_range cells (r/g >= 1; from 1.9.0 also too few identified HMM bins or a pooled DNA content above the
+  # ceiling): no scale can be set from the overlaps, and the 2-8 search would silently report too few copies, so
+  # their copy calls are NA (1.8.0)
   above <- src %in% 'above_range'
   cn_matrix <- pbmcapply::pbmclapply(1:ncol(segmented_matrix), function(i){
     if(above[i]) return(rep(NA_real_, nrow(segmented_matrix)))
-    fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i],
-             cn_anchor = if(use_anchor[i]) hmm_cn[, i] else NULL)
+    a <- NULL
+    if(use_anchor[i]){
+      a <- hmm_cn[, i]
+      a[which(a > max_id[i])] <- NA_real_
+    }
+    fitMeans(segmented_matrix[,i], use, sigmas[i], sbird_sce$corr.ploidy[i], cn_anchor = a)
   }, mc.cores = n_cpu)
   cn_matrix <- do.call(cbind, cn_matrix)
 

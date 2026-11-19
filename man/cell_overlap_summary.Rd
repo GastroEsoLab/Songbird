@@ -25,9 +25,14 @@ cell_overlap_summary(
 \item{g}{calibration factor: a number, one per cell, or NULL to use colData \code{overlap_g} (K is NA when
 neither is available). Use the cross-cell g of \code{fit_overlap_g_pairs}.}
 
-\item{F}{per-cell offset in copies (a number or one per cell); 0 = none}
+\item{F}{per-cell offset in copies: a number, one value per cell, or a colData column name, e.g.
+\code{"F_cell"} for the per-cell F of \code{cell_offset_F} (1.9.0; \code{wc_v} is NA where F_cell is NA);
+0 = none. F_cell = o / N is per cell, with the N stored as colData \code{F_cells_per_well}: with
+\code{F = "F_cell"} that column is the default \code{cells_per_well} (with a message), and a
+\code{cells_per_well} that differs from it gives a warning}
 
-\item{cells_per_well}{cells per well: a number, one per cell, or a colData column name}
+\item{cells_per_well}{cells per well: a number, one per cell, or a colData column name (default 1; with
+\code{F = "F_cell"}, colData \code{F_cells_per_well} when present)}
 
 \item{group}{NULL or a colData column name: km peaks are found per group}
 

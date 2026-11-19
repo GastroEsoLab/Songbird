@@ -10,6 +10,7 @@ hmm_overlap(
   chr,
   states = 1:12,
   g = 1,
+  F = 0,
   p_stay = 0.999,
   eps = 0.01,
   max_iter = 20L,
@@ -25,25 +26,33 @@ hmm_overlap(
 
 \item{states}{copy-number states}
 
-\item{g}{calibration factor: the observed overlap rate is \code{g * (k - 1)/k * E}}
+\item{g}{calibration factor, one finite number > 0: the observed overlap rate is
+\code{g * (k + F - 1)/(k + F) * E}}
+
+\item{F}{the well's offset in copies: one finite number, with \code{min(states) + F > 0}. For a well of N cells
+with a per-cell offset F_cell this is N * F_cell. 0 (the default) gives the 1.8.0 emission exactly. F is the
+sixth argument (after g, since 1.9.0): a positional call written for 1.8.0 that passed p_stay sixth now sets
+F. Name \code{p_stay}, \code{eps}, \code{max_iter} and \code{prior_strength}.}
 
 \item{p_stay}{prior probability of staying in the same state from one bin to the next}
 
-\item{eps}{floor on (k - 1)/k}
+\item{eps}{floor on (k + F - 1)/(k + F)}
 
 \item{max_iter}{maximum number of Baum-Welch iterations}
 
 \item{prior_strength}{weight (pseudo-counts per row) of the Dirichlet prior on the transitions}
 }
 \value{
-a list: \code{viterbi} (state per input bin, NA for skipped bins), \code{viterbi_mean} (the ploidy:
-  mean state over the decoded bins), \code{post_mean} (mean posterior expected state), \code{frac_modal}
-  (fraction of bins in the most common state), \code{n_bins}, \code{transition} (fitted matrix) and \code{ok}
-  (bins used)
+a list: \code{viterbi} (state per input bin, NA for skipped bins), \code{viterbi_mean} (mean state
+  over the decoded bins; \code{overlap_hmm} stores it as \code{hmm_ploidy_raw}), \code{post_mean} (mean
+  posterior expected state), \code{frac_modal} (fraction of bins in the most common state), \code{n_bins},
+  \code{transition} (fitted matrix) and \code{ok} (bins used)
 }
 \description{
-Fits the overlap HMM to one cell. Emission: \code{C_b ~ Poisson(g * max((k - 1)/k, eps) * E_b)} for state k
-(eps keeps k = 1 from forbidding any overlap). One transition matrix is shared by all chromosomes and fitted by
-Baum-Welch in scaled form, with a Dirichlet prior centred on \code{p_stay}, so states that are never visited
+Fits the overlap HMM to one cell. Emission: \code{C_b ~ Poisson(g * max((k + F - 1)/(k + F), eps) * E_b)} for
+state k, where F is the well's offset in copies (0 = none, the emission of Songbird 1.8.0 and earlier) and eps
+keeps k = 1 from forbidding any overlap. The states stay the well's own copies: a bin of k own copies in a well
+carrying F foreign copies reads like k + F copies. One transition matrix is shared by all chromosomes and fitted
+by Baum-Welch in scaled form, with a Dirichlet prior centred on \code{p_stay}, so states that are never visited
 cannot produce NaN transitions. The path is decoded per chromosome with Viterbi.
 }

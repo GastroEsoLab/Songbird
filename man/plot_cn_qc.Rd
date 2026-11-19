@@ -48,5 +48,8 @@ The overall level of read depth matches the overlap HMM by construction; the com
 levels and shapes. The overlap and adjacency estimates are independent of read depth and of each other.
 When the 1.8.0 per-cell results are present, a second subtitle line shows them (\code{qc_page_note}): the QC
 class and its reasons (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
-(\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}).
+(\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}). The 1.9.0
+results, when present, get a line of their own above it: the overall verdict with its flags
+(\code{qc_overall}), the per-cell offset F with its SE and status (\code{cell_offset_F}) and the share of HMM
+bins above the identified states (\code{hmm_unidentified_frac}).
 }

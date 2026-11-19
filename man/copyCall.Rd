@@ -23,7 +23,17 @@ Calls the copy number of every bin of every cell with \code{fitMeans} on the seg
 \details{
 With \code{anchor = "hmm"} (the default when the assay \code{hmm_cn} from \code{ploidy_correction(method =
 "overlap")} is present), cells whose ploidy came from the overlap HMM (\code{ploidy_source == "hmm"}) take their
-scale from it: reads per copy = the median of segmented / hmm_cn over the HMM bins. The other cells, and all
-cells with \code{anchor = "peak"}, use the search over modal states around \code{corr.ploidy} (1.4.0 and earlier).
-Cells with \code{ploidy_source == "above_range"} (r/g >= 1) get NA copy calls (\code{copy_anchor = "none"}).
+scale from it: reads per copy = the median of segmented / hmm_cn over the identified HMM bins, those called at
+most colData \code{hmm_max_identified_state} (1.9.0, default 9; the overlaps cannot tell the states above it
+apart). Every bin, unidentified ones included, then gets \code{round(segmented / reads per copy)}. Objects
+without \code{hmm_max_identified_state} (from Songbird 1.8.0 or earlier) use all HMM bins, as before, with a
+message; so does a cell where it is NA. The other cells, and all cells with \code{anchor = "peak"}, use the
+search over modal states around \code{corr.ploidy} (1.4.0 and earlier). Cells with \code{ploidy_source ==
+"above_range"} (r/g >= 1, too few identified bins, or a pooled DNA content above the ceiling; see
+\code{overlap_hmm}) get NA copy calls (\code{copy_anchor = "none"}).
+
+The HMM anchor assumes that read depth is proportional to the well's own copies. With a well offset F != 0
+(\code{ploidy_correction(F = )}), foreign DNA also adds read depth, so reads per copy is inflated and the copy
+numbers are pulled toward the modal state (e.g. in a diploid with 0.45 foreign copies, 5 copies read as 4 and
+10-12 copies about one copy low; see \code{overlap_hmm}, "Read depth with a well offset").
 }

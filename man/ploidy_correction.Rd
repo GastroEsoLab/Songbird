@@ -17,7 +17,15 @@ ploidy_correction(
   min_fragments_pooled = 1e+05,
   eps = 0.01,
   min_bin_fraction = 0.1,
-  n_cpu = NULL
+  n_cpu = NULL,
+  max_identified_state = 9,
+  min_identified_share = 0.5,
+  F = 0,
+  cells_per_well = 1,
+  F_window = c(-0.1, 0.9),
+  F_max = 0.6,
+  F_passes = 3,
+  min_modal_bins = 50
 )
 }
 \arguments{
@@ -34,7 +42,7 @@ used)}
 
 \item{expectation}{("overlap") 'panel' or 'mask' expected counts}
 
-\item{g}{("overlap") calibration factor; 1 = uncalibrated}
+\item{g}{("overlap") calibration factor; 1 = uncalibrated. One finite number > 0, or one value per cell}
 
 \item{states}{("overlap") copy-number states of the HMM}
 
@@ -48,24 +56,42 @@ used)}
 out of the HMM}
 
 \item{n_cpu}{("overlap") number of cores; NULL uses all but one}
+
+\item{max_identified_state}{("overlap") highest HMM state the overlaps identify (default 9); bins called above
+it take their copy number from read depth, see \code{overlap_hmm}}
+
+\item{min_identified_share}{("overlap") HMM cells with a smaller share of identified bins are "above_range"}
+
+\item{F}{("overlap") per-cell offset in copies: a number, one value per cell, a colData column name, or "cell"
+(estimated per cell from the HMM's modal state); 0 = none. See \code{overlap_hmm}}
+
+\item{cells_per_well}{("overlap") cells per well N: a number, one value per cell, or a colData column name;
+the HMM uses the well offset N F}
+
+\item{F_window, F_max, F_passes, min_modal_bins}{("overlap", \code{F = "cell"} only) see \code{overlap_hmm}}
 }
 \value{
 the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "window" adds
   \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
-  \code{ploidy_source}, ...)
+  \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
+  the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
+  \code{F_converged}; without it, per-cell F columns of an earlier run are removed)
 }
 \description{
 Sets each cell's ploidy (\code{corr.ploidy}), which \code{copyCall} uses.
 }
 \details{
 \code{method = "overlap"} (the default when the overlap assays of \code{process.batch(overlap = TRUE)} are
-present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): the mean Viterbi copy
-number over the autosomal overlap bins. Cells with fewer than \code{min_fragments} fragments in those bins
-get the pooled ratio 1/(1 - r/g) instead, and cells with fewer than \code{min_fragments_pooled} get no
-ploidy (NA; \code{copyCall} then searches modal states 2-8). Cells with r/g >= 1 (\code{ploidy_source =
-"above_range"}) also get NA, and no copy calls. There is no clustering and no WGD test: a G2
-cell or a cell after whole-genome doubling simply reads about twice the ploidy. \code{wgd} is NA (not
-assessed).
+present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): \code{hmm_ploidy}, the mean
+copy number over the autosomal overlap bins, with the HMM state in bins up to \code{max_identified_state} and
+read depth (\code{round(segmented / hmm_rpcn)}) in the bins called above it (1.9.0; before, the mean Viterbi
+state, now \code{hmm_ploidy_raw}). Cells with fewer than \code{min_fragments} fragments in those bins
+get the pooled DNA content K - N F, with K = 1/(1 - r/g) (K when F = 0), instead, and cells with fewer than
+\code{min_fragments_pooled} get no ploidy (NA; \code{copyCall} then searches modal states 2-8). Cells with
+\code{ploidy_source = "above_range"} also get NA, and no copy calls: r/g >= 1, an HMM cell with less than
+\code{min_identified_share} of its bins identified, or a pooled-ratio cell with K - N F above
+\code{max_identified_state}. There is no clustering and no WGD test: a G2 cell or a cell after whole-genome
+doubling simply reads about twice the ploidy. \code{wgd} is NA (not assessed).
 
 \code{method = "window"} (1.4.0 and earlier): clusters cells on their segmented profiles
 (\code{identify_subclones}, stored as \code{pc_groups}) and gives each cell the mean \code{est_ploidy} of the

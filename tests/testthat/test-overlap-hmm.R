@@ -42,6 +42,84 @@ test_that("bins without a usable expectation are skipped and returned as NA", {
   expect_true(all(h$viterbi[-c(5, 50)] == 2))
 })
 
+test_that("hmm_overlap with F = 0 is the HMM of 1.8.0", {
+  # fixed synthetic input; the expected path and means were computed with Songbird 1.8.0
+  # (p17_R1_regress.R, on the package snapshot of 1.8.0)
+  chr <- rep(c("1", "2", "3"), each = 300)
+  cn <- c(rep(2, 300), rep(10, 100), rep(3, 200), rep(12, 50), rep(6, 250))
+  E <- withr::with_seed(31, 300 * exp(stats::rnorm(900, 0, 0.3)))
+  C <- withr::with_seed(32, stats::rpois(900, 0.97 * (cn - 1) / cn * E))
+  h <- hmm_overlap(C, E, chr, g = 0.97, F = 0)
+  r <- rle(h$viterbi)
+  expect_identical(r$values, c(2L, 10L, 3L, 11L, 6L))
+  expect_identical(r$lengths, c(300L, 100L, 200L, 44L, 256L))
+  expect_equal(h$viterbi_mean, 4220 / 900, tolerance = 1e-14)
+  expect_equal(h$post_mean, 4.7019813959538581, tolerance = 1e-10)
+  expect_equal(h$frac_modal, 1 / 3)
+  expect_identical(hmm_overlap(C, E, chr, g = 0.97), h)       # F = 0 is the default
+})
+
+test_that("hmm_overlap: the well offset F enters the emission as (k + F - 1)/(k + F)", {
+  chr <- rep(c("1", "2"), each = 300)
+  k <- c(rep(2, 300), rep(3, 150), rep(4, 150))
+  E <- 75 * k^2
+  C <- withr::with_seed(41, stats::rpois(600, 0.97 * (k + 0.45 - 1) / (k + 0.45) * E))
+  expect_gt(mean(hmm_overlap(C, E, chr, g = 0.97, F = 0.45)$viterbi == k), 0.97)
+  expect_lt(mean(hmm_overlap(C, E, chr, g = 0.97)$viterbi == k), 0.5)    # without F the well reads about k + 0.45
+  # a negative offset (the bottom of the F window)
+  Cn <- withr::with_seed(42, stats::rpois(600, 0.97 * (k - 0.05 - 1) / (k - 0.05) * E))
+  expect_gt(mean(hmm_overlap(Cn, E, chr, g = 0.97, F = -0.05)$viterbi == k), 0.97)
+  expect_error(hmm_overlap(C, E, chr, F = c(0, 1)), "one finite number")
+  expect_error(hmm_overlap(C, E, chr, F = NA_real_), "one finite number")
+  expect_error(hmm_overlap(C, E, chr, F = -1), "min\\(states\\) \\+ F")
+})
+
+# overlap object for cells in wells with an offset: 2 chromosomes x 300 bins, E = 75 k^2, segmented depth 100 k
+offset_sce <- function(cells, g_true = 0.97) {
+  nb <- 600
+  mk <- function(f) do.call(cbind, lapply(cells, f))
+  E <- mk(function(x) 75 * x$k^2)
+  C <- mk(function(x) withr::with_seed(x$seed, stats::rpois(nb, g_true * (x$k + x$F_well - 1) / (x$k + x$F_well) * 75 * x$k^2)))
+  N <- mk(function(x) 300 * x$k)
+  S <- mk(function(x) 100 * x$k)
+  sce <- SingleCellExperiment::SingleCellExperiment(assays = list(overlap_N = N, overlap_C = C, overlap_E_panel = E,
+                                                                   overlap_E_mask = E, segmented = S))
+  SummarizedExperiment::rowData(sce)$chr <- rep(c("1", "2"), each = 300)
+  SummarizedExperiment::rowData(sce)$overlap_bin_set <- TRUE
+  sce
+}
+
+test_that("overlap_hmm: per-cell F and cells per well give the HMM the well offset N F", {
+  cells <- list(list(k = rep(2, 600), F_well = 0, seed = 51),
+                list(k = rep(4, 600), F_well = 0.5, seed = 52))     # a 2-cell well with F = 0.25 per cell
+  sce <- offset_sce(cells)
+  out <- overlap_hmm(sce, g = 0.97, F = c(0, 0.25), cells_per_well = c(1, 2), n_cpu = 1)
+  H <- SummarizedExperiment::assay(out, "hmm_cn")
+  expect_gt(mean(H[, 2] == 4), 0.97)
+  expect_lt(abs(out$pooled_ploidy[2] - 4), 0.1)                 # DNA content K - N F, with K about 4.5
+  expect_equal(unname(out$ploidy_source), c("hmm", "hmm"))
+  # the same from colData columns
+  sce$F_test <- c(0, 0.25)
+  sce$N_test <- c(1, 2)
+  out2 <- overlap_hmm(sce, g = 0.97, F = "F_test", cells_per_well = "N_test", n_cpu = 1)
+  expect_identical(SummarizedExperiment::assay(out2, "hmm_cn"), H)
+  expect_identical(out2$pooled_ploidy, out$pooled_ploidy)
+  # F = 0 (default): the well reads about 4.5 copies; cell 1 (F = 0 in both runs) is unchanged
+  out0 <- overlap_hmm(sce, g = 0.97, n_cpu = 1)
+  H0 <- SummarizedExperiment::assay(out0, "hmm_cn")
+  expect_lt(mean(H0[, 2] == 4), 0.5)
+  expect_identical(H0[, 1], H[, 1])
+  expect_equal(out0$pooled_ploidy[2], out$pooled_ploidy[2] + 0.5)
+  # F = 0 does not need cells_per_well; a non-finite F is replaced by 0 with a warning
+  expect_no_warning(o3 <- overlap_hmm(sce, g = 0.97, cells_per_well = c(NA, 1), n_cpu = 1))
+  expect_identical(SummarizedExperiment::assay(o3, "hmm_cn"), H0)
+  expect_warning(o4 <- overlap_hmm(sce, g = 0.97, F = c(NA, 0.25), cells_per_well = c(1, 2), n_cpu = 1), "not finite")
+  expect_identical(SummarizedExperiment::assay(o4, "hmm_cn"), H)
+  expect_error(overlap_hmm(sce, F = "no_such_column", n_cpu = 1), "colData column name")
+  expect_error(overlap_hmm(sce, F = 0.1, cells_per_well = "no_such_column", n_cpu = 1), "colData column name")
+  expect_error(overlap_hmm(sce, F = c(0, -1), cells_per_well = c(1, 2), n_cpu = 1), "must be > 0")
+})
+
 # a small songbird object with overlap assays: 3 chromosomes x 200 bins, the last 10 bins outside the bin set
 overlap_sce <- function(cells) {
   nb <- 600
@@ -62,8 +140,11 @@ test_that("ploidy_correction(method = 'overlap') gives a per-cell ploidy, with f
     list(cn = c(rep(4, 400), rep(6, 200)), E = rep(400, 600), n_per_bin = 1500, seed = 12),    # deep, 4 and 6
     list(cn = rep(2, 600), E = rep(20, 600), n_per_bin = 300, seed = 13),                      # 177,000 fragments
     list(cn = rep(2, 600), E = rep(2, 600), n_per_bin = 50, seed = 14))                        # 29,500 fragments
-  sce <- ploidy_correction(overlap_sce(cells), n_cpu = 1)
+  # no segmented assay here: hmm_ploidy is the mean state over the identified bins (all bins: no state above 9)
+  expect_message(sce <- ploidy_correction(overlap_sce(cells), n_cpu = 1), "no segmented assay")
   expect_equal(sce$ploidy_source, c("hmm", "hmm", "pooled_ratio", "too_shallow"))
+  expect_identical(sce$hmm_ploidy, sce$hmm_ploidy_raw)
+  expect_equal(sce$hmm_unidentified_frac, rep(0, 4))
   expect_lt(abs(sce$corr.ploidy[1] - 2), 0.02)
   expect_lt(abs(sce$corr.ploidy[2] - (4 * 390 + 6 * 200) / 590), 0.05)
   expect_equal(sce$corr.ploidy[3], sce$pooled_ploidy[3])
@@ -73,11 +154,11 @@ test_that("ploidy_correction(method = 'overlap') gives a per-cell ploidy, with f
   expect_true(all(is.na(SummarizedExperiment::assay(sce, "hmm_cn")[591:600, ])))
   expect_null(sce$pc_groups)
   # lower thresholds let the shallower cells use the HMM and the pooled ratio
-  low <- ploidy_correction(overlap_sce(cells), n_cpu = 1, min_fragments = 1e5, min_fragments_pooled = 2e4)
+  low <- suppressMessages(ploidy_correction(overlap_sce(cells), n_cpu = 1, min_fragments = 1e5, min_fragments_pooled = 2e4))
   expect_equal(low$ploidy_source[3:4], c("hmm", "pooled_ratio"))
   # the pooled ratio is divided by g
   r <- 1 - 1 / sce$pooled_ploidy[3]
-  expect_equal(ploidy_correction(overlap_sce(cells), n_cpu = 1, g = 0.98)$pooled_ploidy[3], 1 / (1 - r / 0.98))
+  expect_equal(suppressMessages(ploidy_correction(overlap_sce(cells), n_cpu = 1, g = 0.98))$pooled_ploidy[3], 1 / (1 - r / 0.98))
 })
 
 test_that("fitMeans with cn_anchor takes its scale from the anchor", {
@@ -98,7 +179,8 @@ test_that("copyCall anchors only cells whose ploidy came from the HMM", {
   sce <- SingleCellExperiment::SingleCellExperiment(assays = list(segmented = seg, reads = reads, hmm_cn = cbind(cn, cn)))
   sce$corr.ploidy <- c(3.5, 2.1)            # deliberately wrong for cell 1: the anchor must win
   sce$ploidy_source <- c("hmm", "pooled_ratio")
-  out <- copyCall(sce, n_cpu = 1)
+  # no hmm_max_identified_state (as from 1.8.0): all HMM bins set the scale
+  expect_message(out <- copyCall(sce, n_cpu = 1), "hmm_max_identified_state is missing")
   expect_equal(out$copy_anchor, c("hmm", "peak"))
   expect_equal(SummarizedExperiment::assay(out, "copy")[, 1], cn)
   expect_equal(copyCall(sce, n_cpu = 1, anchor = "peak")$copy_anchor, c("peak", "peak"))

@@ -31,6 +31,14 @@ per_cell <- function(sbird_sce, x, name){
   as.numeric(x)
 }
 
+# number of cells whose cells per well N differs from the N of F_cell (colData F_cells_per_well, cell_offset_F),
+# counted over cells with a finite F_cells_per_well (1.9.0 review S2)
+cpw_mismatch <- function(N, F_N){
+  F_N <- suppressWarnings(as.numeric(F_N))
+  N <- rep_len(as.numeric(N), length(F_N))
+  sum(is.finite(F_N) & !(is.finite(N) & abs(N - F_N) < 1e-9))
+}
+
 #' cell_overlap_summary
 #'
 #' Whole-cell overlap summary over the autosomal HMM bins (\code{overlap_bin_set}), with near-empty bins left out
@@ -56,8 +64,13 @@ per_cell <- function(sbird_sce, x, name){
 #' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} (or with the overlap assays)
 #' @param g calibration factor: a number, one per cell, or NULL to use colData \code{overlap_g} (K is NA when
 #'   neither is available). Use the cross-cell g of \code{fit_overlap_g_pairs}.
-#' @param F per-cell offset in copies (a number or one per cell); 0 = none
-#' @param cells_per_well cells per well: a number, one per cell, or a colData column name
+#' @param F per-cell offset in copies: a number, one value per cell, or a colData column name, e.g.
+#'   \code{"F_cell"} for the per-cell F of \code{cell_offset_F} (1.9.0; \code{wc_v} is NA where F_cell is NA);
+#'   0 = none. F_cell = o / N is per cell, with the N stored as colData \code{F_cells_per_well}: with
+#'   \code{F = "F_cell"} that column is the default \code{cells_per_well} (with a message), and a
+#'   \code{cells_per_well} that differs from it gives a warning
+#' @param cells_per_well cells per well: a number, one per cell, or a colData column name (default 1; with
+#'   \code{F = "F_cell"}, colData \code{F_cells_per_well} when present)
 #' @param group NULL or a colData column name: km peaks are found per group
 #' @param expectation 'panel' or 'mask' expected counts
 #' @param min_bin_fraction near-empty bin threshold (as in \code{overlap_hmm})
@@ -79,7 +92,18 @@ cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1,
   if(is.null(g)) g <- if('overlap_g' %in% names(cd)) cd$overlap_g else NA_real_
   g <- per_cell(sbird_sce, g, 'g')
   Fv <- per_cell(sbird_sce, F, 'F')
+  # F = "F_cell" (1.9.0 review S2): F_cell = o / N is in the units of the N used by cell_offset_F
+  # (F_cells_per_well), which is the default N here; a different N is warned about
+  F_N <- identical(F, 'F_cell') && 'F_cells_per_well' %in% names(cd)
+  if(F_N && missing(cells_per_well)){
+    message('cell_overlap_summary: cells_per_well is colData F_cells_per_well (the N of F_cell)')
+    cells_per_well <- 'F_cells_per_well'
+  }
   Nw <- per_cell(sbird_sce, cells_per_well, 'cells_per_well')
+  if(F_N && (n_diff <- cpw_mismatch(Nw, cd$F_cells_per_well)) > 0){
+    warning('cell_overlap_summary: cells_per_well differs from colData F_cells_per_well (the N of F_cell) in ',
+            n_diff, ' cell(s); wc_v = K - N F_cell then mixes per-cell and per-well units', call. = FALSE)
+  }
 
   idx <- hmm_rows(sbird_sce)
   asy <- function(a) as.matrix(SummarizedExperiment::assay(sbird_sce, a)[idx, , drop = FALSE])

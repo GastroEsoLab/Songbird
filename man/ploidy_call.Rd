@@ -45,14 +45,21 @@ non-positive g is an error; an NA g gives \code{"no_estimate"}.}
 
 \item{F}{offset in copies per cell: a number, the list from \code{fit_offset_F} (its \code{F},
 \code{identified} and, when \code{sigma} is NULL, \code{details$sig}), a vector or list named by the groups,
-or NULL (F = 0, identification unknown). A non-finite F is replaced by 0 with a warning.}
+NULL (F = 0, identification unknown), or \code{"cell"}: colData \code{F_cell} per cell (from
+\code{cell_offset_F}), with the gate \code{"F_unreliable"} on colData \code{F_reliable} (when that column is
+missing, a finite F_cell <= F_max counts as reliable, with a message; F_max is
+\code{metadata()$cell_offset_F$F_max}, else 0.6). A non-finite group F is replaced by 0 with a warning; with
+\code{"cell"}, a non-finite F_cell gives an NA DNA content and the gate \code{"F_unreliable"}. With
+\code{"cell"}, the DNA content is close to \code{F_modal_state} by construction (see Per-cell F)}
 
 \item{sigma}{\code{c(sig_G1, sig_G2)}, the per-cell spread of log r beyond Poisson at 2 and at 4 copies (log-rate
 units), floored at \code{sigma_floor}; NULL takes them from the \code{fit_offset_F} result
 (\code{details$sig}, the values named "2" and "4", else the first two), else
 \code{c(sigma_floor, sigma_floor)}}
 
-\item{cells_per_well}{cells per well: a number, one value per cell, or a colData column name}
+\item{cells_per_well}{cells per well: a number, one value per cell, or a colData column name (default 1). With
+\code{F = "cell"}, colData \code{F_cells_per_well} (the N of F_cell = o / N) is the default when present (with
+a message), and a \code{cells_per_well} that differs from it gives a warning}
 
 \item{group}{NULL (all cells together) or a colData column (experiment or sample): g, F, sigma and the sample
 gate are per group}
@@ -86,8 +93,10 @@ gate are per group}
 \item{gate_min_cells, gate_max_between, gate_bw, gate_tol}{sample-gate settings (see above)}
 }
 \value{
-the songbird object with colData \code{dna_content} (v), \code{dna_content_lo}, \code{dna_content_hi},
-  \code{ploidy_class}, \code{ploidy_call} (integer; NA unless a confident lattice call with the prior applied),
+the songbird object with colData \code{dna_content} (v = K - N F, with F_cell per cell for
+  \code{F = "cell"}), \code{dna_content_lo}, \code{dna_content_hi}, \code{ploidy_class} (a gate above, a
+  posterior class, or the called state), \code{ploidy_call} (integer; NA unless a confident lattice call with
+  the prior applied),
   \code{ploidy_posterior}, \code{ploidy_argmax}, \code{ploidy_z} (NA for gated cells), \code{ploidy_prior}
   (the option used) and \code{prior_applied} (logical), plus the \code{cell_overlap_summary} columns when they
   were missing (existing columns are kept). \code{S4Vectors::metadata(sbird_sce)$ploidy_prior} holds a list:
@@ -95,7 +104,8 @@ the songbird object with colData \code{dna_content} (v), \code{dna_content_lo}, 
   \code{gate_ok}, \code{reason}), \code{reachability} (\code{ploidy_reachability} per group at the group's g,
   F, sigma and median C of eligible cells, with the gate settings of this run), \code{max_posterior} (per
   group and state, the highest posterior reachable at those settings) and \code{params} (settings, and g, F,
-  \code{F_fallback}, identification and sigma per group in \code{params$by_group}).
+  \code{F_fallback}, identification and sigma per group in \code{params$by_group}; with \code{F = "cell"},
+  \code{F} is the group median of F_cell and \code{F_source} is "cell (colData F_cell)").
 }
 \description{
 Whole-cell copy-number call for flat single cells, with a user-selectable prior on the copy-number lattice
@@ -107,6 +117,18 @@ Per cell, the whole-cell overlap rate r = sum C / sum E (\code{cell_overlap_summ
 \code{wc_r} is missing) gives K = 1/(1 - r/g) overlap copies and the DNA content v = K - N F, with N cells per
 well and offset F per cell (the model is C/E = g (k + N F - 1)/(k + N F)).
 
+\strong{Per-cell F} (1.9.0): with \code{F = "cell"}, each cell uses its own offset, colData \code{F_cell} from
+\code{cell_offset_F} (or \code{ploidy_correction} / \code{overlap_hmm} with \code{F = "cell"}), so v = K - N
+F_cell. Cells whose \code{F_reliable} is FALSE or NA (F_cell above \code{F_max} of \code{cell_offset_F}, or no
+estimate) are gated as \code{"F_unreliable"} with any prior, \code{"none"} included; their DNA content is still
+reported (NA when F_cell is NA). The group gate \code{"F_unidentified"} does not apply, and
+\code{params$by_group$F} is the group median of F_cell (used for the reachability table). F_cell is measured on
+the same overlap counts as \code{wc_r}: v = k* + (K_wc - K_m), with k* = \code{F_modal_state} and K_m the
+overlap copies of the modal bins. For a cell whose usable bins all share the modal state, \code{dna_content}
+therefore equals \code{F_modal_state} exactly. \code{ploidy_z} and the posterior then reflect only the
+window's choice of k*, so "between" and "out_of_model" cannot catch an offset problem; only
+\code{"F_unreliable"} does.
+
 \strong{Gates}, in this order (the first that applies sets \code{ploidy_class}):
 \enumerate{
   \item \code{"multi"}: \code{cells_per_well} != 1 (or NA);
@@ -114,8 +136,11 @@ well and offset F per cell (the model is C/E = g (k + N F - 1)/(k + N F)).
     sum of \code{overlap_N} over the autosomal HMM bins);
   \item \code{"qc_fail"}: colData \code{qc_col} is "fail";
   \item \code{"S"}: colData \code{s_col} is TRUE;
-  \item \code{"F_unidentified"} (only when \code{ploidy_prior != "none"}): F flagged as not identified
-    (\code{identified} FALSE in the \code{fit_offset_F} result), non-finite, or |F| >= \code{max_F};
+  \item \code{"F_unreliable"} (only with \code{F = "cell"}, and with any prior): colData \code{F_reliable} is
+    FALSE or NA;
+  \item \code{"F_unidentified"} (only when \code{ploidy_prior != "none"}, and not with \code{F = "cell"}): F
+    flagged as not identified (\code{identified} FALSE in the \code{fit_offset_F} result), non-finite, or
+    |F| >= \code{max_F};
   \item \code{"no_estimate"}: no finite r, g or v (e.g. no bin with a finite expectation);
   \item \code{"above_range"}: r/g >= \code{above_rg} (K infinite included) or v >= \code{above_v};
   \item \code{"below_range"}: v < \code{below_v};
@@ -145,7 +170,7 @@ uses the classes under the chosen prior, as in the prototype.
 \strong{Interval}: \code{dna_content_lo}/\code{_hi} = v -/+ 1.96 K (K - 1) sd_k, the 95\% delta-method interval
 from dK/dlog r = K (K - 1), with sd_k = sqrt(sig_k^2 + 1/C) at the argmax state (\code{ploidy_argmax} for
 eligible cells; the argmax under flat weights for gated cells). It does not include the uncertainty of g
-or F. NA where K is not finite.
+or F (with \code{F = "cell"}, nor that of F_cell). NA where K is not finite.
 
 A non-finite F (e.g. a \code{fit_offset_F} result with reason "too_few_cells" or "insufficient_G2") is replaced
 by F = 0 with a warning, so \code{dna_content} is K for that group; with a prior its cells are

@@ -108,8 +108,17 @@ plot_cn_profile <- function(prof, title, subtitle = NULL){
 
 #' qc_page_note
 #'
-#' Second subtitle line of a \code{plot_cn_qc} page: the per-cell results of the 1.8.0 QC modules, for those
-#' present in colData (parts whose columns are missing are left out).
+#' Extra subtitle lines of a \code{plot_cn_qc} page: the per-cell results of the QC modules, for those present in
+#' colData (parts whose columns are missing, or whose values are NA, are left out). The 1.9.0 results form their
+#' own line, above the 1.8.0 line, so that neither runs off the page:
+#' \itemize{
+#'   \item overall verdict: \code{qc_overall} with \code{qc_overall_flags} (\code{qc_overall}); left out when
+#'     \code{qc_overall} is NA;
+#'   \item offset: \code{F_cell} +- \code{F_cell_se} with \code{F_status} (\code{cell_offset_F}); only the
+#'     status when \code{F_cell} is NA;
+#'   \item unidentified bins: \code{hmm_unidentified_frac} in \% (\code{overlap_hmm}).
+#' }
+#' 1.8.0 line:
 #' \itemize{
 #'   \item QC: \code{qc_class} and \code{qc_flags} (\code{cell_qc_score});
 #'   \item S phase: \code{s_phase} (yes / no / not called; "uncalibrated" when \code{s_uncalibrated}), with
@@ -118,11 +127,13 @@ plot_cn_profile <- function(prof, title, subtitle = NULL){
 #'   \item prior: \code{ploidy_prior}, the call (\code{ploidy_call}) or class (\code{ploidy_class}),
 #'     \code{ploidy_posterior}, and \code{dna_content} with \code{dna_content_lo} - \code{dna_content_hi}.
 #' }
+#' Without the 1.9.0 columns the note is the same as in 1.8.0.
 #'
 #' @param cd colData as a data.frame
 #' @param j cell index
 #'
-#' @return a character string ('' when none of the columns exist)
+#' @return a character string: the 1.9.0 line and the 1.8.0 line, separated by a newline when both are present
+#'   ('' when none of the columns exist)
 qc_page_note <- function(cd, j){
   has <- function(v) !is.null(cd[[v]]) && length(cd[[v]]) >= j
   get <- function(v) if(has(v)) cd[[v]][j] else NA
@@ -155,7 +166,31 @@ qc_page_note <- function(cd, j){
                               if(is.finite(v)) sprintf(', DNA content %.2f%s', v,
                                                        if(is.finite(lo) && is.finite(hi)) sprintf(' [%.2f, %.2f]', lo, hi) else '') else ''))
   }
-  paste(parts, collapse = '; ')
+  old <- paste(parts, collapse = '; ')
+
+  # 1.9.0: overall verdict, per-cell offset F, unidentified HMM bins
+  new <- character(0)
+  if(has('qc_overall')){
+    ov <- get('qc_overall'); ofl <- get('qc_overall_flags')
+    if(!is.na(ov)) new <- c(new, sprintf('overall %s%s', ov,
+                                         if(!is.na(ofl) && nzchar(ofl)) paste0(' (', gsub(';', ', ', ofl), ')') else ''))
+  }
+  if(has('F_cell')){
+    Fc <- get('F_cell'); se <- get('F_cell_se'); st <- get('F_status')
+    if(is.finite(Fc)){
+      new <- c(new, sprintf('F_cell %.3f%s%s', Fc, if(is.finite(se)) sprintf(' +- %.3f', se) else '',
+                            if(!is.na(st)) sprintf(' (%s)', st) else ''))
+    }else if(!is.na(st)){
+      new <- c(new, sprintf('F_cell %s', st))
+    }
+  }
+  if(has('hmm_unidentified_frac')){
+    u <- get('hmm_unidentified_frac')
+    if(is.finite(u)) new <- c(new, sprintf('unidentified bins %.1f%%', 100 * u))
+  }
+  if(!length(new)) return(old)
+  new <- paste(new, collapse = '; ')
+  if(nzchar(old)) paste0(new, '\n', old) else new
 }
 
 #' plot_cn_qc
@@ -176,7 +211,10 @@ qc_page_note <- function(cd, j){
 #' levels and shapes. The overlap and adjacency estimates are independent of read depth and of each other.
 #' When the 1.8.0 per-cell results are present, a second subtitle line shows them (\code{qc_page_note}): the QC
 #' class and its reasons (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
-#' (\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}).
+#' (\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}). The 1.9.0
+#' results, when present, get a line of their own above it: the overall verdict with its flags
+#' (\code{qc_overall}), the per-cell offset F with its SE and status (\code{cell_offset_F}) and the share of HMM
+#' bins above the identified states (\code{hmm_unidentified_frac}).
 #'
 #' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall};
 #'   \code{cell_cycle_label}, \code{overlap_qc} and \code{adjacency_qc} add information if run

@@ -16,9 +16,10 @@ fitMeans(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL)
 \item{expected_ploidy}{noisy estimator of true cell ploidy - NA results in testing all Cell Ploidies 2-8}
 
 \item{cn_anchor}{NULL, or a copy number per bin (e.g. the overlap HMM's \code{hmm_cn}) that sets the scale:
-reads per copy = the median of \code{means / cn_anchor} over bins with \code{cn_anchor >= 1}, and every
-bin's copy number is \code{round(means / reads per copy)}. This replaces the search over modal states and
-the tuning of reads per copy. It needs at least 10 such bins; otherwise the search is used.}
+reads per copy = the median of \code{means / cn_anchor} over bins with a finite \code{cn_anchor >= 1}, and
+every bin's copy number is \code{round(means / reads per copy)}. This replaces the search over modal states
+and the tuning of reads per copy. It needs at least 10 such bins; otherwise the search is used. Bins with an
+NA anchor (e.g. HMM bins above the ceiling, masked by \code{copyCall}) set no scale but are still called.}
 }
 \value{
 The final CN state for each bin

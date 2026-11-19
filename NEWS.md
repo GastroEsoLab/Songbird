@@ -12,6 +12,73 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.9.0 (branch `overlap_hmm`, user decisions 2026-11-14)
+
+HMM ceiling at 9, a per-cell offset F, one combined QC verdict, and a plot of F against index hopping. The design, with the user's decisions and the evidence, is in `reviews/v190_design.md` (outside the repository). It follows report section 7 ("1.8.0 QC modules, Q.8"), finding 1 (wells at the HMM's top state), and reports 7k/7l (the cap rule).
+
+The change set was implemented, adversarially reviewed (23 findings, all fixed or documented) and tested on synthetic data only. The full suite has 1,867 expectations (1,320 in 1.8.0). R CMD check: 0 errors, 0 warnings, 1 note (QDNAseq.hg19/hg38, present since 1.3.0).
+
+## Changed results
+- **HMM ceiling ("cap-9").** The overlaps cannot tell the upper HMM states apart: (k - 1)/k changes by about 1% from 9 to 10 copies, and a 1-2% error in g moves a call by about one copy. `overlap_hmm()` (and `ploidy_correction(method = "overlap")`) therefore treats bins called above `max_identified_state = 9` (states 10-12) as *unidentified*:
+  - `hmm_ploidy` is **redefined**: the mean over the HMM bins of the HMM state in identified bins and of `round(segmented / hmm_rpcn)` in unidentified bins, where `hmm_rpcn` is the median reads per copy of the identified bins. Without unidentified bins it equals the 1.8.0 value, which is kept as `hmm_ploidy_raw`. `corr.ploidy` takes the new value for HMM cells.
+  - `ploidy_source = "above_range"` (no ploidy, NA copy calls) now also for an HMM cell with less than `min_identified_share = 0.5` of its bins identified, and for a pooled-ratio cell whose DNA content K - N F exceeds `max_identified_state`. Before, only r/g >= 1. `too_shallow` is still checked first.
+  - `copyCall(anchor = "hmm")` sets reads per copy from the identified bins only; every bin, unidentified ones included, is still called as `round(segmented / reads per copy)`. Objects from 1.8.0 or earlier (no `hmm_max_identified_state`) use all HMM bins, with a message.
+  - `overlap_qc()`: `qc_above_range` follows `ploidy_source`, so it fires for the new reasons too. A pooled-ratio cell that becomes above range now has `qc_shallow` FALSE (`qc_pass` is FALSE either way).
+  - The assay `hmm_cn` keeps the raw Viterbi states 1-12; nothing is overwritten. With the default F = 0, `hmm_cn` and `pooled_ploidy` are identical to 1.8.0.
+  - Functions that read `hmm_ploidy` (`fit_overlap_g()`, `cell_cycle_label()`, `cell_qc_score()` when `wc_K` is missing) see the new value, so they change slightly in cells with bins above 9.
+- **New colData from `overlap_hmm()`:** `hmm_ploidy_raw`, `hmm_rpcn`, `hmm_unidentified_frac`, `hmm_identified_bins`, `hmm_max_identified_state`. `overlap_qc()` adds the value `qc_unidentified_frac` (no flag of its own).
+
+## New: well offset F in the HMM, and per cell
+- `hmm_overlap(F = 0)`: the well offset in copies enters the emission as `g * (k + F - 1)/(k + F)`. F = 0 is the 1.8.0 HMM.
+- **Interface break in `hmm_overlap()`:** F is its sixth argument, between `g` and `p_stay`. A 1.8.0 call that passed `p_stay` by position now sets F; name the argument. (Calls by name are unaffected.)
+- `overlap_hmm()` and `ploidy_correction()` gain `max_identified_state = 9`, `min_identified_share = 0.5`, `F = 0`, `cells_per_well = 1`, `F_window = c(-0.1, 0.9)`, `F_max = 0.6`, `F_passes = 3` and `min_modal_bins = 50`. These are added at the end, so positional calls of these two functions still work. F is a number, one value per cell, a colData column name, or `"cell"`; the HMM of each cell uses the well offset N F, and `pooled_ploidy` is K - N F.
+- **`cell_offset_F()`** (new, exported): the per-cell F from the HMM's modal state. Over the modal-state bins (identified bins only), K_m = 1/(1 - r_m/g); the well offset o = K_m - k* lies in the one-copy window [-0.1, 0.9), and F_cell = o / N. Columns `F_cell`, `F_cell_se` (Poisson only), `F_status` ("ok", "unreliable" for F_cell > `F_max`, "no_estimate"), `F_reliable`, `F_modal_state`, `F_modal_hmm_state`, `F_modal_bins`, `F_modal_share`, `F_modal_K`, `F_modal_C`; settings in `metadata()$cell_offset_F`.
+- `overlap_hmm(F = "cell")` runs the HMM in passes:
+  - pass 1 at F = 0, then at N F_cell per cell;
+  - it continues while the modal bins change or F_cell moves by more than 0.01, up to `F_passes` passes;
+  - it adds the `cell_offset_F` columns of the final pass, plus `F_passes_used`, `F_converged` (FALSE when the passes ran out before the stopping rule was met; `metadata()$cell_offset_F$n_not_converged`) and `F_cells_per_well` (the N of F_cell, used as the default N downstream);
+  - it warns when g = 1, because F needs the cross-cell g of `fit_overlap_g_pairs()`.
+- A rerun of `overlap_hmm()` without F = "cell" removes the per-cell F columns of an earlier run, so they cannot be mixed with a new `hmm_cn`.
+- **g is checked:** `overlap_hmm()` and `ploidy_correction()` stop on a non-finite, non-positive or wrong-length g. Before, an NA g gave NA results silently. One g per cell is accepted. `overlap_g` is stored per cell.
+- With `n_cpu = 1`, a cell whose HMM fails now gives a warning and NA, instead of stopping the call. With more cores, a failing cell no longer takes down the other cells of its chunk.
+- `ploidy_call(F = "cell")`: v = K - N F_cell per cell, `F_source` "cell (colData F_cell)", and the new gate **"F_unreliable"** (`F_reliable` FALSE or NA), which applies with any prior, `"none"` included, after the S gate. The group gate `F_unidentified` does not apply then; `params$by_group$F` is the group median of F_cell.
+- `cell_overlap_summary(F = "F_cell")` uses the per-cell F (documentation only; column names were already accepted).
+- `fit_offset_F()` (mixture, pairs) stays, as a group-level diagnostic.
+
+## New: one QC verdict
+- **`qc_overall()`** (new, exported) combines `cell_qc_score()`, `overlap_qc()` and `cell_offset_F()` into `qc_overall` ("fail" > "warn" > "pass"; NA when nothing could be assessed), `qc_overall_flags` (fired checks, then not-assessed markers, joined by ";") and `qc_overall_score` (number of fired checks).
+  - fail: `contam_local`, `contam_noindex`, `above_range` (`qc_above_range` or `ploidy_source`), `hmm_top_state`, `missing_chromosome`, `F_unreliable`;
+  - warn: `low_library` (low library or `qc_shallow`, reported once), `S_phase`, `hopping_high`, `karyotype`, `depth_vs_hmm`, `adjacency`.
+  - Both sets can be changed. Karyotype compares the cell with its `overlap_qc()` group, so in tumours set `group` (sample or clone); S phase is a state, not a defect. `qc_class` and `qc_pass` are unchanged. The sets are in `metadata()$qc_overall`.
+
+## New: F against index hopping
+- **`plot_F_hopping()`** (new, exported): per condition, per-cell F (y) against the hopping in copy-number units per cell, x = (k/(1 - f)^2 - k)/N with f = `contam_line` (clipped at 0) and k = `F_modal_state`. Lines y = x ("F all from hopping"), y = `F_max` and the median F; points coloured by `qc_overall` (else `F_status`); a subtitle with n, median F (IQR), median x, Spearman rho, median(x)/median(F) and `contam_scale`; a summary page per condition. Takes one object, a named list of objects or a data.frame; writes the PDF to `file` only and returns the plotted data invisibly.
+- `plot_cn_qc()`: the page note (internal `qc_page_note()`) gains a line with `qc_overall` and its flags, `F_cell` +- SE (status) and the unidentified share, when present. Without these columns the pages are as in 1.8.0.
+
+## Other fixes
+- `copyCall()` works on an object with one cell (a bug present before 1.9.0).
+- `plot_F_hopping()` handles an empty-string condition.
+- `ploidy_call(F = "cell")` without a `F_reliable` column applies `F_max` to `F_cell` itself.
+
+## Known limits (from the adversarial review; options are open user decisions)
+- **Pass 1 at F = 0 (review T3).** A k-copy bin reads k + F at F = 0, and the boundary between states k and k + 1 lies near k + k/(2k + 1), which is 2.40 at k = 2 and 3.43 at k = 3. With F of about 0.4 or more, cells with bins at adjacent copy numbers can pool them in pass 1. They then converge slowly, or to a wrong F with status "ok".
+  - Synthetic, 20 seeds: up to 19 of 20 failures in a near-diploid at F 0.45, and up to 7 of 20 silent failures.
+  - Starting pass 1 at a well offset of 0.35 reduced the failures to 0-3 of 20.
+  - Accurate cells also often need a 4th pass, so `F_converged` is FALSE for some good cells at `F_passes = 3`.
+- **Wrap at the window edges (E1/T1).** A modal offset below -0.1 (a per-cell scale error, or g about 1% too high at 4 copies) wraps to k* - 1. The next pass labels the whole cell one copy lower: `hmm_cn`, `hmm_ploidy`, `corr.ploidy`, copy calls and `dna_content`.
+  - With an offset above `F_max` the cell is "unreliable" (`qc_overall` fail), but its copy assay is still written.
+  - With an F-equivalent of about -0.5 to -0.3 it is "ok", and the overlaps cannot detect it.
+  - An offset of 0.95 is read as -0.05 at k + 1.
+- **Depth with an offset (T2).** Foreign DNA adds read depth as well as overlaps, so reads per copy from identified bins is inflated by (k_m + delta)/k_m, with delta between N F/2 and N F. Depth-derived copy numbers are pulled towards the modal state: unidentified bins in `hmm_ploidy`, and every bin in `copyCall(anchor = "hmm")`.
+  - Synthetic diploid, cap-9 scenario: `hmm_ploidy` 0.04-0.20 low at F 0.17-0.45.
+  - An affine depth model removed the bias in simulation: reads per copy = median(s/(h + delta)), copy = round(s/rpcn - delta).
+- **`dna_content` with F = "cell" (T4).** F_cell is measured on the same counts as the whole-cell K. A flat cell therefore gets `dna_content` equal to `F_modal_state` exactly, `ploidy_z` 0 and a posterior of about 1. Only `F_unreliable` catches an offset problem.
+- **Shallow cells (T5).** Below about 2 x 10^5 fragments (pooled-ratio cells), noisy HMM labels bias F_cell (+0.18 in synthetic aneuploid cells) and spread it beyond `F_cell_se`. `pooled_ploidy` = K - N F_cell is then noisier than K.
+- **`F_cell_se`** is Poisson only, with no error in g and no regional overdispersion, so it is a lower bound (T7).
+- **Multi-cell wells (T8).** The window bounds the well offset N F, so for N >= 2, F_cell < 0.9/N and "unreliable" never fires. A per-cell F of 0.45 or more in a 2-cell well wraps.
+- The cap rule and F depend on a calibrated g: a 1-2% error in g moves the ceiling by about one copy.
+- `plot_cn_qc()` and `plot_cn_heatmaps()` still put read depth on the copy scale with the median of segmented / hmm_cn over all HMM bins, while `copyCall()` now uses identified bins only. The two differ in cells with bins above 9.
+
 # Songbird 1.8.0 (branch `overlap_hmm`, user request 2026-11-14)
 
 QC modules for scoring a chip before cancer samples, plus provenance for data handling. The design and the evidence behind each module are in `reviews/qc_modules_overview.md` (outside the repository); every module was ported from the work-folder prototypes, adversarially reviewed and fixed, and tested on synthetic data only. The full suite has 1,320 expectations (257 in 1.7.0).

@@ -12,11 +12,21 @@ qc_page_note(cd, j)
 \item{j}{cell index}
 }
 \value{
-a character string ('' when none of the columns exist)
+a character string: the 1.9.0 line and the 1.8.0 line, separated by a newline when both are present
+  ('' when none of the columns exist)
 }
 \description{
-Second subtitle line of a \code{plot_cn_qc} page: the per-cell results of the 1.8.0 QC modules, for those
-present in colData (parts whose columns are missing are left out).
+Extra subtitle lines of a \code{plot_cn_qc} page: the per-cell results of the QC modules, for those present in
+colData (parts whose columns are missing, or whose values are NA, are left out). The 1.9.0 results form their
+own line, above the 1.8.0 line, so that neither runs off the page:
+\itemize{
+  \item overall verdict: \code{qc_overall} with \code{qc_overall_flags} (\code{qc_overall}); left out when
+    \code{qc_overall} is NA;
+  \item offset: \code{F_cell} +- \code{F_cell_se} with \code{F_status} (\code{cell_offset_F}); only the
+    status when \code{F_cell} is NA;
+  \item unidentified bins: \code{hmm_unidentified_frac} in \% (\code{overlap_hmm}).
+}
+1.8.0 line:
 \itemize{
   \item QC: \code{qc_class} and \code{qc_flags} (\code{cell_qc_score});
   \item S phase: \code{s_phase} (yes / no / not called; "uncalibrated" when \code{s_uncalibrated}), with
@@ -25,4 +35,5 @@ present in colData (parts whose columns are missing are left out).
   \item prior: \code{ploidy_prior}, the call (\code{ploidy_call}) or class (\code{ploidy_class}),
     \code{ploidy_posterior}, and \code{dna_content} with \code{dna_content_lo} - \code{dna_content_hi}.
 }
+Without the 1.9.0 columns the note is the same as in 1.8.0.
 }

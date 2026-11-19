@@ -28,8 +28,8 @@ overlap_qc(
 }
 \value{
 the songbird object with the flags and the underlying values (\code{qc_top_state_frac},
-  \code{qc_karyotype_dev}, \code{qc_min_chr_depth}, \code{qc_depth_hmm_dev}, and the \code{adjacency_qc}
-  columns) in colData
+  \code{qc_unidentified_frac}, \code{qc_karyotype_dev}, \code{qc_min_chr_depth}, \code{qc_depth_hmm_dev}, and
+  the \code{adjacency_qc} columns) in colData
 }
 \description{
 Per-cell QC flags for the overlap-based ploidy and the anchored copy calls:
@@ -43,11 +43,19 @@ Per-cell QC flags for the overlap-based ploidy and the anchored copy calls:
   \item \code{qc_depth_vs_hmm}: read depth and HMM states disagree, i.e. the bin-weighted mean of
     |depth / state - 1| over HMM segments of at least 5 bins exceeds \code{depth_hmm_max};
   \item \code{qc_shallow}: the ploidy did not come from the HMM (too few fragments);
-  \item \code{qc_above_range}: r/g >= 1, more DNA than the overlap model can read (\code{ploidy_source =
-    "above_range"}; before 1.8.0 such cells were flagged as shallow);
+  \item \code{qc_above_range}: the cell's \code{ploidy_source} is "above_range" (before 1.8.0 such cells were
+    flagged as shallow). It follows \code{overlap_hmm}, so from 1.9.0 it fires for r/g >= 1 (more DNA than the
+    overlap model can read), for an HMM cell with less than \code{min_identified_share} of its bins identified
+    (at most \code{max_identified_state}), and for a pooled-ratio cell whose DNA content K - N F exceeds
+    \code{max_identified_state};
   \item \code{qc_adjacency} (if the adjacency assays exist and \code{adjacency = TRUE}): the cell is off the
     overlap / same-molecule-neighbour line (\code{adjacency_qc}); NA where that line does not hold.
 }
 \code{qc_pass} is TRUE when no flag is set (NA counts as not set). Relative depth is the chromosome's median
 corrected read depth divided by the cell's genome-wide median (autosomal QDNAseq \code{use} bins).
+}
+\details{
+The value \code{qc_unidentified_frac} (1.9.0, no flag of its own) is the share of the cell's HMM bins called
+above colData \code{hmm_max_identified_state}: the bins whose copy number comes from read depth only. It is NA
+for objects without that column (from Songbird 1.8.0 or earlier).
 }

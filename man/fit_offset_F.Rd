@@ -78,7 +78,8 @@ a list: \code{F}, \code{lo}, \code{hi} (95\% interval), \code{method}, \code{ide
   \code{fit_overlap_g_pairs}), \code{expectation} (of g, NA when unknown) and \code{cells} (eligible cell IDs).
 }
 \description{
-Estimates the per-cell offset F of the overlap model \code{C/E = g (k + N F - 1)/(k + N F)} (2026-11
+Estimates one offset F for a group of cells (a group-level diagnostic since 1.9.0) of the overlap model
+\code{C/E = g (k + N F - 1)/(k + N F)} (2026-11
 review, 7n): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with
 r = sum C / sum E (\code{cell_overlap_summary}). F is fitted on eligible cells: selected by \code{cells},
 single-cell wells (\code{cells_per_well} = 1), at least \code{min_fragments} fragments, flat
@@ -113,4 +114,13 @@ Without eligible cells, or with fewer than 5 for the mixture (or mixture labels)
 \code{labels = "adjacency"} gives \code{reason = "no_labels"}. When \code{g} is the list from
 \code{fit_overlap_g_pairs}, the summary columns are computed with the same expectation as g, and a warning
 says when colData \code{wc_r} was computed with the other one.
+}
+\details{
+\strong{Group level only (1.9.0).} The per-cell F used downstream comes from \code{cell_offset_F}, or from
+\code{overlap_hmm} / \code{ploidy_correction} with \code{F = "cell"}; \code{ploidy_call(F = "cell")} uses it
+with the \code{"F_unreliable"} gate. Passing this result to \code{ploidy_call(F = )} applies one F per group
+with the \code{"F_unidentified"} gate instead.
+}
+\seealso{
+\code{\link{cell_offset_F}} for the per-cell F
 }

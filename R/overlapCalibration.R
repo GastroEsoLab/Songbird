@@ -622,7 +622,8 @@ calib_check_expectation <- function(sbird_sce, g, g_exp){
 
 #' fit_offset_F
 #'
-#' Estimates the per-cell offset F of the overlap model \code{C/E = g (k + N F - 1)/(k + N F)} (2026-11
+#' Estimates one offset F for a group of cells (a group-level diagnostic since 1.9.0) of the overlap model
+#' \code{C/E = g (k + N F - 1)/(k + N F)} (2026-11
 #' review, 7n): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with
 #' r = sum C / sum E (\code{cell_overlap_summary}). F is fitted on eligible cells: selected by \code{cells},
 #' single-cell wells (\code{cells_per_well} = 1), at least \code{min_fragments} fragments, flat
@@ -657,6 +658,13 @@ calib_check_expectation <- function(sbird_sce, g, g_exp){
 #' \code{labels = "adjacency"} gives \code{reason = "no_labels"}. When \code{g} is the list from
 #' \code{fit_overlap_g_pairs}, the summary columns are computed with the same expectation as g, and a warning
 #' says when colData \code{wc_r} was computed with the other one.
+#'
+#' \strong{Group level only (1.9.0).} The per-cell F used downstream comes from \code{cell_offset_F}, or from
+#' \code{overlap_hmm} / \code{ploidy_correction} with \code{F = "cell"}; \code{ploidy_call(F = "cell")} uses it
+#' with the \code{"F_unreliable"} gate. Passing this result to \code{ploidy_call(F = )} applies one F per group
+#' with the \code{"F_unidentified"} gate instead.
+#'
+#' @seealso \code{\link{cell_offset_F}} for the per-cell F
 #'
 #' @param sbird_sce songbird object with the overlap assays; \code{cell_overlap_summary} columns (\code{wc_r},
 #'   \code{wc_C}, \code{flat_share}, \code{km_label}) are computed when missing

@@ -366,3 +366,82 @@ test_that("ploidy_call on overlap assays is report-only and writes its metadata"
   expect_equal(again$ploidy_class, out$ploidy_class)
   expect_equal(again$dna_content, out$dna_content)
 })
+
+test_that("ploidy_call(F = 'cell'): v = K - F_cell per cell, and F_unreliable is gated with any prior", {
+  # cells on the model with their own F (cell 6 has no F estimate: planted 0.2, F_cell NA)
+  Fc <- c(0.05, 0.17, 0.30, 0.17, 0.70, NA, 0.17, 0.10, 0.17, 0.25, 0.17, 0.12)
+  v <- c(2, 2, 2, 4, 2, 2, 2, 2, 2, 4, 2, 2)
+  sce <- pp_sce(v, F = ifelse(is.finite(Fc), Fc, 0.2), frags = c(rep(1e6, 10), 1e5, 1e6))
+  sce$F_cell <- Fc
+  sce$F_reliable <- is.finite(Fc) & Fc <= 0.6          # as cell_offset_F sets it (F_max = 0.6)
+  sce$F_reliable[9] <- NA                              # NA counts as unreliable
+  sce$s_phase[8] <- TRUE; sce$F_reliable[8] <- FALSE   # S comes before F_unreliable
+  sce$F_reliable[11] <- FALSE                          # shallow comes before F_unreliable
+  out <- ploidy_call(sce, "none", g = 0.965, F = "cell")
+  K <- 1 / (1 - sce$wc_r / 0.965)
+  expect_equal(out$dna_content, K - Fc)
+  expect_equal(out$dna_content[-6], v[-6], tolerance = 1e-9)
+  expect_true(is.na(out$dna_content[6]))
+  expect_equal(out$dna_content[5], 2, tolerance = 1e-9)        # unreliable: gated, but v still uses its F_cell
+  expect_true(is.finite(out$dna_content_lo[5]))
+  expect_equal(out$ploidy_class, c(rep("continuous", 4), "F_unreliable", "F_unreliable", "continuous", "S",
+                                   "F_unreliable", "continuous", "shallow", "continuous"))
+  expect_true(all(is.na(out$ploidy_posterior[c(5, 6, 8, 9, 11)])))
+  # the posterior of the eligible cells uses each cell's own F: argmax at its v
+  expect_equal(out$ploidy_argmax[c(1:4, 7, 10, 12)], as.integer(v[c(1:4, 7, 10, 12)]))
+  bg <- S4Vectors::metadata(out)$ploidy_prior$params$by_group
+  expect_equal(bg$F, stats::median(Fc, na.rm = TRUE))
+  expect_equal(bg$F_source, "cell (colData F_cell)")
+  expect_false(bg$F_fallback)
+  expect_true(is.na(bg$F_identified))
+  # with a prior: the same F_unreliable gate, and no group F_unidentified gate (even with max_F below every F_cell)
+  pr <- ploidy_call(sce, "248", g = 0.965, F = "cell", max_F = 0.01, sample_gate = FALSE)
+  expect_false(any(pr$ploidy_class == "F_unidentified"))
+  expect_equal(pr$ploidy_class[c(5, 6, 8, 9, 11)], c("F_unreliable", "F_unreliable", "S", "F_unreliable", "shallow"))
+  expect_equal(pr$ploidy_call[c(1, 4, 10)], c(2L, 4L, 4L))
+  expect_equal(pr$dna_content, out$dna_content)
+  # per group: the group median of F_cell
+  sce$exp <- rep(c("A", "B"), each = 6)
+  gg <- ploidy_call(sce, "none", g = 0.965, F = "cell", group = "exp")
+  expect_equal(S4Vectors::metadata(gg)$ploidy_prior$params$by_group$F,
+               c(stats::median(Fc[1:6], na.rm = TRUE), stats::median(Fc[7:12])))
+  expect_equal(gg$dna_content, out$dna_content)
+})
+
+test_that("ploidy_call(F = 'cell') with one F_cell for every cell equals the same number as F", {
+  s <- pp_sce(c(rep(2, 12), rep(4, 4), 2.6, 3.3))
+  s$F_cell <- 0.17
+  s$F_reliable <- TRUE
+  for (p in c("none", "248")) {
+    a <- ploidy_call(s, p, g = 0.965, F = "cell")
+    b <- ploidy_call(s, p, g = 0.965, F = 0.17)
+    for (nm in c("dna_content", "dna_content_lo", "dna_content_hi", "ploidy_class", "ploidy_call", "ploidy_posterior",
+                 "ploidy_argmax", "ploidy_z", "prior_applied")) {
+      expect_equal(a[[nm]], b[[nm]])
+    }
+    ma <- S4Vectors::metadata(a)$ploidy_prior; mb <- S4Vectors::metadata(b)$ploidy_prior
+    expect_equal(ma$gate, mb$gate)
+    expect_equal(ma$reachability, mb$reachability)
+  }
+  # without F_reliable: a finite F_cell counts as reliable, with a message; without F_cell: an error
+  s$F_cell[3] <- NA
+  s$F_reliable <- NULL
+  expect_message(m <- ploidy_call(s, "none", g = 0.965, F = "cell"), "F_reliable not found")
+  expect_equal(m$ploidy_class[2:4], c("continuous", "F_unreliable", "continuous"))
+  s$F_cell <- NULL
+  expect_error(ploidy_call(s, "none", g = 0.965, F = "cell"), "needs colData F_cell")
+})
+
+test_that("ploidy_call(F = 'cell') without F_reliable: an F_cell above F_max is unreliable (review S3)", {
+  # before: every finite F_cell counted as reliable, so cell 2 (F_cell 0.8) was not gated F_unreliable but reached
+  # the DNA-content gates (v = K - 0.8)
+  s <- pp_sce(c(2, 2, 2))
+  s$F_cell <- c(0.17, 0.8, 0.5)
+  expect_message(m <- ploidy_call(s, "none", g = 0.965, F = "cell"), "finite F_cell <= 0.6 count as reliable")
+  expect_equal(m$ploidy_class, c("continuous", "F_unreliable", "continuous"))
+  expect_equal(m$dna_content, 2.17 - s$F_cell, tolerance = 1e-9)
+  # F_max of cell_offset_F (metadata) when present
+  S4Vectors::metadata(s)$cell_offset_F <- list(F_max = 0.4)
+  expect_message(m2 <- ploidy_call(s, "none", g = 0.965, F = "cell"), "finite F_cell <= 0.4 count as reliable")
+  expect_equal(m2$ploidy_class, c("continuous", "F_unreliable", "F_unreliable"))
+})

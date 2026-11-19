@@ -47,6 +47,31 @@ test_that("ploidy_correction gives every cell a ploidy, including cells with a N
   expect_equal(out$corr.ploidy[39:40], rep(mean(est[1:28]), 2))
 })
 
+test_that("ploidy_correction(method = 'overlap') passes the 1.9.0 arguments to overlap_hmm", {
+  got <- NULL
+  local_mocked_bindings(overlap_hmm = function(sbird_sce, ...) {
+    got <<- list(...)
+    sbird_sce$ploidy_source <- c("hmm", "pooled_ratio", "above_range")
+    sbird_sce$hmm_ploidy <- c(2.1, 3, 11)
+    sbird_sce$pooled_ploidy <- c(2, 3.2, 10.5)
+    sbird_sce
+  })
+  sce <- SingleCellExperiment::SingleCellExperiment(assays = list(overlap_C = matrix(1, 5, 3)))
+  out <- ploidy_correction(sce, max_identified_state = 8, min_identified_share = 0.7, F = 0.1, cells_per_well = 2,
+                           F_window = c(0, 1), F_max = 0.5, F_passes = 4, min_modal_bins = 20, n_cpu = 1)
+  expect_equal(got[c("max_identified_state", "min_identified_share", "F", "cells_per_well", "F_window", "F_max",
+                     "F_passes", "min_modal_bins")],
+               list(max_identified_state = 8, min_identified_share = 0.7, F = 0.1, cells_per_well = 2,
+                    F_window = c(0, 1), F_max = 0.5, F_passes = 4, min_modal_bins = 20))
+  expect_equal(out$corr.ploidy, c(2.1, 3.2, NA))
+  # defaults
+  ploidy_correction(sce, n_cpu = 1)
+  expect_equal(got[c("max_identified_state", "min_identified_share", "F", "cells_per_well", "F_window", "F_max",
+                     "F_passes", "min_modal_bins")],
+               list(max_identified_state = 9, min_identified_share = 0.5, F = 0, cells_per_well = 1,
+                    F_window = c(-0.1, 0.9), F_max = 0.6, F_passes = 3, min_modal_bins = 50))
+})
+
 synthetic_segmented <- function() {
   cn <- c(rep(2, 600), rep(3, 200), rep(1, 100), rep(2, 100))
   list(cn = cn, means = withr::with_seed(5, cn * 50 + stats::rnorm(length(cn), sd = 1)),
