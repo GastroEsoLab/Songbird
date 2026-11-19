@@ -503,6 +503,15 @@ create_sce <- function(res){
   }
   sbird_sce$est_genome_size <- avail_coverage
 
+  # Artefactual duplicates counted before filter.bed (1.11.0, TODO R8); NA for cells without the counts
+  cell_value <- function(x, col) if(col %in% names(x) && any(!is.na(x[[col]]))) x[[col]][!is.na(x[[col]])][1] else NA_real_
+  if(any(vapply(res, function(x) 'dup_same' %in% names(x), logical(1)))){
+    sbird_sce$dup_fragments <- vapply(res, cell_value, numeric(1), col = 'dup_fragments')
+    sbird_sce$dup_same <- vapply(res, cell_value, numeric(1), col = 'dup_same')
+    sbird_sce$dup_opp <- vapply(res, cell_value, numeric(1), col = 'dup_opp')
+    sbird_sce$dup_rate <- (sbird_sce$dup_same - sbird_sce$dup_opp) / sbird_sce$dup_fragments
+  }
+
   # Bin information
   SummarizedExperiment::rowData(sbird_sce)$chr <- res[[1]]$chromosome
   SummarizedExperiment::rowData(sbird_sce)$start <- res[[1]]$start

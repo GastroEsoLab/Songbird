@@ -234,3 +234,59 @@ depth_dispersion <- function(sbird_sce, unit = c('chromosome', 'segment'), cells
   sbird_sce$depth_cv2_bins <- as.integer(res[3, ])
   sbird_sce
 }
+
+#' tn5_loading
+#'
+#' Descriptive estimate of the proportion of poorly loaded Tn5 per cell (1.11.0, TODO R8). No other function
+#' uses its columns.
+#'
+#' A Tn5 complex that cuts one strand only (a "half-site") leaves two products of one DNA molecule that share
+#' one end: the artefactual duplicates that \code{filter.bed} removes. \code{process.batch} counts them before
+#' the filter (colData \code{dup_rate}: fragments that share a start or an end with a fragment of the same
+#' orientation, minus the chance level from the opposite orientation, per fragment). A duplicate pair is seen
+#' only when its second product is captured into the library and sequenced. With the capture fraction p of a
+#' library molecule (from the same-molecule neighbours, as in \code{cell_overlap_summary}) and a capture
+#' penalty e of a product with one template strand, the number of half-sites per full insertion is about
+#' \deqn{tn5\_halfsite\_rate = dup\_rate / (p \, e^2)}
+#' and the proportion of poorly loaded complexes is \code{tn5_halfsite_rate / (1 + tn5_halfsite_rate)}.
+#'
+#' Limits (2026-11 tests and assessment): the form is linear, so it is too low when half-sites are frequent
+#' (the duplicate rate saturates); the factor e^2 assumes that ordinary fragments have two template strands,
+#' and the estimate can be up to about 1.8 times too high if most have one; p and so the estimate change with
+#' the sequencing depth of the library. Compare cells of similar depth, and read the value as an index.
+#'
+#' @param sbird_sce songbird object from \code{process.batch} 1.11.0 or later (colData \code{dup_rate}) with
+#'   the adjacency assays \code{overlap_D_sig} and \code{overlap_D_bg}
+#' @param capture_penalty e: chance that a one-template product is seen, relative to a two-template product
+#'   (0.595 on chip 147048A and 0.53-0.57 on chip 139566A from the sizes of PCR families)
+#' @param min_bin_fraction near-empty bin threshold (as in \code{overlap_hmm})
+#'
+#' @return the songbird object with colData \code{tn5_capture} (p), \code{tn5_halfsite_rate} and
+#'   \code{tn5_poorly_loaded}; NA where the duplicate rate or p is missing or not positive
+#' @export
+tn5_loading <- function(sbird_sce, capture_penalty = 0.6, min_bin_fraction = 0.1){
+  cd <- SummarizedExperiment::colData(sbird_sce)
+  an <- SummarizedExperiment::assayNames(sbird_sce)
+  if(!('dup_rate' %in% names(cd))){
+    stop('tn5_loading needs colData dup_rate: make the object with process.batch of Songbird 1.11.0 or later')
+  }
+  needed <- c('overlap_N', 'overlap_D_sig', 'overlap_D_bg')
+  if(!all(needed %in% an)) stop('tn5_loading needs the assays ', paste(needed, collapse = ', '))
+  if(!is.numeric(capture_penalty) || length(capture_penalty) != 1 || !is.finite(capture_penalty) ||
+     capture_penalty <= 0 || capture_penalty > 1){
+    stop('capture_penalty must be one number in (0, 1]')
+  }
+  idx <- hmm_rows(sbird_sce)
+  asy <- function(a) as.matrix(SummarizedExperiment::assay(sbird_sce, a)[idx, , drop = FALSE])
+  N <- asy('overlap_N'); Ds <- asy('overlap_D_sig'); Db <- asy('overlap_D_bg')
+  ok <- bin_mask(N, min_bin_fraction) & is.finite(Ds) & is.finite(Db)
+  p <- (colSums(ifelse(ok, Ds, 0)) - 3 / 26 * colSums(ifelse(ok, Db, 0))) / colSums(ifelse(ok, N, 0))
+  p[!is.finite(p) | p <= 0] <- NA_real_
+  rate <- as.numeric(cd$dup_rate)
+  rate[!is.finite(rate) | rate <= 0] <- NA_real_
+  hs <- unname(rate / (p * capture_penalty^2))
+  sbird_sce$tn5_capture <- unname(p)
+  sbird_sce$tn5_halfsite_rate <- hs
+  sbird_sce$tn5_poorly_loaded <- hs / (1 + hs)
+  sbird_sce
+}

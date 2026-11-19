@@ -268,6 +268,7 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
     bin_data[setdiff(missing_cols, 'binName')] <- NA
     return(bin_data)
   }
+  sisters <- attr(bed, 'sisters')            # counted before filter.bed (TODO R8); lost when bed is subset below
   if(is.null(max_length)){
     max_length <- min(max(bed$Length, na.rm = T), quantile(bed$Length, .99)) # Strip out any extremely long reads (misaligns)
   }
@@ -373,6 +374,12 @@ estimate.ploidy <- function(bedpe, bin_data, min_length, max_length, tag_overlap
 
   bin_data$bin_ratio <- ratios
   bin_data$est_ploidy <- 1/(1-(mean(bin_data$bin_ratio, na.rm = T)))
+  # per-cell counts of artefactual duplicates (one value per cell, repeated per bin as est_ploidy is)
+  if(!is.null(sisters)){
+    bin_data$dup_fragments <- sisters[['fragments']]
+    bin_data$dup_same <- sisters[['same']]
+    bin_data$dup_opp <- sisters[['opp']]
+  }
   attr(bin_data, 'overlap') <- overlap
 
   rm(list = setdiff(ls(), "bin_data"))
@@ -579,9 +586,44 @@ load.preprocess.bed <- function(bedpe_file, tag_overlap, tolerance){
   # Remove negative length beds after oeverlap removal - these ones also had inappropriate 3' alignments
   bed <- bed[Length > 0]
 
+  # Count the artefactual duplicates before they are removed (1.11.0, TODO R8; descriptive, see tn5_loading)
+  sisters <- count_sisters(bed)
+
   # Remove the artifactual duplications
   bed <- filter.bed(bed, tol = tolerance)
+  data.table::setattr(bed, 'sisters', sisters)
   return(bed)
+}
+
+#' count_sisters
+#'
+#' Counts the artefactual duplicates of a cell before \code{filter.bed} removes them. Two fragments of the same
+#' orientation (R1/R2 strands) that share an exact start, or an exact end, are products of one DNA molecule
+#' ("sisters"): in the 2026-11 tests they came from Tn5 complexes that cut one strand only (poorly loaded
+#' Tn5). Fragments of opposite orientations that share a position occur at the rate of independent
+#' fragments, so their number is the chance level.
+#'
+#' @param bed fragments with Chr, Start, End and Strandedness, before \code{filter.bed}
+#'
+#' @return a named numeric vector: \code{fragments}; \code{same}, the fragments beyond the first in every group
+#'   of one orientation that shares a start, plus the same for ends; \code{opp}, the number of starts, plus the
+#'   number of ends, that fragments of both orientations share. NA counts when the input cannot be used.
+count_sisters <- function(bed){
+  out <- c(fragments = NROW(bed), same = NA_real_, opp = NA_real_)
+  if(!data.table::is.data.table(bed) || nrow(bed) < 2 ||
+     !all(c('Chr', 'Start', 'End', 'Strandedness') %in% names(bed))){
+    return(out)
+  }
+  one_side <- function(pos){
+    groups <- bed[, .(n = .N), by = c('Chr', pos, 'Strandedness')]
+    sites <- groups[, .(n_orient = .N), by = c('Chr', pos)]
+    c(sum(groups$n - 1), sum(sites$n_orient > 1))
+  }
+  s <- one_side('Start')
+  e <- one_side('End')
+  out[['same']] <- s[1] + e[1]
+  out[['opp']] <- s[2] + e[2]
+  out
 }
 
 #' filter.bed

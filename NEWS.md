@@ -12,6 +12,29 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.11.0 (branch `overlap_hmm`, 2026-11-19)
+
+Change set B of the reduced model (`TODO.md` items R3 to R6 and R8; evidence in `reviews/gap_checks_2026-11-19.md`, outside the repository). All of it is new: no existing function, default or result changes. The only exception is that `process.batch` adds four colData columns (below).
+
+## New
+
+- **`cell_excess_A()` (R3–R6; replaces the plans N3–N6, N13, N14).** Fits the model `C = g · E · (k − 1 + A) / k` per cell: one excess A per cell in units of 1/k, and the depth scale that the overlaps choose.
+  - Depth segments on the autosomes are the unit. Segments on chrX and chrY are in no fit; they get their copy number afterwards. No bin is selected by a copy call of the cell.
+  - Each candidate scale (the reference depth level is 1 to 9 copies) gets its A by quasi-likelihood on the overlap counts of the segments. The variance has a count part and a relative part that the bins of a segment share (`sigma`, default 0.02), so low-copy segments carry the weight.
+  - The copy number of a segment is chosen jointly from its depth (`depth_sd`, default 0.15) and its overlaps, within 2 copies of the depth guess and at least 1. So a noise segment of the depth is not read as a copy number change, and every segment is scored at every scale.
+  - Cells below `min_fragments` (default 3e5) get no estimate ("no_estimate").
+  - Two passes: a wide prior of A first, then a prior per group from the cells of the first pass (median, or a linear fit on `prior_covariates`).
+  - Output: colData `A_cell`, `A_cell_se`, `A_prior`, `A_prior_sd`, `scale_k`, `scale_ploidy`, `scale_rpcn`, `scale_posterior`, `A_states`, `A_min_state`, `A_status` ("ok", "ambiguous", "no_low_state", "off_prior", "no_estimate") and the assay `copy_A`.
+  - Switches, off by default: `tau = "cell"` (divides the expectation by `1 + (depth_index − 1) / N`), `rate`.
+  - Known limits: a cell with one copy state cannot fix its scale from the overlaps; the prior of its group decides. A flat cell at 6 copies or more is flagged ("ambiguous" or "no_low_state"); on real cells 8 against 9 copies is not decided. The `tau` switch made the scale worse on real cells and should stay off.
+  - `cell_offset_F()`, `ploidy_correction()` and `copyCall()` are not changed. Their connection to the new fit (R7) waits for the comparison on real data.
+- **Artefactual duplicates (R8).** `process.batch` now counts, before `filter.bed`, the fragments that share a start or an end with a fragment of the same orientation (`dup_same`), the positions that fragments of the two orientations share (`dup_opp`, the chance level) and the fragments (`dup_fragments`); `dup_rate = (dup_same − dup_opp) / dup_fragments`. New internal `count_sisters()`.
+- **`tn5_loading()` (R8).** Descriptive estimate of the proportion of poorly loaded Tn5: `tn5_halfsite_rate = dup_rate / (p · e²)` half-sites per full insertion, with the capture fraction p from the same-molecule neighbours and a capture penalty e (default 0.6), and `tn5_poorly_loaded = rate / (1 + rate)`. Not calibrated; no function uses it. Its limits are in the help page.
+
+## Tests
+
+- `tests/testthat/test-excess-A.R` (synthetic, 51 expectations): flat diploid cells; diploid cells with noise segments in the depth; aneuploid cells with three states; flat cells at 4 and 6 copies among diploid cells; chrX in no fit; an outlier of the excess; the two switches; covariates of the prior; `count_sisters`; `tn5_loading` against a hand calculation.
+
 # Songbird 1.10.0 (branch `overlap_hmm`, 2026-11-19)
 
 Change set A of the reduced model (`TODO.md` items R1 and R2; evidence in `reviews/gap_checks_2026-11-19.md` and in the report section "1.9.0 diagnostics", 10.1, both outside the repository). The overlap model does not change.
