@@ -5,7 +5,8 @@
 # the checks qc_overall knows, in their default order, with their default class
 QC_OVERALL_CHECKS <- c(contam_local = 'fail', contam_noindex = 'fail', above_range = 'fail', hmm_top_state = 'fail',
                        missing_chromosome = 'fail', F_unreliable = 'fail', low_library = 'warn', S_phase = 'warn',
-                       hopping_high = 'warn', karyotype = 'warn', depth_vs_hmm = 'warn', adjacency = 'warn')
+                       hopping_high = 'warn', karyotype = 'warn', depth_vs_hmm = 'warn', adjacency = 'warn',
+                       scale_disagreement = 'warn', off_mode = 'warn')
 
 # entries of cell_qc_score's qc_flags: the checks, and its not-assessed markers with the checks each one covers
 QC_OVERALL_CELLQC_CHECKS <- c('contam_local', 'contam_noindex', 'hopping_high', 'low_library', 'S_phase')
@@ -32,7 +33,9 @@ QC_OVERALL_MARKERS <- c(
        karyotype_not_assessed = 'karyotype',
        depth_vs_hmm_not_assessed = 'depth_vs_hmm',
        adjacency_not_assessed = 'adjacency',
-       F_not_assessed = 'F_unreliable'))
+       F_not_assessed = 'F_unreliable',
+       scale_not_assessed = 'scale_disagreement',
+       off_mode_not_assessed = 'off_mode'))
 
 #' qc_overall
 #'
@@ -69,7 +72,27 @@ QC_OVERALL_MARKERS <- c(
 #'   \code{karyotype} \tab \code{overlap_qc} \tab \code{qc_karyotype} is TRUE \tab warn \cr
 #'   \code{depth_vs_hmm} \tab \code{overlap_qc} \tab \code{qc_depth_vs_hmm} is TRUE \tab warn \cr
 #'   \code{adjacency} \tab \code{overlap_qc} (\code{adjacency_qc}) \tab \code{qc_adjacency} is TRUE \tab warn \cr
+#'   \code{scale_disagreement} \tab \code{cell_excess_A}, \code{ploidy_correction} \tab the two estimates of the
+#'     ploidy of the cell, \code{scale_ploidy} and \code{hmm_ploidy}, differ by more than \code{max_scale_diff}
+#'     copies \tab warn \cr
+#'   \code{off_mode} \tab \code{ploidy_mode_qc} \tab \code{qc_off_mode} is TRUE (the ploidy of the cell is not
+#'     near a ploidy that many cells of its group have) \tab warn \cr
 #' }
+#' \code{off_mode} (1.13.0) is read from \code{qc_off_mode}. It is assessed only on an object on which
+#' \code{ploidy_mode_qc} has run; a cell with NA there gets the marker \code{off_mode_not_assessed}. On an
+#' object without the column the check is not assessed and not marked.
+#' \code{scale_disagreement} (1.12.0) compares two estimates of the ploidy of a cell. \code{hmm_ploidy} is the
+#' ploidy of the overlap HMM of \code{ploidy_correction}; it holds a model of the excess of the overlap rate only
+#' when that function ran with \code{F = "cell"} (a constant offset F per cell). \code{scale_ploidy}
+#' (\code{cell_excess_A}) uses the same overlap counts and the depth levels of the segments, with an excess
+#' A / k. When the two differ by about a copy, the scale of the cell is not settled; the check does not say which
+#' of the two is right, so it only warns by default. The check is meant for objects from
+#' \code{ploidy_correction(F = "cell")}: with the default \code{F = 0} the excess is not in \code{hmm_ploidy},
+#' and the check can also fire for cells whose only difference is that excess. It does not read
+#' \code{A_status}: in the 2026-11 comparison most cells in which it fired had a \code{scale_ploidy} that
+#' \code{cell_excess_A} itself did not give the status "ok". A cell is compared only where \code{hmm_ploidy} is
+#' its ploidy (\code{ploidy_source} is "hmm" or absent). The difference is written to colData
+#' \code{scale_agreement} (NA where the check is not assessed).
 #' A check that is in neither \code{fail} nor \code{warn} is ignored: it is not counted and not reported.
 #'
 #' \strong{Inputs.} All are optional; \code{qc_overall} only reads colData, so run it after the functions whose
@@ -82,7 +105,9 @@ QC_OVERALL_MARKERS <- c(
 #'     \code{qc_shallow}, \code{qc_above_range} and \code{qc_adjacency} (\code{overlap_qc}). \code{qc_adjacency}
 #'     is absent when the adjacency assays are missing and NA where the adjacency line does not hold;
 #'   \item \code{ploidy_source} (\code{ploidy_correction(method = "overlap")});
-#'   \item \code{F_status} (\code{cell_offset_F}): "ok", "unreliable" or "no_estimate".
+#'   \item \code{F_status} (\code{cell_offset_F}): "ok", "unreliable" or "no_estimate";
+#'   \item \code{scale_ploidy} (\code{cell_excess_A}) and \code{hmm_ploidy}
+#'     (\code{ploidy_correction(method = "overlap")}).
 #' }
 #'
 #' \strong{Not assessed.} A check is assessed in a cell when at least one of its sources is present there (column
@@ -102,7 +127,13 @@ QC_OVERALL_MARKERS <- c(
 #'     \code{adjacency_not_assessed};
 #'   \item \code{F_not_assessed}: \code{F_status} is absent, NA or "no_estimate". Unlike the
 #'     \code{F_unreliable} gate of \code{ploidy_call(F = "cell")}, which also gates cells without an estimate, such
-#'     a cell is only marked here.
+#'     a cell is only marked here;
+#'   \item \code{scale_not_assessed}: \code{cell_excess_A} has run on the object (colData \code{scale_ploidy}
+#'     is present) and the cell has no \code{scale_ploidy} or no \code{hmm_ploidy} (for example a cell below the
+#'     fragment limit of \code{cell_excess_A}), or its \code{ploidy_source} is not "hmm". Like every marker it
+#'     makes \code{qc_overall_flags} non-empty without changing the verdict or the score. On an object without \code{scale_ploidy} the check is not
+#'     assessed and not marked: \code{cell_excess_A} is optional, and such an object keeps the verdicts and the
+#'     flags it had before 1.12.0.
 #' }
 #' A marker is listed only when one of the checks it covers is in \code{fail} or \code{warn} and is not assessed.
 #' With \code{cell_qc_score(use_s_phase = FALSE)} (recorded in its metadata) S phase is not assessed and, as in
@@ -124,19 +155,26 @@ QC_OVERALL_MARKERS <- c(
 #'   is an error. A check given in only one of \code{fail} and \code{warn} moves there from the other one's
 #'   default (e.g. adding \code{"karyotype"} to the default \code{fail} set, with \code{warn} left at its default,
 #'   makes karyotype fail); a check given explicitly in both is an error. At least one check must be given.
+#' @param max_scale_diff \code{scale_disagreement} fires when \code{scale_ploidy} and \code{hmm_ploidy} differ by
+#'   more than this number of copies
 #'
 #' @return the songbird object with colData \code{qc_overall} ("fail", "warn" or "pass"; NA when no check could be
 #'   assessed), \code{qc_overall_flags} (the fired checks, in the order of \code{c(fail, warn)}, then the
 #'   not-assessed markers, joined by ";"; "" when there are none) and \code{qc_overall_score} (integer, the number
-#'   of fired checks; markers are not counted). The fail and warn sets are recorded in
-#'   \code{metadata(sbird_sce)$qc_overall}. \code{qc_class}, \code{qc_pass} and all other existing columns are
+#'   of fired checks; markers are not counted) and, when \code{scale_ploidy} and \code{hmm_ploidy} are both
+#'   present, \code{scale_agreement} (\code{scale_ploidy - hmm_ploidy}, in copies). The fail and warn sets and
+#'   \code{max_scale_diff} are recorded in \code{metadata(sbird_sce)$qc_overall}. \code{qc_class}, \code{qc_pass} and all other existing columns are
 #'   left unchanged.
 #' @export
 qc_overall <- function(sbird_sce,
                        fail = c('contam_local', 'contam_noindex', 'above_range', 'hmm_top_state',
                                 'missing_chromosome', 'F_unreliable'),
                        warn = c('low_library', 'S_phase', 'hopping_high', 'karyotype', 'depth_vs_hmm',
-                                'adjacency')){
+                                'adjacency', 'scale_disagreement', 'off_mode'),
+                       max_scale_diff = 0.75){
+  if(!is.numeric(max_scale_diff) || length(max_scale_diff) != 1 || !is.finite(max_scale_diff) || max_scale_diff <= 0){
+    stop('qc_overall: max_scale_diff must be one number > 0')
+  }
   # the fail and warn sets (which of them were given is read before either is altered)
   fail_given <- !missing(fail)
   warn_given <- !missing(warn)
@@ -209,6 +247,25 @@ qc_overall <- function(sbird_sce,
   f_status <- chr('F_status')
   f_assessed <- f_status %in% c('ok', 'unreliable')
 
+  # the two estimates of the ploidy (1.12.0): excess A / k (cell_excess_A) against the offset F (ploidy_correction)
+  num <- function(nm){
+    if(!(nm %in% names(cd))) return(rep(NA_real_, n))
+    x <- cd[[nm]]
+    if(is.factor(x)) x <- as.character(x)                  # as.numeric of a factor gives the level codes
+    if(!is.numeric(x) && !is.character(x)) stop('qc_overall: colData ', nm, ' must be numeric')
+    suppressWarnings(as.numeric(x))
+  }
+  has_scale <- 'scale_ploidy' %in% names(cd)
+  scale_diff <- num('scale_ploidy') - num('hmm_ploidy')
+  # hmm_ploidy is the ploidy of the cell only where ploidy_correction took it (ploidy_source "hmm"); for a cell
+  # with a pooled-ratio fallback, a shallow cell or a cell above the range it is not compared
+  scale_diff[!is.finite(scale_diff) | !(is.na(src) | src %in% 'hmm')] <- NA_real_
+  scale_assessed <- !is.na(scale_diff)
+
+  # ploidy between the modes of the group (1.13.0; ploidy_mode_qc)
+  if('qc_off_mode' %in% names(cd) && !is.logical(cd$qc_off_mode)) stop('qc_overall: colData qc_off_mode must be logical')
+  off_mode <- lgl('qc_off_mode')
+
   # assessed and fired, per check (columns in the order of QC_OVERALL_CHECKS)
   assessed <- cbind(
     contam_local = cq_assessed[, 'contam_local'],
@@ -222,7 +279,9 @@ qc_overall <- function(sbird_sce,
     hopping_high = cq_assessed[, 'hopping_high'],
     karyotype = !is.na(oq[, 'qc_karyotype']),
     depth_vs_hmm = !is.na(oq[, 'qc_depth_vs_hmm']),
-    adjacency = !is.na(oq[, 'qc_adjacency']))
+    adjacency = !is.na(oq[, 'qc_adjacency']),
+    scale_disagreement = scale_assessed,
+    off_mode = !is.na(off_mode))
   fired <- cbind(
     contam_local = cq_fired[, 'contam_local'],
     contam_noindex = cq_fired[, 'contam_noindex'],
@@ -235,7 +294,9 @@ qc_overall <- function(sbird_sce,
     hopping_high = cq_fired[, 'hopping_high'],
     karyotype = oq[, 'qc_karyotype'] %in% TRUE,
     depth_vs_hmm = oq[, 'qc_depth_vs_hmm'] %in% TRUE,
-    adjacency = oq[, 'qc_adjacency'] %in% TRUE)
+    adjacency = oq[, 'qc_adjacency'] %in% TRUE,
+    scale_disagreement = scale_assessed & abs(scale_diff) > max_scale_diff,
+    off_mode = off_mode %in% TRUE)
   fired <- fired & assessed
 
   # not-assessed markers: the source or entry is missing, and a check it covers is in use and not assessed
@@ -250,7 +311,9 @@ qc_overall <- function(sbird_sce,
     karyotype_not_assessed = has_oq,
     depth_vs_hmm_not_assessed = has_oq,
     adjacency_not_assessed = has_oq,
-    F_not_assessed = rep(TRUE, n))
+    F_not_assessed = rep(TRUE, n),
+    scale_not_assessed = rep(has_scale, n),
+    off_mode_not_assessed = rep('qc_off_mode' %in% names(cd), n))
   marks <- vapply(names(QC_OVERALL_MARKERS), function(m){
     cov <- intersect(QC_OVERALL_MARKERS[[m]], in_use)
     trigger[, m] & rowSums(open[, cov, drop = FALSE]) > 0
@@ -271,7 +334,9 @@ qc_overall <- function(sbird_sce,
   sbird_sce$qc_overall_flags <- flags
   sbird_sce$qc_overall_score <- as.integer(rowSums(hits))
   md <- S4Vectors::metadata(sbird_sce)
-  md$qc_overall <- list(fail = fail, warn = warn)
+  # written when both estimates are on the object, removed otherwise (no stale column after a second run)
+  sbird_sce$scale_agreement <- if(has_scale && 'hmm_ploidy' %in% names(cd)) scale_diff else NULL
+  md$qc_overall <- list(fail = fail, warn = warn, max_scale_diff = max_scale_diff)
   S4Vectors::metadata(sbird_sce) <- md
   sbird_sce
 }

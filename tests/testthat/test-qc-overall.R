@@ -20,7 +20,8 @@ qo_cd <- function(n) {
 }
 
 QO_FAIL <- c("contam_local", "contam_noindex", "above_range", "hmm_top_state", "missing_chromosome", "F_unreliable")
-QO_WARN <- c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm", "adjacency")
+QO_WARN <- c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm", "adjacency", "scale_disagreement",
+             "off_mode")
 QO_OVERLAP <- c("qc_top_state", "qc_karyotype", "qc_missing_chromosome", "qc_depth_vs_hmm", "qc_shallow",
                 "qc_above_range", "qc_adjacency")
 
@@ -28,6 +29,141 @@ test_that("the defaults are the fail and warn sets of the design", {
   f <- formals(qc_overall)
   expect_equal(eval(f$fail), QO_FAIL)
   expect_equal(eval(f$warn), QO_WARN)
+})
+
+test_that("scale_disagreement compares scale_ploidy with hmm_ploidy (1.12.0)", {
+  cd <- qo_cd(8)
+  cd$hmm_ploidy <-   c(2.00, 2.00, 2.00, 4.00, 2.00, NA,   2.00, 3.00)
+  cd$scale_ploidy <- c(2.05, 2.75, 2.76, 3.10, NA,   2.00, 1.20, 3.00)
+  out <- qc_overall(qo_sce(cd))
+  # new minus old, in copies
+  expect_equal(out$scale_agreement, cd$scale_ploidy - cd$hmm_ploidy)
+  # fires above the limit only (0.75 itself does not fire), in both directions; warn by default
+  fired <- grepl("scale_disagreement", out$qc_overall_flags)
+  expect_equal(fired, c(FALSE, FALSE, TRUE, TRUE, FALSE, FALSE, TRUE, FALSE))
+  expect_equal(out$qc_overall, c("pass", "pass", "warn", "warn", "pass", "pass", "warn", "pass"))
+  expect_equal(out$qc_overall_score, c(0L, 0L, 1L, 1L, 0L, 0L, 1L, 0L))
+  # a cell without one of the two numbers is marked, not counted
+  expect_equal(out$qc_overall_flags[5:6], rep("scale_not_assessed", 2))
+  expect_equal(out$qc_overall_flags[c(1, 2, 8)], rep("", 3))
+  # the limit is an argument, and the check can fail the cell
+  expect_equal(grepl("scale_disagreement", qc_overall(qo_sce(cd), max_scale_diff = 1)$qc_overall_flags),
+               c(FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE))
+  expect_true(grepl("scale_disagreement", qc_overall(qo_sce(cd), max_scale_diff = 0.7)$qc_overall_flags[2]))
+  strict <- qc_overall(qo_sce(cd), fail = c(QO_FAIL, "scale_disagreement"))
+  expect_equal(strict$qc_overall, c("pass", "pass", "fail", "fail", "pass", "pass", "fail", "pass"))
+  expect_equal(S4Vectors::metadata(out)$qc_overall$max_scale_diff, 0.75)
+  expect_error(qc_overall(qo_sce(cd), max_scale_diff = -1), "max_scale_diff")
+  # another check wins over the warning, and both are listed
+  cd$F_status[3] <- "unreliable"
+  both <- qc_overall(qo_sce(cd))
+  expect_equal(both$qc_overall[3], "fail")
+  expect_equal(both$qc_overall_flags[3], "F_unreliable;scale_disagreement")
+})
+
+test_that("scale_disagreement: second runs, column types, non-finite values and ploidy_source (1.12.0)", {
+  cd <- qo_cd(3); cd$hmm_ploidy <- c(2, 2, 2); cd$scale_ploidy <- c(2, 3, 4)
+  o1 <- qc_overall(qo_sce(cd))
+  expect_equal(o1$scale_agreement, c(0, 1, 2))
+  # a second run gives the same object, and adds one column to the three of 1.9.0
+  expect_identical(SummarizedExperiment::colData(qc_overall(o1)), SummarizedExperiment::colData(o1))
+  expect_setequal(setdiff(names(SummarizedExperiment::colData(o1)), names(cd)),
+                  c("qc_overall", "qc_overall_flags", "qc_overall_score", "scale_agreement"))
+  # no stale column when one of the two estimates is gone at the second run
+  a <- o1; a$hmm_ploidy <- NULL; a <- qc_overall(a)
+  expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(a)))
+  expect_equal(a$qc_overall_flags, rep("scale_not_assessed", 3))
+  b <- o1; b$scale_ploidy <- NULL; b <- qc_overall(b)
+  expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(b)))
+  expect_equal(b$qc_overall_flags, rep("", 3))
+  # the check taken out on an object that has both estimates: no flag, no marker, the difference is still written
+  cd2 <- qo_cd(3); cd2$hmm_ploidy <- c(2, 2, NA); cd2$scale_ploidy <- c(2, 4, 2)
+  off <- qc_overall(qo_sce(cd2), warn = setdiff(QO_WARN, "scale_disagreement"))
+  expect_equal(off$qc_overall_flags, rep("", 3))
+  expect_equal(off$qc_overall_score, rep(0L, 3))
+  expect_equal(off$scale_agreement, c(0, 2, NA))
+  # a factor is read by its values, not by its level codes; a logical column is an error
+  cf <- qo_cd(3); cf$hmm_ploidy <- c(2, 2, 2); cf$scale_ploidy <- factor(c("2.1", "3.9", "2.0"))
+  of <- qc_overall(qo_sce(cf))
+  expect_equal(of$scale_agreement, c(0.1, 1.9, 0))
+  expect_equal(grepl("scale_disagreement", of$qc_overall_flags), c(FALSE, TRUE, FALSE))
+  cf$scale_ploidy <- c(TRUE, FALSE, NA)
+  expect_error(qc_overall(qo_sce(cf)), "scale_ploidy")
+  # non-finite values: not assessed, marked, NA in the column
+  ci <- qo_cd(4); ci$hmm_ploidy <- c(2, 2, Inf, 2); ci$scale_ploidy <- c(Inf, NaN, 2, 2)
+  oi <- qc_overall(qo_sce(ci))
+  expect_equal(oi$scale_agreement, c(NA, NA, NA, 0))
+  expect_equal(oi$qc_overall_flags, c(rep("scale_not_assessed", 3), ""))
+  expect_equal(oi$qc_overall, rep("pass", 4))
+  # hmm_ploidy is compared only where it is the ploidy of the cell
+  cs <- qo_cd(4); cs$hmm_ploidy <- c(3.2, 3.5, 9, 3); cs$scale_ploidy <- c(2, 2, 6, 2)
+  cs$ploidy_source <- c("pooled_ratio", "too_shallow", "above_range", "hmm")
+  cs$qc_shallow[2] <- TRUE; cs$qc_above_range[3] <- TRUE
+  os <- qc_overall(qo_sce(cs))
+  expect_equal(grepl("scale_disagreement", os$qc_overall_flags), c(FALSE, FALSE, FALSE, TRUE))
+  expect_equal(os$scale_agreement, c(NA, NA, NA, -1))
+  expect_equal(os$qc_overall_score, c(0L, 1L, 1L, 1L))
+  # the limit must be one positive number
+  for (bad in list(0, NA, c(1, 2), TRUE, "a")) expect_error(qc_overall(qo_sce(cd), max_scale_diff = bad), "max_scale_diff")
+})
+
+test_that("scale_disagreement and the rule 'NA when nothing is assessed' (1.12.0)", {
+  two <- data.frame(hmm_ploidy = c(2, 2, NA), scale_ploidy = c(2, 4, 2))
+  out <- qc_overall(qo_sce(two), fail = character(0), warn = "scale_disagreement")
+  expect_equal(out$qc_overall, c("pass", "warn", NA))
+  expect_equal(out$qc_overall_flags, c("", "scale_disagreement", "scale_not_assessed"))
+  only_old <- qc_overall(qo_sce(data.frame(hmm_ploidy = c(2, 2))), fail = character(0), warn = "scale_disagreement")
+  expect_true(all(is.na(only_old$qc_overall)))
+  expect_equal(only_old$qc_overall_flags, c("", ""))
+})
+
+test_that("off_mode is read from qc_off_mode of ploidy_mode_qc (1.13.0)", {
+  cd <- qo_cd(4); cd$qc_off_mode <- c(FALSE, TRUE, NA, TRUE)
+  cd$F_status[4] <- "unreliable"
+  out <- qc_overall(qo_sce(cd))
+  expect_equal(out$qc_overall, c("pass", "warn", "pass", "fail"))
+  expect_equal(out$qc_overall_flags, c("", "off_mode", "off_mode_not_assessed", "F_unreliable;off_mode"))
+  expect_equal(out$qc_overall_score, c(0L, 1L, 0L, 2L))
+  # the check can fail the cell, or be left out (then no flag and no marker)
+  expect_equal(qc_overall(qo_sce(cd), fail = c(QO_FAIL, "off_mode"))$qc_overall, c("pass", "fail", "pass", "fail"))
+  off <- qc_overall(qo_sce(cd), warn = setdiff(QO_WARN, "off_mode"))
+  expect_equal(off$qc_overall_flags, c("", "", "", "F_unreliable"))
+  # the column must be logical; off_mode as the only check follows the rule "NA when nothing is assessed"
+  bad <- cd; bad$qc_off_mode <- c(0, 1, NA, 2)
+  expect_error(qc_overall(qo_sce(bad)), "qc_off_mode")
+  only <- qc_overall(qo_sce(data.frame(qc_off_mode = c(FALSE, TRUE, NA))), fail = character(0), warn = "off_mode")
+  expect_equal(only$qc_overall, c("pass", "warn", NA))
+  expect_equal(only$qc_overall_flags, c("", "off_mode", "off_mode_not_assessed"))
+  # an object on which ploidy_mode_qc has not run: no flag, no marker
+  plain <- qc_overall(qo_sce(qo_cd(2)))
+  expect_equal(plain$qc_overall_flags, c("", ""))
+  # together with ploidy_mode_qc
+  set.seed(42); x <- c(stats::rnorm(60, 2, 0.02), stats::rnorm(20, 4, 0.05), 3)
+  cd2 <- qo_cd(81); cd2$hmm_ploidy <- x
+  both <- qc_overall(ploidy_mode_qc(qo_sce(cd2)))
+  expect_equal(both$qc_overall, c(rep("pass", 80), "warn"))
+  expect_equal(both$qc_overall_flags[81], "off_mode")
+})
+
+test_that("an object without cell_excess_A keeps the output of 1.11.1", {
+  cd <- qo_cd(4); cd$hmm_ploidy <- c(2, 2, 4, NA)
+  cd$qc_flags[2] <- "S_phase"; cd$qc_class[2] <- "warn"
+  out <- qc_overall(qo_sce(cd))
+  expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(out)))
+  expect_false(any(grepl("scale", out$qc_overall_flags)))
+  expect_equal(out$qc_overall, c("pass", "warn", "pass", "pass"))
+  expect_equal(out$qc_overall_flags, c("", "S_phase", "", ""))
+  # with the check taken out the same object gives the same three columns
+  off <- qc_overall(qo_sce(cd), warn = setdiff(QO_WARN, "scale_disagreement"))
+  expect_equal(off$qc_overall, out$qc_overall)
+  expect_equal(off$qc_overall_flags, out$qc_overall_flags)
+  expect_equal(off$qc_overall_score, out$qc_overall_score)
+  # scale_ploidy present, hmm_ploidy absent: marked in every cell, no agreement column
+  cd2 <- qo_cd(2); cd2$scale_ploidy <- c(2, 4)
+  o2 <- qc_overall(qo_sce(cd2))
+  expect_equal(o2$qc_overall_flags, rep("scale_not_assessed", 2))
+  expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(o2)))
+  expect_equal(o2$qc_overall, c("pass", "pass"))
 })
 
 test_that("each check is read from its source and gets its default class", {
@@ -197,13 +333,13 @@ test_that("the fail and warn sets can be overridden", {
   def <- qc_overall(sce)
   expect_equal(def$qc_overall, c("warn", "fail", "warn", "pass"))
   expect_equal(def$qc_overall_flags, c("karyotype", "F_unreliable", "S_phase", "S_not_assessed"))
-  expect_equal(S4Vectors::metadata(def)$qc_overall, list(fail = QO_FAIL, warn = QO_WARN))
+  expect_equal(S4Vectors::metadata(def)$qc_overall, list(fail = QO_FAIL, warn = QO_WARN, max_scale_diff = 0.75))
 
   # karyotype moved to fail: added to fail, warn left at its default
   out <- qc_overall(sce, fail = c(QO_FAIL, "karyotype"))
   expect_equal(out$qc_overall, c("fail", "fail", "warn", "pass"))
   expect_equal(S4Vectors::metadata(out)$qc_overall,
-               list(fail = c(QO_FAIL, "karyotype"), warn = setdiff(QO_WARN, "karyotype")))
+               list(fail = c(QO_FAIL, "karyotype"), warn = setdiff(QO_WARN, "karyotype"), max_scale_diff = 0.75))
   # the same, both sets given
   out2 <- qc_overall(sce, fail = c(QO_FAIL, "karyotype"), warn = setdiff(QO_WARN, "karyotype"))
   expect_equal(out2$qc_overall, out$qc_overall)

@@ -12,6 +12,52 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.13.0 (branch `overlap_hmm`, 2026-11-19)
+
+A QC warning for a cell whose ploidy lies between the main ploidies of its group (`TODO.md` item R11). No copy number call changes.
+
+## New
+
+- **`ploidy_mode_qc()`.** For each group it finds the modes of the ploidy (default `hmm_ploidy`). A mode needs `min_share` (0.1) of the cells of the group, and `min_cells` (10), within the relative distance `tol` (0.12). With `doubled = TRUE` (default) twice a mode is an expected ploidy too: the cells of that population after replication. New colData: `ploidy_mode` (nearest expected ploidy), `ploidy_mode_dev` (relative distance to it), `qc_off_mode` (distance above `tol`; NA for a cell without a ploidy and for a group that is too small or has no mode). The modes are in `metadata(sbird_sce)$ploidy_mode_qc`.
+  - Why: in a normal sample 13 cells with a ploidy near 3 passed every check. They are not a scale error; the wells hold DNA that reads about 3 copies, from more than one cause.
+  - Why the doubling: the cells at 4 copies of that sample are about 10% of the cells. Without the doubling they are flagged; with a lower `min_share` the cells near 3 copies become a mode.
+  - Limits: a real subclone with fewer cells than `min_share` of its group is flagged. The result depends on `tol` and `min_share` (in the normal sample `tol = 0.16` or `min_share = 0.05` makes a mode of the cells near 3 copies). The defaults were chosen on the five samples of the comparison and are not tested on other data.
+- **`qc_overall()`: check `off_mode`** (reads `qc_off_mode`; class warn) and marker `off_mode_not_assessed` (only when `ploidy_mode_qc` has run on the object).
+
+## Changed results
+
+- Only for objects on which `ploidy_mode_qc()` has run. In the comparison on five samples (one group per sample) it flagged 4, 3, 11, 102 and 99 cells (diploid line, control with planned wells, HEK line, normal sample, tumour sample); the verdict moved from "pass" to "warn" in 0, 1, 2, 23 and 30 cells. Of the 13 cells of the normal sample, 10 are flagged; the other 3 have a ploidy within 12% of 4. Of the cells of the normal sample with the label G2, 1 of 54 is flagged.
+
+## Tests
+
+- New `tests/testthat/test-ploidy-mode-qc.R` (53 expectations): modes of a normal sample, the tolerance, a subclone above and below `min_share`, the doubling, groups, cells without a ploidy, small groups, `ploidy_source`, arguments, a second run. `tests/testthat/test-qc-overall.R`: one more test for `off_mode`.
+
+# Songbird 1.12.0 (branch `overlap_hmm`, 2026-11-19)
+
+Agreement of the two ploidy estimates as a QC check (`TODO.md` item R10). No copy number call changes: `ploidy_correction`, `copyCall` and `cell_excess_A` are as in 1.11.1. This replaces the planned connection of `cell_excess_A()` to the calling (R7).
+
+## New
+
+- **`qc_overall()`: check `scale_disagreement`, new argument `max_scale_diff` (default 0.75), new colData `scale_agreement`.**
+  - The check compares `scale_ploidy` (`cell_excess_A`: overlap counts and depth levels, excess A / k) with `hmm_ploidy` (overlap HMM of `ploidy_correction`; with the offset F per cell only when it ran with `F = "cell"`). `scale_agreement` is their difference (new minus old, in copies; NA where the check is not assessed); the check fires when its absolute value is above `max_scale_diff`.
+  - It is meant for objects from `ploidy_correction(F = "cell")`. With `F = 0` the excess is not in `hmm_ploidy`, and the check can fire for that reason alone.
+  - It warns by default: it says that the scale of the cell is not settled, not which estimate is right. It does not read `A_status`. `fail = c(..., "scale_disagreement")` makes it fail the cell.
+  - A cell is compared only where `hmm_ploidy` is its ploidy (`ploidy_source` "hmm" or absent). A cell that is not compared gets the marker `scale_not_assessed`, only when `cell_excess_A` has run on the object. The column `scale_agreement` is removed when one of the two estimates is no longer on the object.
+  - `metadata(sbird_sce)$qc_overall` records `max_scale_diff`.
+
+## Changed results
+
+- An object on which `cell_excess_A()` has run can get "warn" where it had "pass", and its `qc_overall_flags` can hold `scale_disagreement` or `scale_not_assessed`. An object without `scale_ploidy` keeps its verdicts, flags and scores exactly; only the metadata entry has one more element.
+- In the comparison on five samples the check fired in 2, 18, 18, 32 and 84 cells (diploid line, control with planned wells, HEK line, normal sample, tumour sample). The verdict moved from "pass" to "warn" in 0, 18, 2, 4 and 28 cells; no verdict moved to "fail".
+  - In the diploid line, the HEK line and the normal sample most fired cells already carried `F_unreliable` (2 of 2, 14 of 18, 26 of 32); in the tumour sample 47 of 84; in the control none.
+  - In 129 of the 154 fired cells `cell_excess_A` does not give its own estimate the status "ok".
+  - Control with planned wells (4, 6 or 8 copies): of the 18 cells, 14 have the new estimate at a planned copy number and the old one not (5 → 6 in 12 cells, 7 → 8 in 2), and 4 the other way round (8 → 9 in 3, 4 → 5 in 1).
+  - Every cell marked `scale_not_assessed` already failed or warned.
+
+## Tests
+
+- `tests/testthat/test-qc-overall.R` (now 133 expectations), four more tests: the check, its limit, both directions, the marker, the class on request and precedence with another check; second runs, column types, non-finite values and `ploidy_source`; the rule "NA when nothing is assessed"; an object without `cell_excess_A` keeps its output. `R CMD check`: 0 errors, 0 warnings, 4 notes.
+
 # Songbird 1.11.1 (branch `overlap_hmm`, 2026-11-19)
 
 Fix of `cell_excess_A()` (`TODO.md` item R9). No other function changes. `DESCRIPTION`: the `Maintainer` field has the form `Name <address>` again (with the address in round brackets the package did not build).

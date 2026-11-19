@@ -9,7 +9,8 @@ qc_overall(
   fail = c("contam_local", "contam_noindex", "above_range", "hmm_top_state",
     "missing_chromosome", "F_unreliable"),
   warn = c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm",
-    "adjacency")
+    "adjacency", "scale_disagreement", "off_mode"),
+  max_scale_diff = 0.75
 )
 }
 \arguments{
@@ -21,13 +22,17 @@ qc_overall(
 is an error. A check given in only one of \code{fail} and \code{warn} moves there from the other one's
 default (e.g. adding \code{"karyotype"} to the default \code{fail} set, with \code{warn} left at its default,
 makes karyotype fail); a check given explicitly in both is an error. At least one check must be given.}
+
+\item{max_scale_diff}{\code{scale_disagreement} fires when \code{scale_ploidy} and \code{hmm_ploidy} differ by
+more than this number of copies}
 }
 \value{
 the songbird object with colData \code{qc_overall} ("fail", "warn" or "pass"; NA when no check could be
   assessed), \code{qc_overall_flags} (the fired checks, in the order of \code{c(fail, warn)}, then the
   not-assessed markers, joined by ";"; "" when there are none) and \code{qc_overall_score} (integer, the number
-  of fired checks; markers are not counted). The fail and warn sets are recorded in
-  \code{metadata(sbird_sce)$qc_overall}. \code{qc_class}, \code{qc_pass} and all other existing columns are
+  of fired checks; markers are not counted) and, when \code{scale_ploidy} and \code{hmm_ploidy} are both
+  present, \code{scale_agreement} (\code{scale_ploidy - hmm_ploidy}, in copies). The fail and warn sets and
+  \code{max_scale_diff} are recorded in \code{metadata(sbird_sce)$qc_overall}. \code{qc_class}, \code{qc_pass} and all other existing columns are
   left unchanged.
 }
 \description{
@@ -65,7 +70,27 @@ Checks, the colData they are read from, and their default class:
   \code{karyotype} \tab \code{overlap_qc} \tab \code{qc_karyotype} is TRUE \tab warn \cr
   \code{depth_vs_hmm} \tab \code{overlap_qc} \tab \code{qc_depth_vs_hmm} is TRUE \tab warn \cr
   \code{adjacency} \tab \code{overlap_qc} (\code{adjacency_qc}) \tab \code{qc_adjacency} is TRUE \tab warn \cr
+  \code{scale_disagreement} \tab \code{cell_excess_A}, \code{ploidy_correction} \tab the two estimates of the
+    ploidy of the cell, \code{scale_ploidy} and \code{hmm_ploidy}, differ by more than \code{max_scale_diff}
+    copies \tab warn \cr
+  \code{off_mode} \tab \code{ploidy_mode_qc} \tab \code{qc_off_mode} is TRUE (the ploidy of the cell is not
+    near a ploidy that many cells of its group have) \tab warn \cr
 }
+\code{off_mode} (1.13.0) is read from \code{qc_off_mode}. It is assessed only on an object on which
+\code{ploidy_mode_qc} has run; a cell with NA there gets the marker \code{off_mode_not_assessed}. On an
+object without the column the check is not assessed and not marked.
+\code{scale_disagreement} (1.12.0) compares two estimates of the ploidy of a cell. \code{hmm_ploidy} is the
+ploidy of the overlap HMM of \code{ploidy_correction}; it holds a model of the excess of the overlap rate only
+when that function ran with \code{F = "cell"} (a constant offset F per cell). \code{scale_ploidy}
+(\code{cell_excess_A}) uses the same overlap counts and the depth levels of the segments, with an excess
+A / k. When the two differ by about a copy, the scale of the cell is not settled; the check does not say which
+of the two is right, so it only warns by default. The check is meant for objects from
+\code{ploidy_correction(F = "cell")}: with the default \code{F = 0} the excess is not in \code{hmm_ploidy},
+and the check can also fire for cells whose only difference is that excess. It does not read
+\code{A_status}: in the 2026-11 comparison most cells in which it fired had a \code{scale_ploidy} that
+\code{cell_excess_A} itself did not give the status "ok". A cell is compared only where \code{hmm_ploidy} is
+its ploidy (\code{ploidy_source} is "hmm" or absent). The difference is written to colData
+\code{scale_agreement} (NA where the check is not assessed).
 A check that is in neither \code{fail} nor \code{warn} is ignored: it is not counted and not reported.
 
 \strong{Inputs.} All are optional; \code{qc_overall} only reads colData, so run it after the functions whose
@@ -78,7 +103,9 @@ their order among themselves does not matter):
     \code{qc_shallow}, \code{qc_above_range} and \code{qc_adjacency} (\code{overlap_qc}). \code{qc_adjacency}
     is absent when the adjacency assays are missing and NA where the adjacency line does not hold;
   \item \code{ploidy_source} (\code{ploidy_correction(method = "overlap")});
-  \item \code{F_status} (\code{cell_offset_F}): "ok", "unreliable" or "no_estimate".
+  \item \code{F_status} (\code{cell_offset_F}): "ok", "unreliable" or "no_estimate";
+  \item \code{scale_ploidy} (\code{cell_excess_A}) and \code{hmm_ploidy}
+    (\code{ploidy_correction(method = "overlap")}).
 }
 
 \strong{Not assessed.} A check is assessed in a cell when at least one of its sources is present there (column
@@ -98,7 +125,13 @@ marker after the fired checks instead:
     \code{adjacency_not_assessed};
   \item \code{F_not_assessed}: \code{F_status} is absent, NA or "no_estimate". Unlike the
     \code{F_unreliable} gate of \code{ploidy_call(F = "cell")}, which also gates cells without an estimate, such
-    a cell is only marked here.
+    a cell is only marked here;
+  \item \code{scale_not_assessed}: \code{cell_excess_A} has run on the object (colData \code{scale_ploidy}
+    is present) and the cell has no \code{scale_ploidy} or no \code{hmm_ploidy} (for example a cell below the
+    fragment limit of \code{cell_excess_A}), or its \code{ploidy_source} is not "hmm". Like every marker it
+    makes \code{qc_overall_flags} non-empty without changing the verdict or the score. On an object without \code{scale_ploidy} the check is not
+    assessed and not marked: \code{cell_excess_A} is optional, and such an object keeps the verdicts and the
+    flags it had before 1.12.0.
 }
 A marker is listed only when one of the checks it covers is in \code{fail} or \code{warn} and is not assessed.
 With \code{cell_qc_score(use_s_phase = FALSE)} (recorded in its metadata) S phase is not assessed and, as in
