@@ -12,6 +12,25 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.14.0 (branch `overlap_hmm`, 2026-11-19)
+
+Split-half validation of the two ploidy estimates (`TODO.md` item R12; idea of the user, 2026-11-15). No estimate, call or QC verdict changes.
+
+## New
+
+- **`split_half()`.** The usable autosomal bins of each chromosome go alternately (in blocks of `block` bins, default 1) into two halves. Each half is fitted on its own: `cell_excess_A()` (new estimate) and `overlap_hmm(F = "cell")` (old estimate), with the fragment limits, `min_segment_bins` and `min_modal_bins` halved.
+  - New colData: `split_scale_1`, `split_scale_2`, `split_scale_diff`, `split_A_1`, `split_A_2`, `split_A_diff`, `qc_split_scale` (new estimate); `split_hmm_1`, `split_hmm_2`, `split_hmm_diff`, `split_F_1`, `split_F_2`, `split_F_diff`, `qc_split_hmm` (old estimate). A flag is TRUE when the ploidies of the two halves differ by more than `max_diff` (0.5 copies), and NA when a half has no estimate.
+  - Also written: the fragments of each half (`split_fragments_1`, `_2`) and the status of each half (`split_A_status_*`, `split_F_status_*`, `split_hmm_source_*`). The ploidy and F of a half of the old estimate are NA when the HMM was not taken there. Columns of an earlier run are removed first.
+  - What the difference is: the part of the error that is independent from bin to bin (count noise). It is a lower limit of the error and needs no ground truth. For count noise the SD of a `*_diff` column is about twice the standard error of the estimate from all bins. A flag means that count noise alone moves the estimate of the cell by a step between the halves.
+  - What it is not: a cell without a flag is not shown to be right. The halves share g, the expected counts, the depth segmentation and its levels and, for the new estimate, the candidate scales and the prior of A from the group. A cell with one copy state gets its new scale from that prior in both halves alike. Thus the flag rates of the two estimates must not be compared as "which one is more stable"; compare them only in cells with two or more copy states, within strata of ploidy and depth.
+  - A cell with fewer than twice the fragment limit of a fit is fitted in each half below the depth for which the fit was made. With `block` above 1 the two halves can have different true copy numbers.
+  - `qc_overall()` does not read the new columns.
+
+## Tests
+
+- New `tests/testthat/test-split-half.R` (73 expectations): the alternation of the bins, cells with known copy numbers (the halves agree for both estimates), a cell whose two halves were given different overlaps (flagged for both estimates; each half uses its own bins), the status and fragments of each half, a second run (no stale columns), a cell without an estimate in a half, the object's own columns unchanged, the halved default limits, wells with two cells, blocks, arguments.
+- The synthetic generator `excess_sce()` moved from `test-excess-A.R` to the new `tests/testthat/helper-excess.R`.
+
 # Songbird 1.13.0 (branch `overlap_hmm`, 2026-11-19)
 
 A QC warning for a cell whose ploidy lies between the main ploidies of its group (`TODO.md` item R11). No copy number call changes.
@@ -21,16 +40,23 @@ A QC warning for a cell whose ploidy lies between the main ploidies of its group
 - **`ploidy_mode_qc()`.** For each group it finds the modes of the ploidy (default `hmm_ploidy`). A mode needs `min_share` (0.1) of the cells of the group, and `min_cells` (10), within the relative distance `tol` (0.12). With `doubled = TRUE` (default) twice a mode is an expected ploidy too: the cells of that population after replication. New colData: `ploidy_mode` (nearest expected ploidy), `ploidy_mode_dev` (relative distance to it), `qc_off_mode` (distance above `tol`; NA for a cell without a ploidy and for a group that is too small or has no mode). The modes are in `metadata(sbird_sce)$ploidy_mode_qc`.
   - Why: in a normal sample 13 cells with a ploidy near 3 passed every check. They are not a scale error; the wells hold DNA that reads about 3 copies, from more than one cause.
   - Why the doubling: the cells at 4 copies of that sample are about 10% of the cells. Without the doubling they are flagged; with a lower `min_share` the cells near 3 copies become a mode.
-  - Limits: a real subclone with fewer cells than `min_share` of its group is flagged. The result depends on `tol` and `min_share` (in the normal sample `tol = 0.16` or `min_share = 0.05` makes a mode of the cells near 3 copies). The defaults were chosen on the five samples of the comparison and are not tested on other data.
+  - A double within `tol` of a found mode is not added: the found mode stands for it. The metadata also holds the number of cells of each mode and the share of the range of the expected ploidies in which no cell can be flagged (`covered`); a message names the groups above 0.8.
+  - Limits:
+    - The flag says that a ploidy is rare in its group, not that it is wrong. An error of the estimate that 10% of the cells share is a mode (a control with wells planned at 4, 6 and 8 copies got a mode at 5.1).
+    - Cells between two modes are a mode themselves when they are `min_share` of the cells with a ploidy; then none is flagged. In the normal sample `tol = 0.16` or `min_share = 0.05` does this.
+    - With three or more modes the check can have no power (control: covered share 0.96).
+    - A real subclone with fewer cells than `min_share` of its group is flagged. In the tumour sample it is not known what the flagged cells are.
+    - In a diploid sample the flag is close to the label "S" or ">G2" of `cell_cycle_label`.
+    - The defaults were chosen on the five samples of the comparison and are not tested on other data.
 - **`qc_overall()`: check `off_mode`** (reads `qc_off_mode`; class warn) and marker `off_mode_not_assessed` (only when `ploidy_mode_qc` has run on the object).
 
 ## Changed results
 
-- Only for objects on which `ploidy_mode_qc()` has run. In the comparison on five samples (one group per sample) it flagged 4, 3, 11, 102 and 99 cells (diploid line, control with planned wells, HEK line, normal sample, tumour sample); the verdict moved from "pass" to "warn" in 0, 1, 2, 23 and 30 cells. Of the 13 cells of the normal sample, 10 are flagged; the other 3 have a ploidy within 12% of 4. Of the cells of the normal sample with the label G2, 1 of 54 is flagged.
+- Only for objects on which `ploidy_mode_qc()` has run. In the comparison on five samples (one group per sample) it flagged 4, 6, 13, 99 and 102 cells (diploid line, control with planned wells, HEK line, normal sample, tumour sample); the verdict moved from "pass" to "warn" in 0, 3, 3, 22 and 30 cells; no verdict moved to "fail". Of the 13 cells of the normal sample, 10 are flagged. In the normal sample, by the main level of `cell_excess_A` (independent of the ploidy that the check reads): 14 of 433 cells at 2 copies, 34 of 44 at 3 and 23 of 72 at 4 are flagged.
 
 ## Tests
 
-- New `tests/testthat/test-ploidy-mode-qc.R` (53 expectations): modes of a normal sample, the tolerance, a subclone above and below `min_share`, the doubling, groups, cells without a ploidy, small groups, `ploidy_source`, arguments, a second run. `tests/testthat/test-qc-overall.R`: one more test for `off_mode`.
+- New `tests/testthat/test-ploidy-mode-qc.R` (71 expectations): modes of a normal sample, the tolerance, a subclone above and below `min_share`, the doubling, groups, cells without a ploidy, the share of the cells with a ploidy, small groups, `ploidy_source`, the covered share and its message, arguments, a second run. `tests/testthat/test-qc-overall.R`: one more test for `off_mode`.
 
 # Songbird 1.12.0 (branch `overlap_hmm`, 2026-11-19)
 
