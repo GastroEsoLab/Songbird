@@ -12,6 +12,31 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.16.0 (branch `overlap_hmm`, 2026-11-23)
+
+Overlap hotspot bins leave the overlap fit (`TODO.md` item P4; the user's review of N1 and T1: "on the short arm of chr18 you continuously call CN=3 even if there are no changes"). **Results change** for GRCh38 objects made with `process.batch`.
+
+## Why
+One bin, chr18:0-0.5 Mb, has about 50 times the normal overlaps per fragment in all five normal samples tested, while its expectation is only 25 times higher. About a quarter of it is segmental duplication. Inside the overlap fit it lifted the whole 18p segment by one copy in 67% of normal G1 cells (N1) at normal depth. Removing it brings 18p back to 2 copies (cells with 18p off: 67% → 8%) and changes the scale of 22 of 124 doubled tumour cells (T1; right main level 64 → 70). Normal cells elsewhere are unchanged.
+
+## New
+- `overlap_hotspots()`: the list of GRCh38 500-kb bins whose overlap rate is wrong in normal cells for a reason of the genome. It ships as `inst/extdata/overlap_hotspots_hg38.tsv` (123 bins; 4 of them were in the fitted bin set). It was built from normal G1 cells of five samples (N1; hTERT-1 to -4), never from the cells under analysis, so a focal amplification or ecDNA cannot enter it. A bin is listed when its overlap rate departs by more than 30% from the rate expected at its segment's copy level in 3 or more panels and in 2/3 or more of the panels where it was tested. Every listed bin is covered by a prior track (column `prior`: ENCODE blacklist share ≥ 10%, segmental duplications on ≥ 10% of the bin, or centromere / acrocentric short arm); for a few bins the cover is small (12-20%). Amplified bins of a tumour (T1) and an aneuploid line (HEK-1) have the expected rate and are not listed.
+- `mask_overlap_hotspots(sbird_sce, hotspots, mask)`: marks the listed bins (rowData `overlap_hotspot`), removes them from `overlap_bin_set` and keeps the earlier set in `overlap_bin_set_base`; `mask = FALSE` undoes it. It recomputes `overlap_r_panel`, `overlap_r_mask` and `overlap_ploidy` over the new set and keeps `metadata(sbird_sce)$songbird$mask_hotspots` in step. For objects of earlier versions; then fit g again and run `ploidy_correction()` and `copyCall()` again. Matches on chromosome, start, and end when both have one; refuses the default list for an object whose recorded genome is not hg38.
+
+## Changed defaults
+- `process.batch(mask_hotspots = TRUE)`: GRCh38 500-kb overlap runs get the mask. `mask_hotspots = FALSE` reproduces the bin set of 1.15.0. Whether the mask was applied is recorded in `metadata(sbird_sce)$songbird$mask_hotspots`.
+
+## Changed results
+- `cell_excess_A()`: a bin outside the fit (a masked hotspot, a near-empty bin, a bin outside `overlap_bin_set`) that lies inside a run of equal segmented depth with fitted bins now takes that run's fitted copy number. Before, it took round(depth / scale), which can differ from the segment's call by one copy when the segment's depth is off the integer lattice. A bin with a depth level of its own (a focal amplification) is still called from its depth.
+- `overlap_r_panel`, `overlap_r_mask` and `overlap_ploidy` are computed over the smaller bin set; g, the scale and A of a cell no longer see the listed bins; all overlap-based QC uses the same set.
+
+## Combining objects
+- `cbind()` of a masked object with an unmasked one (1.15.0 or `mask_hotspots = FALSE`) stops, because `overlap_bin_set` differs. Mask (or unmask) both first.
+
+## Not changed (open, `TODO.md` P2, P3, P5)
+- 21p, 13p, 14p, 15p and 22p: their bins are outside the fit already but still get depth calls; the 21p bin at 10.5 Mb (70% blacklisted) is called 3 or more by its depth. Excluding acrocentric p arms is P2.
+- Segmentation and the fit are still per chromosome, not per arm (P3).
+
 # Songbird 1.15.0 (branch `overlap_hmm`, 2026-11-20)
 
 The new estimate (`cell_excess_A`, excess A) makes the copy calls by default (`TODO.md` item R14; decisions of the user of 2026-11-20). The model of `cell_excess_A` is not changed. **Results change for every object**: the default calls now come from another estimate, cells below the fragment limit get no call, and `identify_subclones` attaches its labels to the right cells.

@@ -292,10 +292,21 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
   # copy numbers of all bins (chrX and chrY included) with the chosen scale
   S_all <- as.matrix(SummarizedExperiment::assay(sbird_sce, 'segmented'))
   copy_A <- round(sweep(S_all, 2, rho, '/'))
+  chr_all <- as.character(SummarizedExperiment::rowData(sbird_sce)$chr)
+  fit_chr <- chr_all %in% unique(chr)
   for(j in which(is.finite(A))){
     kj <- fit2[[j]]$k[attr(segs[[j]], 'bin_segment')]
     rows <- idx[attr(segs[[j]], 'bins')]
     copy_A[rows[kj >= 1], j] <- kj[kj >= 1]
+    # a bin outside the fit (hotspot bins, near-empty bins, bins outside overlap_bin_set) that lies inside a run of
+    # equal segmented depth on the same chromosome as fitted bins takes that run's fitted copy number, so one
+    # segment gets one call (1.16.0). A bin with its own depth level (a focal amplification) keeps round(depth / rho).
+    v <- S_all[, j]; v[!is.finite(v)] <- -seq_len(sum(!is.finite(v)))
+    rid <- cumsum(c(TRUE, diff(v) != 0 | chr_all[-1] != chr_all[-length(chr_all)]))
+    run_k <- rep(NA_real_, max(rid)); ok <- kj >= 1
+    run_k[rid[rows[ok]]] <- kj[ok]
+    out <- setdiff(which(fit_chr & is.finite(run_k[rid])), rows[ok])
+    copy_A[out, j] <- run_k[rid[out]]
   }
   SummarizedExperiment::assay(sbird_sce, 'copy_A', withDimnames = FALSE) <- copy_A
   sbird_sce

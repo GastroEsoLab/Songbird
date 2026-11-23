@@ -17,7 +17,8 @@ process.batch(
   overlap = TRUE,
   near_start_exclusion = 10,
   expectation = c("panel", "mask"),
-  well_metadata = NULL
+  well_metadata = NULL,
+  mask_hotspots = TRUE
 )
 }
 \arguments{
@@ -53,6 +54,9 @@ counted (all-pairs counting only)}
 
 \item{well_metadata}{\code{NULL} or per-well metadata from \code{\link{read_well_metadata}} (a data.frame with
 \code{cell_id}), joined into colData by cell ID at the end (\code{\link{add_well_metadata}})}
+
+\item{mask_hotspots}{if TRUE (default; GRCh38 500-kb bins only), the bins of \code{\link{overlap_hotspots}} leave
+\code{overlap_bin_set} (see \code{\link{mask_overlap_hotspots}}); their read depth stays. FALSE reproduces 1.15.0.}
 }
 \value{
 a SingleCellExperiment ("songbird object") with assays counts, reads and segmented, and the
@@ -61,7 +65,8 @@ a SingleCellExperiment ("songbird object") with assays counts, reads and segment
     \item assays \code{overlap_N} (references per bin), \code{overlap_C} (all-pairs overlap count),
       \code{overlap_E_panel} and \code{overlap_E_mask} (expected counts without the factor (k - 1)/k);
     \item rowData \code{overlap_bin_set}: bins used for the overlap ratio (bases >= 90, mappability >= 50,
-      and QDNAseq use or mappability >= 80);
+      and QDNAseq use or mappability >= 80), without the hotspot bins when \code{mask_hotspots} applies
+      (rowData \code{overlap_hotspot}, \code{overlap_bin_set_base});
     \item colData \code{overlap_r_panel}, \code{overlap_r_mask} (sum C / sum E over the autosomal bin set),
       \code{overlap_ploidy} (1/(1 - r), pooled and uncalibrated) and \code{overlap_max_length}.
   }

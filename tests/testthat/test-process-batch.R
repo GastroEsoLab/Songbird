@@ -3,7 +3,8 @@
 mock_cell_and_sce <- function(env = parent.frame()) {
   local_mocked_bindings(process.cell = function(...) list(...), create_sce = function(res) res,
                         add_overlap_expectations = function(res, ...) res,
-                        summarise_overlap = function(sbird_sce, ...) sbird_sce, .env = env)
+                        summarise_overlap = function(sbird_sce, ...) sbird_sce,
+                        mask_overlap_hotspots = function(sbird_sce, ...) sbird_sce, .env = env)
 }
 
 test_that("overlap counting is requested from process.cell only with bedpes and overlap = TRUE", {
@@ -41,7 +42,8 @@ test_that("process.batch records its settings in metadata()$songbird and joins w
                             assays = list(counts = matrix(1, 2, length(ids), dimnames = list(NULL, ids))))
                         },
                         add_overlap_expectations = function(res, ...) res,
-                        summarise_overlap = function(sbird_sce, ...) sbird_sce)
+                        summarise_overlap = function(sbird_sce, ...) sbird_sce,
+                        mask_overlap_hotspots = function(sbird_sce, ...) sbird_sce)
   b <- c("d1/x-R01-C01.bam.bedpe.gz", "d2/x-R01-C02.bam.bedpe.gz", "d1/x-R02-C01.bam.bedpe.gz")
   sce <- process.batch(bedpes = b, n_cpu = 1, dup_window = 2, near_start_exclusion = 12, expectation = "mask")
   md <- S4Vectors::metadata(sce)$songbird
@@ -84,7 +86,8 @@ test_that("the provenance lists the run's cells, so runs combined with cbind() c
                             assays = list(counts = matrix(1, 2, length(ids), dimnames = list(NULL, ids))))
                         },
                         add_overlap_expectations = function(res, ...) res,
-                        summarise_overlap = function(sbird_sce, ...) sbird_sce)
+                        summarise_overlap = function(sbird_sce, ...) sbird_sce,
+                        mask_overlap_hotspots = function(sbird_sce, ...) sbird_sce)
   s1 <- process.batch(bedpes = c("d1/x-R01-C01.bam.bedpe.gz", "d1/x-R01-C02.bam.bedpe.gz"), n_cpu = 1)
   s2 <- process.batch(bedpes = "d2/y-R03-C03.bam.bedpe.gz", n_cpu = 1, dup_window = 3)
   expect_identical(S4Vectors::metadata(s1)$songbird$cells, c("x-R01-C01", "x-R01-C02"))
@@ -109,4 +112,28 @@ test_that("bams and bedpes must pair up by name (TODO 0.8, review M8)", {
     res <- process.batch(bams = c("d/a.bam", "d/b.bam"), bedpes = paste0("e/", c("a", "b"), suffix), n_cpu = 1)
     expect_length(res, 2)
   }
+})
+
+test_that("the hotspot mask runs only for hg38 500-kb overlap runs with mask_hotspots = TRUE (1.16.0)", {
+  calls <- 0L
+  local_mocked_bindings(process.cell = function(...) list(...),
+                        create_sce = function(res) SingleCellExperiment::SingleCellExperiment(assays = list(counts = matrix(1, 2, length(res)))),
+                        add_overlap_expectations = function(res, ...) res,
+                        summarise_overlap = function(sbird_sce, ...) sbird_sce,
+                        mask_overlap_hotspots = function(sbird_sce, ...) {
+                          calls <<- calls + 1L
+                          S4Vectors::metadata(sbird_sce)$overlap_hotspots <- list(listed = 1L, removed = 1L, masked = TRUE)
+                          sbird_sce
+                        })
+  s <- process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1)
+  expect_equal(calls, 1L)
+  expect_true(S4Vectors::metadata(s)$songbird$mask_hotspots)
+  s <- process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, mask_hotspots = FALSE)
+  expect_equal(calls, 1L)
+  expect_false(S4Vectors::metadata(s)$songbird$mask_hotspots)
+  process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, genome = "hg19")
+  process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, bin.size = 1e6)
+  process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, overlap = FALSE)
+  expect_equal(calls, 1L)
+  expect_error(process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, mask_hotspots = NA), "TRUE or FALSE")
 })

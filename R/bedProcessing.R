@@ -24,6 +24,8 @@
 #' @param expectation 'panel' or 'mask': which expectation gives \code{overlap_ploidy}
 #' @param well_metadata \code{NULL} or per-well metadata from \code{\link{read_well_metadata}} (a data.frame with
 #'   \code{cell_id}), joined into colData by cell ID at the end (\code{\link{add_well_metadata}})
+#' @param mask_hotspots if TRUE (default; GRCh38 500-kb bins only), the bins of \code{\link{overlap_hotspots}} leave
+#'   \code{overlap_bin_set} (see \code{\link{mask_overlap_hotspots}}); their read depth stays. FALSE reproduces 1.15.0.
 #'
 #' @details With \code{overlap = TRUE} the run is read twice. The first pass processes the cells in chunks of
 #'   2 x \code{n_cpu}. Each cell returns, next to its bins, its all-pairs counts and its fragment starts per
@@ -41,7 +43,8 @@
 #'     \item assays \code{overlap_N} (references per bin), \code{overlap_C} (all-pairs overlap count),
 #'       \code{overlap_E_panel} and \code{overlap_E_mask} (expected counts without the factor (k - 1)/k);
 #'     \item rowData \code{overlap_bin_set}: bins used for the overlap ratio (bases >= 90, mappability >= 50,
-#'       and QDNAseq use or mappability >= 80);
+#'       and QDNAseq use or mappability >= 80), without the hotspot bins when \code{mask_hotspots} applies
+#'       (rowData \code{overlap_hotspot}, \code{overlap_bin_set_base});
 #'     \item colData \code{overlap_r_panel}, \code{overlap_r_mask} (sum C / sum E over the autosomal bin set),
 #'       \code{overlap_ploidy} (1/(1 - r), pooled and uncalibrated) and \code{overlap_max_length}.
 #'   }
@@ -55,8 +58,10 @@
 #'   the runs apart. With \code{well_metadata}, its columns are in colData.
 #' @export
 process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, dup_window = 0,
-                          overlap = TRUE, near_start_exclusion = 10, expectation = c('panel', 'mask'), well_metadata = NULL){
+                          overlap = TRUE, near_start_exclusion = 10, expectation = c('panel', 'mask'), well_metadata = NULL,
+                          mask_hotspots = TRUE){
   expectation <- match.arg(expectation)
+  if(!is.logical(mask_hotspots) || length(mask_hotspots) != 1 || is.na(mask_hotspots)) stop('mask_hotspots must be TRUE or FALSE')
   if(!is.null(well_metadata)){
     well_metadata <- check_well_metadata(well_metadata)   # fail before the run, not after it
   }
@@ -115,6 +120,11 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
 
   sbird_sce <- create_sce(res)
   if(overlap){
+    # bins whose overlap rate is wrong in every normal sample (segmental duplications, blacklisted repeats) leave the
+    # overlap fit; their depth stays (overlapHotspots.R, 1.16.0). Only the GRCh38 500-kb layout has a list.
+    if(genome == 'hg38' && bin.size == 500000 && mask_hotspots){
+      sbird_sce <- mask_overlap_hotspots(sbird_sce)
+    }
     sbird_sce <- summarise_overlap(sbird_sce, expectation)
   }
 
@@ -125,6 +135,7 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
                         genome = genome, bin.size = bin.size, min_length = min_length, max_length = max_length,
                         tag_overlap = tag_overlap, dup_window = dup_window, overlap = overlap,
                         near_start_exclusion = near_start_exclusion, expectation = expectation,
+                        mask_hotspots = isTRUE(S4Vectors::metadata(sbird_sce)$overlap_hotspots$masked),
                         n_bedpe = length(bedpes), bedpe_dirs = unique(dirname(as.character(bedpes))),
                         n_bam = length(bams), cells = colnames(sbird_sce))
     S4Vectors::metadata(sbird_sce) <- md
