@@ -19,8 +19,9 @@ cell_qc_score(
 \item{sbird_sce}{songbird object. Uses colData \code{contam_line}, \code{contam_local},
 \code{contam_z_local}, \code{contam_noindex}, \code{contam_z_noindex}, \code{contam_total} and
 \code{contam_n} (chip contamination fit), \code{s_phase} (S-phase scorer), \code{overlap_fragments}
-(\code{overlap_hmm}), and \code{wc_K} (\code{cell_overlap_summary}) or \code{hmm_ploidy} for k. Missing
-columns mean "not assessed".}
+(\code{ploidy_correction}), and for k \code{wc_K} (\code{cell_overlap_summary}) or the ploidy of the cell
+(\code{corr.ploidy} with \code{ploidy_source}, or \code{hmm_ploidy}; see \code{k}). Missing columns mean
+"not assessed".}
 
 \item{line_max}{maximum line exchange share (hopping floor + local exchange) of the well's fragments}
 
@@ -35,9 +36,16 @@ columns mean "not assessed".}
 \item{use_s_phase}{include the S-phase check}
 
 \item{k}{own copy number of each cell for \code{qc_contam_copies}: NULL uses round(\code{wc_K}) where
-\code{wc_K} is finite, NA where it is Inf (above range), and round(\code{hmm_ploidy}) where \code{wc_K} is
-NA or missing; or a number, one value per cell, or the name of a colData column (used as given). A name
-that is not a colData column is an error.}
+\code{wc_K} is finite, NA where it is Inf (above range), and the rounded ploidy of the cell where
+\code{wc_K} is NA or missing. That ploidy is, from 1.15.0, the one that made the copy calls:
+\code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window" (the last is
+written by \code{ploidy_correction(method = "window")} from 1.15.0). An object with colData
+\code{hmm_ploidy} on which the overlap HMM makes the calls, or on which no calling estimate is recorded,
+keeps round(\code{hmm_ploidy}) of every cell, as before; an \code{hmm_ploidy} of a second-opinion run
+(the calls come from "excess" or "window") is not used. An object with \code{corr.ploidy} and neither
+\code{ploidy_source} nor \code{hmm_ploidy} (method "window" before 1.15.0) uses every finite
+\code{corr.ploidy}; 1.14.0 gave NA there. Or a number, one value per cell, or the name of a colData column
+(used as given). A name that is not a colData column is an error.}
 }
 \value{
 the songbird object with colData \code{qc_contam_copies}, \code{qc_flags} (the triggered checks,

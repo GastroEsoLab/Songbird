@@ -12,8 +12,15 @@ ploidy_summary(sbird_sce, by = "cycle_label")
 \item{by}{names of colData columns to group by (e.g. \code{"cycle_label"})}
 }
 \value{
-a data.frame with one row per group
+a data.frame with one row per group: the columns of \code{by}, \code{cells} (all cells of the
+  group), \code{ploidy_cells} (cells with a ploidy), \code{ploidy_median}, \code{ploidy_q10},
+  \code{ploidy_q90} and \code{copy_mean_median}. When the object has colData \code{hmm_ploidy} (the overlap
+  HMM was run), \code{hmm_ploidy_median}, \code{hmm_ploidy_q10} and \code{hmm_ploidy_q90} are given too, as
+  before 1.15.0: they are read from \code{hmm_ploidy} of all cells of the group, whatever their source, and
+  also when the overlap HMM is not the estimate that makes the calls.
 }
 \description{
-Number of cells and median ploidy (HMM, and mean copy call if \code{copyCall} has run) per group.
+Number of cells and median ploidy per group. The ploidy is the one that made the copy calls (1.15.0):
+colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window"; cells
+without a call do not count. The mean copy call is read from the assay \code{copy} (autosomes) if \code{copyCall} has run.
 }

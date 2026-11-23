@@ -40,7 +40,9 @@ test_that("ploidy_correction gives every cell a ploidy, including cells with a N
     SummarizedExperiment::colData(sbird_sce)[["pc_groups"]] <- 1L
     sbird_sce
   })
-  out <- ploidy_correction(sce, min_reads = 5e4)
+  # 1.15.0: the window method is never chosen silently
+  expect_error(ploidy_correction(sce, min_reads = 5e4), "method = \"window\"")
+  out <- ploidy_correction(sce, min_reads = 5e4, method = "window")
   expect_false(anyNA(out$wgd))
   expect_false(anyNA(out$corr.ploidy))
   expect_equal(sum(out$wgd), 10)
@@ -58,14 +60,15 @@ test_that("ploidy_correction(method = 'overlap') passes the 1.9.0 arguments to o
   })
   sce <- SingleCellExperiment::SingleCellExperiment(assays = list(overlap_C = matrix(1, 5, 3)))
   out <- ploidy_correction(sce, max_identified_state = 8, min_identified_share = 0.7, F = 0.1, cells_per_well = 2,
-                           F_window = c(0, 1), F_max = 0.5, F_passes = 4, min_modal_bins = 20, n_cpu = 1)
+                           F_window = c(0, 1), F_max = 0.5, F_passes = 4, min_modal_bins = 20, n_cpu = 1,
+                           method = "overlap")
   expect_equal(got[c("max_identified_state", "min_identified_share", "F", "cells_per_well", "F_window", "F_max",
                      "F_passes", "min_modal_bins")],
                list(max_identified_state = 8, min_identified_share = 0.7, F = 0.1, cells_per_well = 2,
                     F_window = c(0, 1), F_max = 0.5, F_passes = 4, min_modal_bins = 20))
   expect_equal(out$corr.ploidy, c(2.1, 3.2, NA))
   # defaults
-  ploidy_correction(sce, n_cpu = 1)
+  ploidy_correction(sce, n_cpu = 1, method = "overlap")
   expect_equal(got[c("max_identified_state", "min_identified_share", "F", "cells_per_well", "F_window", "F_max",
                      "F_passes", "min_modal_bins")],
                list(max_identified_state = 9, min_identified_share = 0.5, F = 0, cells_per_well = 1,

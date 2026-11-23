@@ -16,7 +16,8 @@ plot_overlap_scatter(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} (and \code{copyCall} for the colours of the
+default estimate)}
 
 \item{file}{path of the PDF to write}
 
@@ -24,7 +25,7 @@ plot_overlap_scatter(
 
 \item{states}{copy numbers of the theoretical lines}
 
-\item{order}{TRUE orders cells by cycle label and HMM ploidy}
+\item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
 \item{expectation}{'panel' (default) or 'mask' expected counts}
 
@@ -41,6 +42,16 @@ line of its copy number; the grey dashed lines are the theoretical relations for
 with the cell's calibration factor \code{overlap_g}.
 }
 \details{
+On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). The dots are then coloured by
+the delivered copy number (assay \code{copy}; grey for a cell without a call), and the subtitle gives the
+ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall} did not
+take the calls of the cell from that estimate, the subtitle names what it used (colData \code{copy_anchor}),
+for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no
+excess term (A): with the default estimate the bins of k copies follow y = g (k - 1 + A)/k x, a little above
+the line of k. When the overlap HMM makes the calls (\code{ploidy_correction(method = "overlap")}) the figure
+is as in 1.14.0 ("HMM ploidy", HMM states). When \code{overlap_hmm} was run after the default estimate, the
+dots show its HMM states, and the subtitle still gives the ploidy of the default estimate.
+
 Four fits are drawn, and the subtitle gives the copies each slope s implies, 1/(1 - s/g):
 \itemize{
   \item black solid: \code{lm(C ~ 0 + E)}, least squares through the origin. It weights bins by E^2, so it

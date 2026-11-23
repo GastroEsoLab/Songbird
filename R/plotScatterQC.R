@@ -36,8 +36,12 @@ pois_irls <- function(X, y, offset = 0, v0 = 0, start, max_iter = 100, tol = 1e-
 #'
 #' Per-bin observed and expected counts of one cell for \code{plot_overlap_scatter} and
 #' \code{plot_adjacency_scatter}, over the HMM bins (autosomal \code{overlap_bin_set}), and four line fits.
+#' The state of a bin is read from the assay \code{hmm_cn} when the object has it. Without it (the default
+#' object of 1.15.0) the state is the delivered copy number, assay \code{copy}; it is NA for a cell without a
+#' call. The state only colours the dots; the fits do not use it.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")}
+#' @param sbird_sce songbird object after \code{ploidy_correction} (and \code{copyCall} for the colours of the
+#'   default estimate)
 #' @param j cell (column index)
 #' @param type "overlap" (x = E, y = C) or "adjacency" (x = mu' N(N-1)/L, y = D_sig - 3/26 D_bg)
 #' @param mu adjacency constant mu' (needed for "adjacency")
@@ -45,7 +49,7 @@ pois_irls <- function(X, y, offset = 0, v0 = 0, start, max_iter = 100, tol = 1e-
 #'
 #' @return a list:
 #'   \itemize{
-#'     \item \code{data}: data.frame with x, y, the HMM state of each bin and v0, the variance of y beyond the
+#'     \item \code{data}: data.frame with x, y, the state of each bin (see above) and v0, the variance of y beyond the
 #'       Poisson variance of its mean (adjacency: the background, 3/26 D_bg (1 + 3/26); overlaps: 0);
 #'     \item \code{slope}: slope of \code{lm(y ~ 0 + x)}, least squares through the origin, sum(xy) / sum(x^2);
 #'     \item \code{ratio}: sum(y) / sum(x) (for overlaps, the cell's pooled ratio over these bins);
@@ -60,7 +64,7 @@ scatter_data <- function(sbird_sce, j, type = c('overlap', 'adjacency'), mu = NA
   an <- SummarizedExperiment::assayNames(sbird_sce)
   col <- function(a) if(a %in% an) SummarizedExperiment::assay(sbird_sce, a)[idx, j] else rep(NA_real_, length(idx))
   E <- col(paste0('overlap_E_', expectation))
-  state <- col('hmm_cn')
+  state <- col(state_assay(sbird_sce))
   ok <- is.finite(E) & E > 0
   if(type == 'overlap'){
     x <- E; y <- col('overlap_C'); v0 <- rep(0, length(x))
@@ -91,6 +95,9 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
   pick <- scatter_order(sbird_sce, cells, order)
   val <- function(v, j, default = NA) if(!is.null(cd[[v]])) cd[[v]][j] else default
   pal <- scatter_palette()
+  # 1.15.0: the ploidy that made the calls, and what the colours show (HMM state, or the delivered copy number)
+  pp <- plot_ploidy(sbird_sce)
+  state_lab <- if(state_assay(sbird_sce) == 'hmm_cn') 'HMM state' else 'copy number\n(call)'
   # the four fits: least squares (black) and Poisson (green), through the origin (solid) and free (dot-dash)
   fit_names <- c('lm through (0, 0)', 'Poisson through (0, 0)', 'free lm', 'free Poisson')
   fit_lty <- stats::setNames(c('solid', 'solid', 'dotdash', 'dotdash'), fit_names)
@@ -129,10 +136,10 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
     fits <- fits[is.finite(fits$intercept) & is.finite(fits$slope), ]
     sub <- sprintf(paste0('through (0, 0): lm slope %.4f = %.2f copies; Poisson slope %.4f = %.2f copies\n',
                           'free: lm y = %.3g + %.4f x (%.2f copies); Poisson y = %.3g + %.4f x (%.2f copies)\n',
-                          'HMM ploidy %.2f (%s); cycle %s; %s; %d bins%s'),
+                          '%s; cycle %s; %s; %d bins%s'),
                    sd$slope, copies(sd$slope), sd$pois0, copies(sd$pois0),
                    sd$free[1], sd$free[2], copies(sd$free[2]), sd$pois_free[1], sd$pois_free[2], copies(sd$pois_free[2]),
-                   val('hmm_ploidy', j), val('ploidy_source', j), val('cycle_label', j),
+                   ploidy_text(sbird_sce, pp, j), val('cycle_label', j),
                    if(type == 'overlap') sprintf('g = %.3f', g) else sprintf('mu\' = %.1f', mu),
                    nrow(d), qc_failed_text(cd, j))
     xlab <- if(type == 'overlap') 'expected overlapping pairs E (all other fragments on other copies)' else
@@ -145,7 +152,7 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
       ggplot2::geom_text(data = lines, ggplot2::aes(x = lx, y = ly, label = paste0('k=', k)), hjust = -0.1,
                          vjust = 0, size = 2.6, colour = 'grey30') +
       ggplot2::geom_point(ggplot2::aes(colour = state), size = 0.6, alpha = 0.65) +
-      ggplot2::scale_colour_manual('HMM state', values = pal, drop = TRUE, na.value = 'grey70') +
+      ggplot2::scale_colour_manual(state_lab, values = pal, drop = TRUE, na.value = 'grey70') +
       ggplot2::labs(x = xlab, y = ylab, title = title, subtitle = sub, caption = theory) +
       ggplot2::coord_cartesian(xlim = c(0, xmax * 1.1), ylim = c(if(nrow(d)) min(0, stats::quantile(d$y, 0.005, na.rm = TRUE)) else 0, ymax * 1.03)) +
       ggplot2::theme_bw(base_size = 9) +
@@ -170,6 +177,16 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
 #' line of its copy number; the grey dashed lines are the theoretical relations for 1-8 copies, y = g (k - 1)/k x,
 #' with the cell's calibration factor \code{overlap_g}.
 #'
+#' On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). The dots are then coloured by
+#' the delivered copy number (assay \code{copy}; grey for a cell without a call), and the subtitle gives the
+#' ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall} did not
+#' take the calls of the cell from that estimate, the subtitle names what it used (colData \code{copy_anchor}),
+#' for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no
+#' excess term (A): with the default estimate the bins of k copies follow y = g (k - 1 + A)/k x, a little above
+#' the line of k. When the overlap HMM makes the calls (\code{ploidy_correction(method = "overlap")}) the figure
+#' is as in 1.14.0 ("HMM ploidy", HMM states). When \code{overlap_hmm} was run after the default estimate, the
+#' dots show its HMM states, and the subtitle still gives the ploidy of the default estimate.
+#'
 #' Four fits are drawn, and the subtitle gives the copies each slope s implies, 1/(1 - s/g):
 #' \itemize{
 #'   \item black solid: \code{lm(C ~ 0 + E)}, least squares through the origin. It weights bins by E^2, so it
@@ -190,11 +207,12 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
 #' are labelled where they leave. The (k - 1)/k lines crowd together above 5 copies: that is where overlaps lose
 #' resolution.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")}
+#' @param sbird_sce songbird object after \code{ploidy_correction} (and \code{copyCall} for the colours of the
+#'   default estimate)
 #' @param file path of the PDF to write
 #' @param cells cells to plot (logical, indices or column names); NULL = all
 #' @param states copy numbers of the theoretical lines
-#' @param order TRUE orders cells by cycle label and HMM ploidy
+#' @param order TRUE orders cells by cycle label and by the ploidy that made the calls
 #' @param expectation 'panel' (default) or 'mask' expected counts
 #' @param width,height page size in inches
 #'
@@ -211,7 +229,8 @@ plot_overlap_scatter <- function(sbird_sce, file, cells = NULL, states = 1:8, or
 #' expected count of same-molecule neighbours if the bin had one copy, mu' N(N-1)/L with the run's mu' from
 #' \code{adjacency_qc}, and y = the observed neighbours above background, D_sig - 3/26 D_bg (\code{count_adjacency}).
 #' Neighbours come from the same copy, so the expected count falls as 1/k: the grey dashed lines are y = x/k for
-#' 1-8 copies. Dots are coloured by the bin's HMM state.
+#' 1-8 copies. Dots are coloured by the bin's HMM state, or by the delivered copy number (assay \code{copy}) when
+#' the object has no assay \code{hmm_cn} (see \code{plot_overlap_scatter}).
 #'
 #' The same four fits as in \code{plot_overlap_scatter} are drawn (black: least squares; green: identity-link
 #' Poisson; solid: through the origin; dot-dash: free), and the subtitle gives the copies each slope implies
@@ -222,8 +241,7 @@ plot_overlap_scatter <- function(sbird_sce, file, cells = NULL, states = 1:8, or
 #' may be off by a few percent.
 #'
 #' @inheritParams plot_overlap_scatter
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{adjacency_qc}
-#'   (or \code{overlap_qc})
+#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})
 #'
 #' @return \code{file}, invisibly
 #' @export

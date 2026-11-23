@@ -15,12 +15,16 @@ overlap_qc(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} (any method with overlap counts) and
+\code{copyCall}. Read: assays \code{reads}, \code{segmented} and, when present, \code{hmm_cn}; colData
+\code{ploidy_source}, \code{hmm_source}, \code{copy_anchor}, \code{hmm_max_identified_state}; metadata
+\code{ploidy_method}; rowData \code{chr},
+\code{overlap_bin_set}, \code{overlap_use}}
 
 \item{group}{NULL (all cells) or the name of a colData column defining groups with a shared karyotype
 (e.g. sample or clone)}
 
-\item{top_state}{the HMM's top state}
+\item{top_state}{the HMM's top state (used only with the assay \code{hmm_cn})}
 
 \item{karyotype_max, missing_max, depth_hmm_max}{thresholds (see above)}
 
@@ -32,7 +36,20 @@ the songbird object with the flags and the underlying values (\code{qc_top_state
   the \code{adjacency_qc} columns) in colData
 }
 \description{
-Per-cell QC flags for the overlap-based ploidy and the anchored copy calls:
+Per-cell QC flags for the ploidy estimate and the copy calls. Three flags describe the run of the overlap
+HMM (\code{qc_top_state}, \code{qc_depth_vs_hmm}, \code{qc_above_range}); they need the assay \code{hmm_cn}
+(\code{ploidy_correction(method = "overlap")} or \code{overlap_hmm}). On an object of the default pipeline
+(1.15.0, \code{ploidy_correction(method = "excess")}, no \code{hmm_cn}) these three flags and their values
+are NA (not assessed); the other flags are made as before.
+}
+\details{
+\strong{Which estimate makes the calls (1.15.0).} It is the one that \code{ploidy_correction} ran last
+(\code{metadata(sbird_sce)$ploidy_method}; read from the values of \code{ploidy_source} on an object without
+the record). \code{ploidy_source} is the source of that estimate. The source of a cell in the run of the
+overlap HMM is colData \code{hmm_source} (written by every run of \code{overlap_hmm}); on an object without
+that column it is \code{ploidy_source} when the overlap HMM makes the calls. The three HMM flags always
+describe the HMM run. When another estimate makes the calls ("excess" or "window") they are a second opinion:
+they are written, but they do not change \code{qc_pass}.
 \itemize{
   \item \code{qc_top_state}: more than half of the HMM bins are in the top state, so the cell probably has more
     copies than the HMM allows (e.g. a doublet of high-ploidy cells);
@@ -42,19 +59,26 @@ Per-cell QC flags for the overlap-based ploidy and the anchored copy calls:
     chromosome: probably a dying cell, a partial nucleus or a mis-segregation product);
   \item \code{qc_depth_vs_hmm}: read depth and HMM states disagree, i.e. the bin-weighted mean of
     |depth / state - 1| over HMM segments of at least 5 bins exceeds \code{depth_hmm_max};
-  \item \code{qc_shallow}: the ploidy did not come from the HMM (too few fragments);
-  \item \code{qc_above_range}: the cell's \code{ploidy_source} is "above_range" (before 1.8.0 such cells were
-    flagged as shallow). It follows \code{overlap_hmm}, so from 1.9.0 it fires for r/g >= 1 (more DNA than the
+  \item \code{qc_shallow}: the cell has no estimate that makes copy calls. When the calls come from the
+    default estimate: \code{ploidy_source} is "too_shallow" or "no_estimate". With method "window": the cell
+    has no \code{corr.ploidy}. Otherwise, as before 1.15.0: the ploidy did not come from the HMM
+    (\code{ploidy_source} is not "hmm" or "above_range"; too few fragments);
+  \item \code{qc_above_range}: the cell's source in the run of the overlap HMM (see above) is "above_range"
+    (before 1.8.0 such cells were flagged as shallow). It follows \code{overlap_hmm}, so from 1.9.0 it fires for r/g >= 1 (more DNA than the
     overlap model can read), for an HMM cell with less than \code{min_identified_share} of its bins identified
     (at most \code{max_identified_state}), and for a pooled-ratio cell whose DNA content K - N F exceeds
     \code{max_identified_state};
   \item \code{qc_adjacency} (if the adjacency assays exist and \code{adjacency = TRUE}): the cell is off the
     overlap / same-molecule-neighbour line (\code{adjacency_qc}); NA where that line does not hold.
 }
-\code{qc_pass} is TRUE when no flag is set (NA counts as not set). Relative depth is the chromosome's median
+\code{qc_pass} is TRUE when no flag that judges the calls is set (NA counts as not set) and the cell has a
+copy call. The three HMM flags count only when the overlap HMM makes the calls. From 1.15.0 a cell without a
+copy call does not pass: colData \code{copy_anchor} is "none" (after \code{copyCall}); before \code{copyCall}
+such a cell is found by \code{qc_shallow}. Relative depth is the chromosome's median
 corrected read depth divided by the cell's genome-wide median (autosomal QDNAseq \code{use} bins).
-}
-\details{
+\code{qc_karyotype} and \code{qc_missing_chromosome} read the assay \code{reads} only, so they do not depend
+on the estimate. The function changes no ploidy and no copy call.
+
 The value \code{qc_unidentified_frac} (1.9.0, no flag of its own) is the share of the cell's HMM bins called
 above colData \code{hmm_max_identified_state}: the bins whose copy number comes from read depth only. It is NA
 for objects without that column (from Songbird 1.8.0 or earlier).

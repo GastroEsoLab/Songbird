@@ -141,7 +141,7 @@ test_that("ploidy_correction(method = 'overlap') gives a per-cell ploidy, with f
     list(cn = rep(2, 600), E = rep(20, 600), n_per_bin = 300, seed = 13),                      # 177,000 fragments
     list(cn = rep(2, 600), E = rep(2, 600), n_per_bin = 50, seed = 14))                        # 29,500 fragments
   # no segmented assay here: hmm_ploidy is the mean state over the identified bins (all bins: no state above 9)
-  expect_message(sce <- ploidy_correction(overlap_sce(cells), n_cpu = 1), "no segmented assay")
+  expect_message(sce <- ploidy_correction(overlap_sce(cells), n_cpu = 1, method = "overlap"), "no segmented assay")
   expect_equal(sce$ploidy_source, c("hmm", "hmm", "pooled_ratio", "too_shallow"))
   expect_identical(sce$hmm_ploidy, sce$hmm_ploidy_raw)
   expect_equal(sce$hmm_unidentified_frac, rep(0, 4))
@@ -154,11 +154,13 @@ test_that("ploidy_correction(method = 'overlap') gives a per-cell ploidy, with f
   expect_true(all(is.na(SummarizedExperiment::assay(sce, "hmm_cn")[591:600, ])))
   expect_null(sce$pc_groups)
   # lower thresholds let the shallower cells use the HMM and the pooled ratio
-  low <- suppressMessages(ploidy_correction(overlap_sce(cells), n_cpu = 1, min_fragments = 1e5, min_fragments_pooled = 2e4))
+  low <- suppressMessages(ploidy_correction(overlap_sce(cells), n_cpu = 1, method = "overlap", min_fragments = 1e5,
+                                            min_fragments_pooled = 2e4))
   expect_equal(low$ploidy_source[3:4], c("hmm", "pooled_ratio"))
   # the pooled ratio is divided by g
   r <- 1 - 1 / sce$pooled_ploidy[3]
-  expect_equal(suppressMessages(ploidy_correction(overlap_sce(cells), n_cpu = 1, g = 0.98))$pooled_ploidy[3], 1 / (1 - r / 0.98))
+  expect_equal(suppressMessages(ploidy_correction(overlap_sce(cells), n_cpu = 1, g = 0.98,
+                                                  method = "overlap"))$pooled_ploidy[3], 1 / (1 - r / 0.98))
 })
 
 test_that("fitMeans with cn_anchor takes its scale from the anchor", {
@@ -181,7 +183,21 @@ test_that("copyCall anchors only cells whose ploidy came from the HMM", {
   sce$ploidy_source <- c("hmm", "pooled_ratio")
   # no hmm_max_identified_state (as from 1.8.0): all HMM bins set the scale
   expect_message(out <- copyCall(sce, n_cpu = 1), "hmm_max_identified_state is missing")
-  expect_equal(out$copy_anchor, c("hmm", "peak"))
+  # 1.15.0: a cell without an HMM ploidy gets no call; the search over modal states runs only on request
+  expect_equal(out$copy_anchor, c("hmm", "none"))
   expect_equal(SummarizedExperiment::assay(out, "copy")[, 1], cn)
+  expect_true(all(is.na(SummarizedExperiment::assay(out, "copy")[, 2])))
+  old <- suppressMessages(copyCall(sce, n_cpu = 1, fallback = "peak"))        # the behaviour of 1.14.0
+  expect_equal(old$copy_anchor, c("hmm", "peak"))
+  expect_equal(SummarizedExperiment::assay(old, "copy")[, 2], cn)
   expect_equal(copyCall(sce, n_cpu = 1, anchor = "peak")$copy_anchor, c("peak", "peak"))
+  # an HMM cell with fewer than 10 bins to set the scale is not sent into the search under the label "hmm"
+  few <- sce; a <- SummarizedExperiment::assay(few, "hmm_cn"); a[6:1000, 1] <- NA
+  SummarizedExperiment::assay(few, "hmm_cn") <- a
+  expect_equal(suppressMessages(copyCall(few, n_cpu = 1))$copy_anchor, c("none", "none"))
+  expect_equal(suppressMessages(copyCall(few, n_cpu = 1, fallback = "peak"))$copy_anchor, c("peak", "peak"))
+  # no estimate on the object: an error that names the choice, not a silent search
+  bare <- SingleCellExperiment::SingleCellExperiment(assays = list(segmented = seg, reads = reads))
+  expect_error(copyCall(bare, n_cpu = 1), "anchor = \"peak\"")
+  expect_equal(copyCall(bare, n_cpu = 1, anchor = "peak")$copy_anchor, c("peak", "peak"))
 })

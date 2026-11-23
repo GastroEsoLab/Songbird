@@ -15,5 +15,10 @@ plot_cn_profile(prof, title, subtitle = NULL)
 a ggplot object
 }
 \description{
-plot_cn_profile
+Draws one cell of \code{plot_cn_qc}. With \code{prof$state_source} "hmm" (the object has the assay
+\code{hmm_cn}) the figure shows the HMM state and the overlap copy number per HMM segment, as in 1.14.0.
+With "copy" there is no HMM line, and the segments are those of the copy call. The legend names the copy call
+"copy call (read depth)" when it was anchored on the HMM states (\code{prof$copy_source} "hmm", as in 1.14.0),
+and "copy call" otherwise, for example on an object with both estimates whose calls are those of the default
+estimate.
 }

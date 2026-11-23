@@ -315,6 +315,10 @@ few_ids <- function(ids, n = 10){
 #'     \item \code{hmm_rpcn} (reads per copy of the identified bins), \code{hmm_unidentified_frac} (share of HMM
 #'       bins above \code{max_identified_state}), \code{hmm_identified_bins} and \code{hmm_max_identified_state}
 #'       (the setting);
+#'     \item \code{hmm_source} (1.15.0): the source of this run per cell, the same values as
+#'       \code{ploidy_source}. \code{ploidy_source} itself is written only when the overlap HMM is the estimate
+#'       that makes the copy calls; after \code{ploidy_correction(method = "excess")} or \code{"window"} it and
+#'       \code{corr.ploidy} are left as they are (a message says so), and this run is a second opinion;
 #'     \item \code{hmm_frac_modal}, \code{hmm_bins}, \code{overlap_fragments} (fragments in the HMM bins);
 #'     \item \code{pooled_ploidy}: K - N F with K = 1/(1 - r/g) over the HMM's bins, near-empty bins left out (K with
 #'       F = 0); Inf when r/g >= 1;
@@ -548,7 +552,17 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   sbird_sce$hmm_bins <- pick('n_bins')
   sbird_sce$overlap_fragments <- frags
   sbird_sce$pooled_ploidy <- pooled
-  sbird_sce$ploidy_source <- src
+  # 1.15.0: the source of this HMM run is always in hmm_source. ploidy_source says which estimate makes the copy
+  # calls; when that is another estimate (ploidy_correction(method = "excess") or "window" ran on the object),
+  # this run is a second opinion and leaves ploidy_source and corr.ploidy as they are.
+  sbird_sce$hmm_source <- src
+  if(ploidy_method(sbird_sce) %in% c('excess', 'window')){
+    message('overlap_hmm: the copy calls of this object come from ploidy_correction(method = "',
+            ploidy_method(sbird_sce), '"); ploidy_source and corr.ploidy are not changed (the source of this run ',
+            'is in hmm_source). ploidy_correction(method = "overlap") makes the overlap HMM the calling estimate.')
+  }else{
+    sbird_sce$ploidy_source <- src
+  }
   sbird_sce$overlap_g <- g_cell
   if(F_by_cell){
     # the per-cell F of the final pass (as cell_offset_F on the final hmm_cn), the passes per cell and whether

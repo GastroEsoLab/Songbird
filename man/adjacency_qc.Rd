@@ -45,6 +45,9 @@ Checks each cell against the line that links two independent signals (2026-11 re
 }
 So every cell, whatever its copy-number profile, should lie on X = g - (g / mu') * Y. Per group, the line is
 fitted by least squares and refitted without residuals above 3 MAD; mu' reflects Tn5 cut spacing and capture.
+The line is fitted on the cells whose ploidy made copy calls (\code{ploidy_source} "hmm", or from 1.15.0
+"excess" or "window"; all cells when the column is absent); every cell with X and Y gets a z. The source of
+a second run of the overlap HMM (\code{hmm_source}) is not read.
 Cells with |z| > \code{max_z} (residual / (1.4826 MAD)) are flagged. Flags are only set when the line holds
 (R^2 >= \code{min_r2}, negative slope); otherwise they are NA and a warning is given. In run 139566A the line
 held in all three samples (R^2 0.93-0.95, HEK included). The intercept is NOT a substitute for

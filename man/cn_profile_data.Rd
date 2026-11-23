@@ -15,7 +15,7 @@ cn_profile_data(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall}}
 
 \item{j}{cell (column index)}
 
@@ -30,9 +30,26 @@ cn_profile_data(
 \item{expectation}{'panel' or 'mask' expected counts}
 }
 \value{
-a list: \code{bins} (data.table with x, chr, depth_cn, copy, hmm, overlap_roll, adjacency_roll) and
-  \code{segments} (HMM segments with their continuous overlap copy number), and \code{rpcn}
+a list: \code{bins} (data.table with x, chr, depth_cn, copy, hmm, overlap_roll, adjacency_roll),
+  \code{segments} (segments with their state and their continuous overlap copy number), \code{rpcn},
+  \code{state_source} ("hmm" or "copy": what the segments are runs of) and \code{copy_source} ("hmm" when the
+  copy call of the cell was anchored on the HMM states, else "copy"; it sets the legend label of the call)
 }
 \description{
 Per-bin copy-number estimates of one cell on the autosomes, in genome order, for \code{plot_cn_qc}.
+}
+\details{
+Reads the assays \code{reads}, \code{segmented}, \code{copy}, the overlap counts and, when present,
+\code{hmm_cn}. Read depth is put on the scale that made the calls of the cell (colData \code{copy_anchor},
+written by \code{copyCall}):
+\itemize{
+  \item "excess": colData \code{scale_rpcn};
+  \item "hmm", or an object without \code{copy_anchor} (1.14.0 and earlier): the median of segmented / hmm_cn,
+    or of segmented / copy when there are fewer than 10 usable HMM bins;
+  \item "peak": the median of segmented / copy;
+  \item "none" (a cell without a call): no scale. \code{depth_cn} is NA, also when the object holds HMM states
+    for the cell.
+}
+The segments are the runs of the HMM states when the object has the assay \code{hmm_cn}. Without it they are
+the runs of the delivered copy number (assay \code{copy}); a cell without a call then has no segments.
 }

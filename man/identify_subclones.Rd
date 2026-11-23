@@ -40,5 +40,9 @@ matrix); kept so that existing calls still work. Its old default, \code{inv_manh
 A SingleCellExperiment object with clonal membership
 }
 \description{
-Identify Subclones using breakpoint identification and leiden clustering. Clusters with fewer than min_size cells are marked as noisy and put in cluster 0.
+Reads the assay \code{assay} (default \code{copy}, the delivered copy numbers) and the assay \code{counts}.
+A cell without any value in the assay is left out of the clustering, with a message, and gets NA in
+\code{column_name} and an NA row in the stored changepoint matrix. In the default pipeline of 1.15.0 these are
+the cells without a call (their \code{copy} column is NA). Before 1.15.0 such cells were clustered as cells
+without any change of copy number. \code{k} cannot be larger than the number of cells that are clustered.
 }

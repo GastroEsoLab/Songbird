@@ -13,13 +13,13 @@ cell_cycle_label(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction}}
 
 \item{group}{NULL (all cells together) or the name of a colData column (e.g. sample or clone)}
 
 \item{breaks}{ratio boundaries between G1, S, G2 and >G2}
 
-\item{bw}{bandwidth of the density of log2 HMM ploidies}
+\item{bw}{bandwidth of the density of the log2 ploidies}
 
 \item{min_rel_height}{minimum height of the G1 peak relative to the highest peak}
 }
@@ -27,11 +27,18 @@ cell_cycle_label(
 the songbird object with colData \code{cycle_base}, \code{cycle_ratio} and \code{cycle_label}
 }
 \description{
-Labels each cell by its HMM ploidy relative to the G1 ploidy of its group. The G1 ploidy (\code{cycle_base})
-is the lowest clear peak of the group's HMM ploidies: a peak of their density on the log2 scale (bandwidth
-\code{bw}) at least \code{min_rel_height} times the highest peak, refined as the median of the cells within
-15\% of it. Single odd cells below the G1 population therefore do not set the base. ratio = HMM ploidy / base,
-labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). Cells without an HMM ploidy get NA.
+Labels each cell by its ploidy relative to the G1 ploidy of its group. The ploidy of a cell is the ploidy
+that made its copy calls (1.15.0): colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is
+"excess" (the default estimate, \code{cell_excess_A}), "hmm" (the overlap HMM) or "window"
+(\code{ploidy_correction(method = "window")}). \code{ploidy_source} is the source of the estimate that makes
+the calls; an overlap HMM that was run as a second opinion (colData \code{hmm_source}, \code{hmm_ploidy}) is
+not read. Before 1.15.0 the function
+read \code{hmm_ploidy}; for an object of the overlap HMM the two are the same number. The G1 ploidy
+(\code{cycle_base}) is the lowest clear peak of the ploidies of the group: a peak of their density on the log2
+scale (bandwidth \code{bw}) at least \code{min_rel_height} times the highest peak, refined as the median of
+the cells within 15\% of it. Single odd cells below the G1 population therefore do not set the base.
+ratio = ploidy / base, labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). Cells without
+such a ploidy (for example \code{ploidy_source} "too_shallow" or "no_estimate") get NA.
 In a sample of two-cell wells the labels are relative to the lowest group (e.g. "G2" = twice the 2 + 2
-wells). A cell after whole-genome doubling reads as "G2".
+wells). A cell after whole-genome doubling reads as "G2". The labels change no copy call.
 }

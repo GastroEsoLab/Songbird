@@ -514,3 +514,40 @@ test_that("bin_rt_track smooths within chromosomes and residualises on GC and ma
   expect_gt(stats::cor(out, bins$rt), 0.7)
   expect_gt(stats::cor(raw, bins$gc), 0.5)
 })
+
+# ---- 1.15.0: the K-like value falls back to the ploidy that made the calls
+
+test_that("sphase_k_like: wc_K, then the ploidy that made the calls, then the pooled ratio (1.15.0)", {
+  sce <- default_sce()
+  C <- SummarizedExperiment::assay(sce, "overlap_C"); E <- SummarizedExperiment::assay(sce, "overlap_E_panel")
+  okn <- matrix(TRUE, nrow(C), ncol(C))
+  k1 <- sphase_k_like(sce, 1:5, okn, C, E)
+  expect_equal(k1$source, "corr.ploidy")
+  expect_equal(k1$k, sce$corr.ploidy)                         # NA for the cell without a call
+  # wc_K stays first
+  w <- sce; w$wc_K <- c(2.2, 4.1, 2.2, 3.1, NA)
+  expect_equal(sphase_k_like(w, 1:5, okn, C, E)$source, "wc_K")
+  # both estimates on the object: the calls, not hmm_ploidy
+  b <- sce; b$hmm_ploidy <- 7
+  kb <- sphase_k_like(b, 1:5, okn, C, E)
+  expect_equal(kb$source, "corr.ploidy"); expect_equal(kb$k, sce$corr.ploidy)
+  # an object of the overlap HMM alone keeps hmm_ploidy of every cell, as in 1.14.0
+  # (the record of the calling estimate is set too: the object is derived from one of the default pipeline)
+  o <- sce; o$hmm_ploidy <- c(2, 4, 2, 3, 9.5); o$ploidy_source <- c("hmm", "hmm", "hmm", "pooled_ratio", "above_range")
+  S4Vectors::metadata(o)$ploidy_method <- "overlap"
+  ko <- sphase_k_like(o, 1:5, okn, C, E)
+  expect_equal(ko$source, "hmm_ploidy"); expect_equal(ko$k, o$hmm_ploidy)
+  # review of 1.15.0: the same columns with the default estimate recorded as the calling one: the calls
+  S4Vectors::metadata(o)$ploidy_method <- "excess"
+  expect_equal(sphase_k_like(o, 1:5, okn, C, E)$source, "corr.ploidy")
+  # method "window" (ploidy_source "window"): corr.ploidy; and an object of method "window" before 1.15.0
+  # (corr.ploidy, no ploidy_source, no hmm_ploidy): every finite corr.ploidy (Q4)
+  w <- sce; w$ploidy_source <- "window"; S4Vectors::metadata(w)$ploidy_method <- "window"
+  kw <- sphase_k_like(w, 1:5, okn, C, E)
+  expect_equal(kw$source, "corr.ploidy"); expect_equal(kw$k, sce$corr.ploidy)
+  lg <- sce; lg$ploidy_source <- NULL; S4Vectors::metadata(lg)$ploidy_method <- NULL
+  kl <- sphase_k_like(lg, 1:5, okn, C, E)
+  expect_equal(kl$source, "corr.ploidy"); expect_equal(kl$k, sce$corr.ploidy)
+  # no cell with a call among the scored cells: the pooled ratio
+  expect_equal(sphase_k_like(sce, 5, okn, C, E)$source, "pooled_ratio")
+})

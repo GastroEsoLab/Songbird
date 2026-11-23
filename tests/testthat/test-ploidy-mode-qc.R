@@ -168,3 +168,61 @@ test_that("a mode needs exactly min_share of the cells; the covered share is rep
   expect_lt(S4Vectors::metadata(n)$ploidy_mode_qc$covered$all, 0.5)
   expect_true(is.na(S4Vectors::metadata(ploidy_mode_qc(pm_sce(rep(c(2, 4.6), c(40, 2))), doubled = FALSE))$ploidy_mode_qc$covered$all))
 })
+
+# ---- 1.15.0: the default is the ploidy that made the calls
+
+test_that("ploidy = NULL reads the ploidy that made the calls (1.15.0)", {
+  expect_null(formals(ploidy_mode_qc)$ploidy)
+  # an object of the default pipeline: corr.ploidy of the cells with source "excess"; no hmm_ploidy column
+  x <- c(g1, g2, 3, 3, 3)
+  new <- pm_sce(x, corr.ploidy = x, scale_ploidy = x,
+                ploidy_source = c(rep("excess", 191), "no_estimate", "too_shallow"))
+  new$hmm_ploidy <- NULL
+  out <- ploidy_mode_qc(new)
+  expect_false(any(out$qc_off_mode[1:190]))
+  expect_true(out$qc_off_mode[191])
+  expect_true(all(is.na(out$qc_off_mode[192:193])))           # no call: not assessed
+  expect_equal(S4Vectors::metadata(out)$ploidy_mode_qc$ploidy, "call_ploidy")
+  expect_equal(S4Vectors::metadata(out)$ploidy_mode_qc$modes$all, c(2, 4), tolerance = 0.02)
+  expect_identical(out$corr.ploidy, new$corr.ploidy)
+  # both estimates on one object: the default follows the calls (corr.ploidy), not hmm_ploidy
+  both <- pm_sce(rep(2, 193), corr.ploidy = x, ploidy_source = rep("excess", 193),
+                 hmm_source = c(rep("hmm", 192), "pooled_ratio"))
+  expect_true(ploidy_mode_qc(both)$qc_off_mode[191])
+  # ... and an explicit hmm_ploidy is filtered with the source column of the HMM run
+  both$hmm_ploidy <- x
+  h <- ploidy_mode_qc(both, ploidy = "hmm_ploidy")
+  expect_equal(h$qc_off_mode[191:193], c(TRUE, TRUE, NA))
+  expect_equal(S4Vectors::metadata(h)$ploidy_mode_qc$ploidy, "hmm_ploidy")
+  # review of 1.15.0 (Q5): the source of the HMM run is hmm_src(). With the HMM as the calling estimate and no
+  # hmm_source column it is ploidy_source ...
+  hc <- pm_sce(x, ploidy_source = c(rep("hmm", 191), "pooled_ratio", "above_range"))
+  expect_equal(ploidy_mode_qc(hc, ploidy = "hmm_ploidy")$qc_off_mode[191:193], c(TRUE, NA, NA))
+  # ... hmm_source wins over ploidy_source when both are there (the HMM is the second opinion) ...
+  hs <- pm_sce(x, corr.ploidy = x, ploidy_source = c(rep("excess", 192), "too_shallow"),
+               hmm_source = c(rep("hmm", 191), "above_range", "hmm"))
+  expect_equal(ploidy_mode_qc(hs, ploidy = "hmm_ploidy")$qc_off_mode[191:193], c(TRUE, NA, TRUE))
+  expect_equal(ploidy_mode_qc(hs)$qc_off_mode[191:193], c(TRUE, TRUE, NA))     # the default: the calls
+  # ... and the source of another calling estimate is not read as the source of the HMM
+  he <- pm_sce(x, corr.ploidy = x, ploidy_source = c(rep("excess", 192), "too_shallow"))
+  expect_equal(ploidy_mode_qc(he, ploidy = "hmm_ploidy")$qc_off_mode[191:193], c(TRUE, TRUE, TRUE))
+  # method "window": the default counts its cells
+  wn <- pm_sce(x, corr.ploidy = x, ploidy_source = rep("window", 193)); wn$hmm_ploidy <- NULL
+  expect_equal(ploidy_mode_qc(wn)$qc_off_mode[191:193], c(TRUE, TRUE, TRUE))
+  # an object of the overlap HMM: the default gives what ploidy = "hmm_ploidy" gives
+  src <- c(rep("hmm", 190), "pooled_ratio", "hmm", "above_range")
+  old <- pm_sce(x, ploidy_source = src); old$corr.ploidy <- ifelse(src == "hmm", x, NA)
+  expect_identical(ploidy_mode_qc(old)$qc_off_mode, ploidy_mode_qc(old, ploidy = "hmm_ploidy")$qc_off_mode)
+  # no ploidy on the object at all: a clear error
+  none <- pm_sce(x); none$hmm_ploidy <- NULL
+  expect_error(ploidy_mode_qc(none), "no ploidy")
+})
+
+test_that("ploidy_mode_qc runs on the synthetic object of the default pipeline (1.15.0)", {
+  sce <- default_sce()
+  out <- ploidy_mode_qc(sce, min_cells = 2)
+  expect_equal(out$qc_off_mode, c(FALSE, FALSE, FALSE, TRUE, NA))   # 2, 3.7 (double), 2, 2.8 (between), no call
+  expect_equal(S4Vectors::metadata(out)$ploidy_mode_qc$expected$all, sce$corr.ploidy[1] * c(1, 2))
+  expect_identical(out$corr.ploidy, sce$corr.ploidy)
+  expect_identical(SummarizedExperiment::assay(out, "copy"), SummarizedExperiment::assay(sce, "copy"))
+})

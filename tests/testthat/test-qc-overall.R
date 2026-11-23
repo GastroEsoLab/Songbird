@@ -19,9 +19,10 @@ qo_cd <- function(n) {
              stringsAsFactors = FALSE)
 }
 
-QO_FAIL <- c("contam_local", "contam_noindex", "above_range", "hmm_top_state", "missing_chromosome", "F_unreliable")
+QO_FAIL <- c("contam_local", "contam_noindex", "above_range", "hmm_top_state", "missing_chromosome", "F_unreliable",
+             "no_call")
 QO_WARN <- c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm", "adjacency", "scale_disagreement",
-             "off_mode")
+             "off_mode", "scale_status")
 QO_OVERLAP <- c("qc_top_state", "qc_karyotype", "qc_missing_chromosome", "qc_depth_vs_hmm", "qc_shallow",
                 "qc_above_range", "qc_adjacency")
 
@@ -72,7 +73,8 @@ test_that("scale_disagreement: second runs, column types, non-finite values and 
   # no stale column when one of the two estimates is gone at the second run
   a <- o1; a$hmm_ploidy <- NULL; a <- qc_overall(a)
   expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(a)))
-  expect_equal(a$qc_overall_flags, rep("scale_not_assessed", 3))
+  # 1.15.0: without hmm_ploidy the old estimate was not run, so its checks are not marked (was "scale_not_assessed")
+  expect_equal(a$qc_overall_flags, rep("", 3))
   b <- o1; b$scale_ploidy <- NULL; b <- qc_overall(b)
   expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(b)))
   expect_equal(b$qc_overall_flags, rep("", 3))
@@ -158,10 +160,11 @@ test_that("an object without cell_excess_A keeps the output of 1.11.1", {
   expect_equal(off$qc_overall, out$qc_overall)
   expect_equal(off$qc_overall_flags, out$qc_overall_flags)
   expect_equal(off$qc_overall_score, out$qc_overall_score)
-  # scale_ploidy present, hmm_ploidy absent: marked in every cell, no agreement column
+  # scale_ploidy present, hmm_ploidy absent: the old estimate was not run. From 1.15.0 no marker (before, every
+  # cell was marked "scale_not_assessed"); no agreement column
   cd2 <- qo_cd(2); cd2$scale_ploidy <- c(2, 4)
   o2 <- qc_overall(qo_sce(cd2))
-  expect_equal(o2$qc_overall_flags, rep("scale_not_assessed", 2))
+  expect_equal(o2$qc_overall_flags, rep("", 2))
   expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(o2)))
   expect_equal(o2$qc_overall, c("pass", "pass"))
 })
@@ -429,7 +432,7 @@ test_that("qc_overall reads the columns that overlap_qc writes", {
   odd <- flat(3, 510)
   odd$cn <- c(rep(3, 150), rep(2, 150), rep(3, 150), rep(2, 150))
   cells <- c(cells, list(odd))
-  sce <- ploidy_correction(qc_sce(cells), n_cpu = 1)
+  sce <- ploidy_correction(qc_sce(cells), method = "overlap", n_cpu = 1)
   depth <- c(rep(3, 150), rep(1, 150), rep(3, 150), rep(0.05, 150))
   R <- SummarizedExperiment::assay(sce, "reads"); R[, 6] <- depth
   S <- SummarizedExperiment::assay(sce, "segmented"); S[, 6] <- depth
@@ -445,4 +448,206 @@ test_that("qc_overall reads the columns that overlap_qc writes", {
                         "cell_qc_not_assessed;adjacency_not_assessed;F_not_assessed")))
   expect_equal(out$qc_overall_score, c(rep(0L, 5), 3L))
   expect_identical(out$qc_pass, sce$qc_pass)
+})
+
+# ---- 1.15.0: the default estimate (cell_excess_A) makes the calls
+
+# colData of an object of the default pipeline after overlap_qc and cell_qc_score: no hmm_ploidy, no F_status; the
+# three HMM flags of overlap_qc are NA
+qo_new <- function(n) {
+  data.frame(qc_flags = rep("", n), qc_class = "pass", qc_top_state = NA, qc_karyotype = FALSE,
+             qc_missing_chromosome = FALSE, qc_depth_vs_hmm = NA, qc_shallow = FALSE, qc_above_range = NA,
+             qc_adjacency = FALSE, qc_pass = TRUE, ploidy_source = "excess", scale_ploidy = 2, corr.ploidy = 2,
+             A_status = "ok", stringsAsFactors = FALSE)
+}
+
+test_that("no_call fails and scale_status warns on an object of the default pipeline (1.15.0)", {
+  cd <- qo_new(8)
+  cd$A_status[2:5] <- c("ambiguous", "no_low_state", "at_limit", "off_prior")
+  cd$ploidy_source[6] <- "too_shallow"; cd$qc_shallow[6] <- TRUE; cd$A_status[6] <- "no_estimate"
+  cd$ploidy_source[7] <- "no_estimate"; cd$qc_shallow[7] <- TRUE; cd$A_status[7] <- "no_estimate"
+  cd$scale_ploidy[6:7] <- NA; cd$corr.ploidy[6:7] <- NA
+  cd$A_status[8] <- NA                                    # status unknown: not assessed, no marker
+  out <- qc_overall(qo_sce(cd))
+  expect_equal(out$qc_overall, c("pass", rep("warn", 4), "fail", "fail", "pass"))
+  expect_equal(out$qc_overall_flags, c("", rep("scale_status", 4), rep("no_call;low_library", 2), ""))
+  expect_equal(out$qc_overall_score, c(0L, 1L, 1L, 1L, 1L, 2L, 2L, 0L))
+  # no check and no marker of the old estimate, and no agreement column
+  expect_false(any(grepl("above_range|hmm_top_state|F_|depth_vs_hmm|scale_disagreement|scale_not", out$qc_overall_flags)))
+  expect_false("scale_agreement" %in% names(SummarizedExperiment::colData(out)))
+  expect_equal(S4Vectors::metadata(out)$qc_overall$fail, QO_FAIL)
+  expect_equal(S4Vectors::metadata(out)$qc_overall$warn, QO_WARN)
+  # the classes can be changed, and a check left out is not reported
+  expect_equal(qc_overall(qo_sce(cd), warn = c(QO_WARN, "no_call"))$qc_overall[6:7], c("warn", "warn"))
+  expect_equal(qc_overall(qo_sce(cd), fail = c(QO_FAIL, "scale_status"))$qc_overall[2:5], rep("fail", 4))
+  off <- qc_overall(qo_sce(cd), fail = setdiff(QO_FAIL, "no_call"), warn = setdiff(QO_WARN, "scale_status"))
+  expect_equal(off$qc_overall_flags, c(rep("", 5), rep("low_library", 2), ""))
+  # values of the old estimate that are on such an object by hand do not fire: it was not run (no hmm_ploidy)
+  st <- cd; st$F_status <- "unreliable"; st$qc_top_state <- TRUE; st$qc_depth_vs_hmm <- TRUE; st$qc_above_range <- TRUE
+  expect_equal(qc_overall(qo_sce(st))$qc_overall_flags, out$qc_overall_flags)
+  # the calls are not changed
+  expect_identical(out$corr.ploidy, cd$corr.ploidy); expect_identical(out$scale_ploidy, cd$scale_ploidy)
+})
+
+test_that("the default pipeline alone: only the markers of the functions that have not run (1.15.0)", {
+  cd <- data.frame(ploidy_source = c("excess", "too_shallow"), scale_ploidy = c(2, NA),
+                   A_status = c("ok", "no_estimate"), stringsAsFactors = FALSE)
+  out <- qc_overall(qo_sce(cd))
+  expect_equal(out$qc_overall, c("pass", "fail"))
+  expect_equal(out$qc_overall_flags, c("cell_qc_not_assessed;overlap_qc_not_assessed",
+                                       "no_call;cell_qc_not_assessed;overlap_qc_not_assessed"))
+  # every cell too shallow: still an object of the default pipeline
+  all_sh <- data.frame(ploidy_source = rep("too_shallow", 2), scale_ploidy = NA_real_, A_status = "no_estimate",
+                       stringsAsFactors = FALSE)
+  expect_equal(qc_overall(qo_sce(all_sh))$qc_overall, c("fail", "fail"))
+  # only checks of the old estimate asked for: nothing is assessed, nothing is marked
+  o2 <- qc_overall(qo_sce(cd), fail = c("above_range", "F_unreliable"), warn = "scale_disagreement")
+  expect_true(all(is.na(o2$qc_overall)))
+  expect_equal(o2$qc_overall_flags, c("", ""))
+})
+
+test_that("an object of the old estimate gets neither no_call nor scale_status (1.15.0)", {
+  # shallow cells stay a warning (low_library), as in 1.14.0; a status of cell_excess_A run next to the HMM is not read
+  cd <- qo_cd(4); cd$hmm_ploidy <- c(2, 2, NA, 2); cd$scale_ploidy <- c(2, 2, NA, 2)
+  cd$ploidy_source[3] <- "too_shallow"; cd$qc_shallow[3] <- TRUE
+  cd$A_status <- c("ok", "ambiguous", "no_estimate", "at_limit")
+  out <- qc_overall(qo_sce(cd))
+  expect_equal(out$qc_overall, c("pass", "pass", "warn", "pass"))
+  expect_equal(out$qc_overall_flags, c("", "", "low_library;scale_not_assessed", ""))
+  # without scale_ploidy the same object gives the flags of 1.14.0
+  cd$scale_ploidy <- NULL
+  expect_equal(qc_overall(qo_sce(cd))$qc_overall_flags, c("", "", "low_library", ""))
+})
+
+test_that("both estimates on one object: the HMM source is read from hmm_source (1.15.0)", {
+  cd <- qo_cd(5)
+  cd$hmm_source <- c("hmm", "hmm", "pooled_ratio", "above_range", "hmm")
+  cd$ploidy_source <- c("excess", "excess", "excess", "excess", "too_shallow")
+  cd$hmm_ploidy <- c(2, 2, 3, 9, 2); cd$scale_ploidy <- c(2.1, 3.2, 2, 6, NA)
+  cd$A_status <- c("ok", "ok", "ambiguous", "ok", "no_estimate")
+  cd$qc_shallow[5] <- TRUE
+  out <- qc_overall(qo_sce(cd))
+  # cell 2: the two estimates differ; cell 3: not compared (pooled ratio), status warns; cell 4: above the range of
+  # the HMM (from hmm_source alone), which is a second opinion here: a marker, the cell passes (review of 1.15.0;
+  # before, "fail" with the flag "above_range"); cell 5: no call
+  expect_equal(out$scale_agreement, c(0.1, 1.2, NA, NA, NA))
+  expect_equal(out$qc_overall, c("pass", "warn", "warn", "pass", "fail"))
+  expect_equal(out$qc_overall_flags, c("", "scale_disagreement", "scale_status;scale_not_assessed",
+                                       "above_range_hmm_only;scale_not_assessed",
+                                       "no_call;low_library;scale_not_assessed"))
+  expect_equal(out$qc_overall_score, c(0L, 1L, 1L, 0L, 2L))
+})
+
+test_that("no_call follows copy_anchor under any estimate (1.15.0, review Q1)", {
+  # the overlap HMM makes the calls: a pooled-ratio cell, a shallow cell and an HMM cell without a scale have no
+  # call; an above_range cell is left to its own check; a searched cell ("peak") has a call
+  cd <- qo_cd(7)
+  cd$ploidy_source <- c("hmm", "pooled_ratio", "too_shallow", "hmm", "above_range", "pooled_ratio", "hmm")
+  cd$copy_anchor <- c("hmm", "none", "none", "none", "none", "peak", NA)
+  cd$qc_shallow <- c(FALSE, TRUE, TRUE, FALSE, FALSE, TRUE, FALSE); cd$qc_above_range[5] <- TRUE
+  out <- qc_overall(qo_sce(cd))
+  expect_equal(out$qc_overall, c("pass", "fail", "fail", "fail", "fail", "warn", "pass"))
+  expect_equal(out$qc_overall_flags, c("", "no_call;low_library", "no_call;low_library", "no_call", "above_range",
+                                       "low_library", ""))
+  # without copy_anchor (copyCall not run) the same object has the flags of 1.14.0
+  cd0 <- cd; cd0$copy_anchor <- NULL
+  expect_equal(qc_overall(qo_sce(cd0))$qc_overall_flags, c("", "low_library", "low_library", "", "above_range",
+                                                           "low_library", ""))
+  # an object made before 1.15.0 ("none" only for above_range cells): flags and verdicts as without the column
+  old <- cd0; old$copy_anchor <- c("hmm", "peak", "peak", "hmm", "none", "peak", "hmm")
+  expect_equal(qc_overall(qo_sce(old))$qc_overall_flags, qc_overall(qo_sce(cd0))$qc_overall_flags)
+  expect_equal(qc_overall(qo_sce(old))$qc_overall, qc_overall(qo_sce(cd0))$qc_overall)
+  # the default estimate: copy_anchor decides where it is known, the source where it is NA
+  nw <- qo_new(4); nw$copy_anchor <- c("excess", "none", NA, NA)
+  nw$ploidy_source[4] <- "too_shallow"
+  on <- qc_overall(qo_sce(nw))
+  expect_equal(on$qc_overall, c("pass", "fail", "pass", "fail"))
+  expect_equal(on$qc_overall_flags, c("", "no_call", "", "no_call"))
+  # the pipeline: ploidy_correction(method = "overlap") -> copyCall; the pooled-ratio cell has no call and fails
+  sce <- ploidy_correction(default_sce(run = FALSE), method = "overlap", g = 0.97, min_fragments = 1e4,
+                           min_fragments_pooled = 5e3, n_cpu = 1)
+  sce <- copyCall(sce, n_cpu = 1)
+  expect_equal(unname(sce$ploidy_source[5]), "pooled_ratio")
+  expect_equal(unname(sce$copy_anchor[5]), "none")
+  expect_false(any(is.finite(SummarizedExperiment::assay(sce, "copy")[, 5])))
+  po <- qc_overall(sce)
+  expect_equal(po$qc_overall[5], "fail")
+  expect_true(grepl("^no_call", po$qc_overall_flags[5]))
+  called <- sce$copy_anchor != "none"
+  expect_false(any(grepl("no_call", po$qc_overall_flags[called])))
+})
+
+test_that("the checks of the HMM judge the calls only when the HMM makes them (1.15.0, review Q2)", {
+  cd <- qo_cd(5)
+  cd$hmm_source <- c("hmm", "above_range", "hmm", "hmm", "hmm")
+  cd$ploidy_source <- "excess"
+  cd$hmm_ploidy <- c(2, 9, 2, 2, 2); cd$scale_ploidy <- c(2, 2.1, 2, 2, 3.5); cd$A_status <- "ok"
+  cd$qc_above_range[2] <- TRUE
+  cd$qc_top_state[3] <- TRUE; cd$qc_depth_vs_hmm[3] <- TRUE
+  cd$F_status[4] <- "unreliable"; cd$F_status[1] <- "no_estimate"
+  # the default estimate makes the calls (recorded): markers only, no fail, no warn, no score, no F_not_assessed
+  ex <- qc_overall(qo_sce(cd, md = list(ploidy_method = "excess")))
+  expect_equal(ex$qc_overall, c("pass", "pass", "pass", "pass", "warn"))
+  expect_equal(ex$qc_overall_flags, c("", "above_range_hmm_only;scale_not_assessed",
+                                      "hmm_top_state_hmm_only;depth_vs_hmm_hmm_only", "F_unreliable_hmm_only",
+                                      "scale_disagreement"))
+  expect_equal(ex$qc_overall_score, c(0L, 0L, 0L, 0L, 1L))
+  # the same without the record: read from ploidy_source
+  expect_identical(qc_overall(qo_sce(cd))$qc_overall_flags, ex$qc_overall_flags)
+  # method "window" makes the calls: the same rule
+  wn <- cd; wn$ploidy_source <- "window"
+  ow <- qc_overall(qo_sce(wn, md = list(ploidy_method = "window")))
+  expect_equal(ow$qc_overall[1:4], rep("pass", 4))
+  expect_true(grepl("above_range_hmm_only", ow$qc_overall_flags[2]))
+  # a check that is not in use gives no marker
+  nu <- qc_overall(qo_sce(cd), fail = setdiff(QO_FAIL, "F_unreliable"), warn = setdiff(QO_WARN, "depth_vs_hmm"))
+  expect_equal(nu$qc_overall_flags[3:4], c("hmm_top_state_hmm_only", ""))
+  # only HMM checks in use on such an object: nothing is assessed
+  expect_true(all(is.na(qc_overall(qo_sce(cd), fail = "above_range", warn = "depth_vs_hmm")$qc_overall)))
+  # the overlap HMM makes the calls (run again after the default estimate): the configured classes
+  hm <- cd; hm$ploidy_source <- hm$hmm_source
+  oh <- qc_overall(qo_sce(hm, md = list(ploidy_method = "overlap")))
+  expect_equal(oh$qc_overall, c("pass", "fail", "fail", "fail", "warn"))
+  expect_equal(oh$qc_overall_flags, c("F_not_assessed", "above_range;scale_not_assessed",
+                                      "hmm_top_state;depth_vs_hmm", "F_unreliable", "scale_disagreement"))
+  # the column hmm_source alone does not make an object one of the default estimate: no no_call
+  ps <- qo_cd(2); ps$hmm_source <- c("hmm", "too_shallow"); ps$ploidy_source <- ps$hmm_source
+  ps$hmm_ploidy <- c(2, NA); ps$qc_shallow[2] <- TRUE
+  expect_equal(qc_overall(qo_sce(ps))$qc_overall_flags, c("", "low_library"))
+  expect_equal(qc_overall(qo_sce(ps))$qc_overall, c("pass", "warn"))
+})
+
+test_that("overlap -> excess -> overlap -> copyCall: an above_range cell fails (1.15.0, review Q3)", {
+  cells <- list(flat(2, 701), flat(6, 702), flat(3, 703), flat(3, 704))
+  s <- ploidy_correction(qc_sce(cells), method = "overlap", n_cpu = 1)
+  s <- ploidy_correction(s, g = 1, min_fragments = 1e4, n_cpu = 1)
+  s <- ploidy_correction(s, method = "overlap", max_identified_state = 3, n_cpu = 1)
+  s <- copyCall(s, n_cpu = 1)
+  ab <- which(s$ploidy_source %in% "above_range")
+  expect_true(2 %in% ab)
+  expect_equal(s$hmm_source, s$ploidy_source)
+  expect_true(all(s$copy_anchor[ab] == "none"))
+  q <- overlap_qc(s, adjacency = FALSE)
+  expect_true(all(q$qc_above_range[ab]))
+  expect_false(any(q$qc_pass[ab]))
+  out <- qc_overall(q)
+  expect_true(all(out$qc_overall[ab] == "fail"))
+  expect_true(all(grepl("^above_range", out$qc_overall_flags[ab])))
+  # without overlap_qc the verdict is the same
+  expect_true(all(qc_overall(s)$qc_overall[ab] == "fail"))
+})
+
+test_that("qc_overall reads the columns of the default pipeline and of overlap_qc on it (1.15.0)", {
+  sce <- default_sce()
+  SummarizedExperiment::rowData(sce)$overlap_use <- TRUE
+  out <- qc_overall(overlap_qc(sce))
+  expect_equal(out$qc_overall, c(rep("pass", 4), "fail"))
+  expect_equal(out$qc_overall_flags, c(rep("cell_qc_not_assessed;adjacency_not_assessed", 4),
+                                       "no_call;low_library;cell_qc_not_assessed;adjacency_not_assessed"))
+  expect_identical(out$corr.ploidy, sce$corr.ploidy)
+  expect_identical(SummarizedExperiment::assay(out, "copy"), SummarizedExperiment::assay(sce, "copy"))
+  # a status other than "ok" warns for a cell with a call
+  st <- sce; st$A_status[2] <- "ambiguous"
+  expect_equal(qc_overall(st)$qc_overall[2], "warn")
+  expect_true(grepl("^scale_status", qc_overall(st)$qc_overall_flags[2]))
 })

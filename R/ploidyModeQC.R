@@ -42,8 +42,15 @@ ploidy_modes <- function(x, tol, need){
 #'
 #' For each group:
 #' \enumerate{
-#'   \item the cells with a ploidy are taken (and, when colData \code{ploidy_source} is present and \code{ploidy}
-#'     is \code{"hmm_ploidy"}, only cells whose \code{ploidy_source} is "hmm" or NA);
+#'   \item the cells with a ploidy are taken. With the default \code{ploidy = NULL} (1.15.0) this is the ploidy
+#'     that made the copy calls: colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess"
+#'     (the default estimate), "hmm" (the overlap HMM) or "window" (method "window"); on an object without
+#'     \code{corr.ploidy} it is \code{hmm_ploidy}, else \code{scale_ploidy}. \code{ploidy_source} is the source
+#'     of the estimate that makes the calls, so an overlap HMM that was run as a second opinion is not read.
+#'     With a column name the column is read as it is; for \code{"hmm_ploidy"} only the cells whose source in
+#'     the HMM run is "hmm" are taken. That source is colData \code{hmm_source} (written by every run of
+#'     \code{overlap_hmm}); on an object without the column it is \code{ploidy_source} when the overlap HMM
+#'     makes the calls. Cells for which no source of the HMM run is known (NA) are taken, as before 1.15.0;
 #'   \item a mode is the ploidy with the most cells within the relative distance \code{tol}; its centre is the
 #'     median of these cells. It is kept when it holds at least \code{min_share} of the cells of the group and at
 #'     least \code{min_cells} cells. Its cells are set aside and the search is repeated;
@@ -84,26 +91,33 @@ ploidy_modes <- function(x, tol, need){
 #'
 #' @param sbird_sce songbird object with a colData column of the ploidy of each cell
 #' @param group NULL (one group) or the name of a colData column
-#' @param ploidy name of the colData column with the ploidy (default: the ploidy of the overlap HMM of
-#'   \code{ploidy_correction})
+#' @param ploidy NULL (default: the ploidy that made the copy calls, see Details) or the name of the colData
+#'   column with the ploidy. Before 1.15.0 the default was \code{"hmm_ploidy"}; on an object of the overlap HMM
+#'   the default reads the same numbers. The function writes flags only and changes no ploidy
 #' @param tol relative distance to a mode within which a cell belongs to it
 #' @param min_share,min_cells a mode needs at least this share of the cells of the group with a ploidy, and at
 #'   least this number of cells
 #' @param doubled TRUE: twice the ploidy of a mode is an expected ploidy too (see Details)
 #'
 #' @return the songbird object with colData \code{ploidy_mode}, \code{ploidy_mode_dev} and \code{qc_off_mode},
-#'   and \code{metadata(sbird_sce)$ploidy_mode_qc}: the arguments and, for each group, the modes
+#'   and \code{metadata(sbird_sce)$ploidy_mode_qc}: the arguments (\code{ploidy} is "call_ploidy" for the
+#'   default) and, for each group, the modes
 #'   (\code{modes}), the number of cells of each mode (\code{mode_cells}), the expected ploidies
 #'   (\code{expected}: the modes and, with \code{doubled}, the doubles that are not within \code{tol} of a
 #'   mode) and the covered share of their range (\code{covered}).
 #' @export
-ploidy_mode_qc <- function(sbird_sce, group = NULL, ploidy = 'hmm_ploidy', tol = 0.12, min_share = 0.1,
+ploidy_mode_qc <- function(sbird_sce, group = NULL, ploidy = NULL, tol = 0.12, min_share = 0.1,
                            min_cells = 10L, doubled = TRUE){
   if(!is.logical(doubled) || length(doubled) != 1 || is.na(doubled)) stop('ploidy_mode_qc: doubled must be TRUE or FALSE')
   cd <- as.data.frame(SummarizedExperiment::colData(sbird_sce))
   n <- ncol(sbird_sce)
-  if(length(ploidy) != 1 || !(ploidy %in% names(cd))) stop('ploidy_mode_qc: ploidy must be one colData column')
-  if(!is.numeric(cd[[ploidy]])) stop('ploidy_mode_qc: colData ', ploidy, ' must be numeric')
+  if(!is.null(ploidy)){
+    if(length(ploidy) != 1 || !(ploidy %in% names(cd))) stop('ploidy_mode_qc: ploidy must be NULL or one colData column')
+    if(!is.numeric(cd[[ploidy]])) stop('ploidy_mode_qc: colData ', ploidy, ' must be numeric')
+  }else if(!any(c('corr.ploidy', 'hmm_ploidy', 'scale_ploidy') %in% names(cd))){
+    stop('ploidy_mode_qc: the object has no ploidy (colData corr.ploidy, hmm_ploidy or scale_ploidy); run ',
+         'ploidy_correction first, or name a column in ploidy')
+  }
   if(!is.null(group) && (length(group) != 1 || !(group %in% names(cd)))){
     stop('ploidy_mode_qc: group must be NULL or one colData column')
   }
@@ -112,11 +126,19 @@ ploidy_mode_qc <- function(sbird_sce, group = NULL, ploidy = 'hmm_ploidy', tol =
   if(!ok_num(min_share, 0, 1)) stop('ploidy_mode_qc: min_share must be one number between 0 and 1')
   if(!ok_num(min_cells, 0, Inf)) stop('ploidy_mode_qc: min_cells must be one number > 0')
 
-  x <- as.numeric(cd[[ploidy]])
-  use <- is.finite(x) & x > 0
-  if(ploidy == 'hmm_ploidy' && 'ploidy_source' %in% names(cd)){
-    src <- as.character(cd$ploidy_source)
-    use <- use & (is.na(src) | src == 'hmm')
+  if(is.null(ploidy)){
+    # 1.15.0: the ploidy that made the calls (corr.ploidy where ploidy_source is "excess", "hmm" or "window")
+    x <- call_ploidy(sbird_sce)$ploidy
+    use <- is.finite(x) & x > 0
+  }else{
+    x <- as.numeric(cd[[ploidy]])
+    use <- is.finite(x) & x > 0
+    # hmm_ploidy counts only where the HMM run took it: the source of the cell in that run (hmm_src) is "hmm". A
+    # cell without such a source (NA: an object without the source of the HMM run) is taken, as before 1.15.0
+    if(ploidy == 'hmm_ploidy'){
+      src <- hmm_src(sbird_sce)
+      use <- use & (is.na(src) | src == 'hmm')
+    }
   }
   grp <- if(is.null(group)) rep('all', n) else as.character(cd[[group]])
   mode <- rep(NA_real_, n); dev <- rep(NA_real_, n); off <- rep(NA, n)
@@ -149,7 +171,7 @@ ploidy_mode_qc <- function(sbird_sce, group = NULL, ploidy = 'hmm_ploidy', tol =
   sbird_sce$ploidy_mode_dev <- dev
   sbird_sce$qc_off_mode <- off
   md <- S4Vectors::metadata(sbird_sce)
-  md$ploidy_mode_qc <- list(group = group, ploidy = ploidy, tol = tol, min_share = min_share, min_cells = min_cells,
+  md$ploidy_mode_qc <- list(group = group, ploidy = if(is.null(ploidy)) 'call_ploidy' else ploidy, tol = tol, min_share = min_share, min_cells = min_cells,
                             doubled = doubled, modes = found, mode_cells = mode_cells, expected = expected,
                             covered = covered)
   full <- names(covered)[vapply(covered, function(v) is.finite(v) && v > 0.8, logical(1))]

@@ -16,8 +16,7 @@ plot_count_scatter(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{adjacency_qc}
-(or \code{overlap_qc})}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})}
 
 \item{file}{path of the PDF to write}
 
@@ -25,7 +24,7 @@ plot_count_scatter(
 
 \item{states}{copy numbers of the theoretical lines}
 
-\item{order}{TRUE orders cells by cycle label and HMM ploidy}
+\item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
 \item{expectation}{'panel' (default) or 'mask' expected counts}
 
@@ -52,4 +51,12 @@ Each page has two panels on the same axes: dots coloured by HMM state (left) and
 decile of reads (right, joined in order of depth). Four fits are drawn: least squares (black) and identity-link
 Poisson on C (green), each through (0, 0) (solid) and free (dot-dash); the subtitle gives the copies each slope
 implies, 1 + slope mu' rho / g.
+
+On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). "HMM state" then means the
+delivered copy number (assay \code{copy}): the left panel is coloured by it and pooled by it, and its title
+says "copy call". A cell without a call has grey dots and no pooled points per state. The subtitle gives the
+ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall} did not
+take the calls of the cell from that estimate, the subtitle names what it used (colData \code{copy_anchor}),
+for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no excess term (A). When the overlap
+HMM makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0.
 }

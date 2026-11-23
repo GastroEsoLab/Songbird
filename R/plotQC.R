@@ -1,10 +1,97 @@
 # QC plots: copy number from read depth, overlaps and same-molecule adjacencies on one axis, per cell.
 
+# The ploidy that the QC plots show and order the cells by (1.15.0). Which estimate makes the calls is read from
+# ploidy_method(), not from the columns that happen to exist.
+# - The overlap HMM makes the calls (ploidy_method() "overlap"; or unknown, on an old or hand-built object) and
+#   colData hmm_ploidy exists: hmm_ploidy with the source of the HMM (hmm_src()), labelled "HMM ploidy", as in
+#   1.14.0.
+# - Every other object: the ploidy that made the calls, call_ploidy(), with ploidy_source. This is so for the
+#   default pipeline of 1.15.0, also when overlap_hmm ran after it (hmm_ploidy and hmm_source are then present,
+#   but make no call), and when every cell of the default estimate is too shallow. The label is "ploidy", or
+#   "ploidy (window)" after ploidy_correction(method = "window").
+# Returns list(ploidy, source, label, has): has is FALSE when the object holds no ploidy column at all (the cells
+# then keep their order).
+plot_ploidy <- function(sbird_sce){
+  cd <- SummarizedExperiment::colData(sbird_sce)
+  method <- ploidy_method(sbird_sce)
+  if(!is.null(cd$hmm_ploidy) && (is.na(method) || method %in% 'overlap')){
+    return(list(ploidy = cd$hmm_ploidy, source = hmm_src(sbird_sce), label = 'HMM ploidy', has = TRUE))
+  }
+  cp <- call_ploidy(sbird_sce)
+  list(ploidy = cp$ploidy, source = cp$source, label = if(method %in% 'window') 'ploidy (window)' else 'ploidy',
+       has = !is.null(cd$corr.ploidy) || !is.null(cd$hmm_ploidy) || !is.null(cd$scale_ploidy))
+}
+
+# The ploidy of one cell as text for a subtitle, from the output of plot_ploidy(): "ploidy 2.04 (excess)".
+# When copyCall did not take the calls of the cell from the estimate that the source names (colData copy_anchor
+# differs: for example anchor = "peak", or a cell of the HMM that could not set a scale), the anchor is added:
+# "ploidy 2.04 (excess; calls: peak)". A source without an estimate (too_shallow, no_estimate, pooled_ratio,
+# above_range, window) names no anchor: there the text is added for every anchor but "none". Objects without
+# copy_anchor (copyCall not run, or an older version) get no addition.
+ploidy_text <- function(sbird_sce, pp, j){
+  src <- as.character(pp$source[j])
+  anc <- SummarizedExperiment::colData(sbird_sce)$copy_anchor
+  anc <- if(is.null(anc)) NA_character_ else as.character(anc[j])
+  expected <- if(src %in% c('excess', 'hmm')) src else 'none'
+  calls <- if(!is.na(anc) && anc != expected) paste0('; calls: ', anc) else ''
+  # "ploidy (window) 2.04 (window)" would say it twice
+  label <- if(src %in% 'window') sub(' \\(window\\)$', '', pp$label) else pp$label
+  sprintf('%s %.2f (%s%s)', label, pp$ploidy[j], src, calls)
+}
+
+# Reads per copy of one cell from the new estimate (1.15.0): colData scale_rpcn, when copyCall took the calls of
+# the cell from it (colData copy_anchor "excess"). On an object without copy_anchor (copyCall not run yet): for a
+# cell whose ploidy_source is "excess". NA for every other cell (for example after copyCall(anchor = "peak"));
+# the caller then uses another scale (call_rpcn).
+excess_rpcn <- function(sbird_sce, j){
+  cd <- SummarizedExperiment::colData(sbird_sce)
+  if(is.null(cd$scale_rpcn)) return(NA_real_)
+  from_excess <- if(!is.null(cd$copy_anchor)) as.character(cd$copy_anchor[j]) %in% 'excess' else
+    as.character(cd$ploidy_source[j]) %in% 'excess'
+  if(isTRUE(from_excess) && is.finite(cd$scale_rpcn[j])) as.numeric(cd$scale_rpcn[j]) else NA_real_
+}
+
+# Reads per copy of one cell on the scale that made its calls, for the read depth in copies of the QC plots.
+# seg, copy, hmm: the cell's values of the assays segmented, copy and hmm_cn over the bins that are drawn.
+# - copy_anchor "none" (the cell has no call): NA. No copy numbers are drawn for a cell without a call, also when
+#   the object holds HMM states for it.
+# - copy_anchor "excess": colData scale_rpcn (excess_rpcn).
+# - copy_anchor "hmm", or no copy_anchor (objects of 1.14.0 and earlier): the median of segmented / hmm_cn, as in
+#   1.14.0; with fewer than 10 usable bins the median of segmented / copy.
+# - copy_anchor "peak": the median of segmented / copy (the HMM states did not set the scale of these calls).
+call_rpcn <- function(sbird_sce, j, seg, copy, hmm){
+  anc <- SummarizedExperiment::colData(sbird_sce)$copy_anchor
+  anc <- if(is.null(anc)) NA_character_ else as.character(anc[j])
+  if(anc %in% 'none') return(NA_real_)
+  rpcn <- excess_rpcn(sbird_sce, j)
+  if(is.finite(rpcn)) return(rpcn)
+  med <- function(k){
+    ok <- is.finite(k) & k >= 1 & is.finite(seg) & seg > 1e-3
+    if(sum(ok) >= 10) stats::median(seg[ok] / k[ok]) else NA_real_
+  }
+  r <- if(is.na(anc) || anc %in% 'hmm') med(hmm) else NA_real_
+  if(is.finite(r)) r else med(copy)
+}
+
 #' cn_profile_data
 #'
 #' Per-bin copy-number estimates of one cell on the autosomes, in genome order, for \code{plot_cn_qc}.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}
+#' Reads the assays \code{reads}, \code{segmented}, \code{copy}, the overlap counts and, when present,
+#' \code{hmm_cn}. Read depth is put on the scale that made the calls of the cell (colData \code{copy_anchor},
+#' written by \code{copyCall}):
+#' \itemize{
+#'   \item "excess": colData \code{scale_rpcn};
+#'   \item "hmm", or an object without \code{copy_anchor} (1.14.0 and earlier): the median of segmented / hmm_cn,
+#'     or of segmented / copy when there are fewer than 10 usable HMM bins;
+#'   \item "peak": the median of segmented / copy;
+#'   \item "none" (a cell without a call): no scale. \code{depth_cn} is NA, also when the object holds HMM states
+#'     for the cell.
+#' }
+#' The segments are the runs of the HMM states when the object has the assay \code{hmm_cn}. Without it they are
+#' the runs of the delivered copy number (assay \code{copy}); a cell without a call then has no segments.
+#'
+#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{copyCall}
 #' @param j cell (column index)
 #' @param window number of bins in the rolling overlap and adjacency estimates (within a chromosome)
 #' @param g calibration factor for the overlap estimate
@@ -12,8 +99,10 @@
 #' @param kmax upper limit of the copy-number axis values
 #' @param expectation 'panel' or 'mask' expected counts
 #'
-#' @return a list: \code{bins} (data.table with x, chr, depth_cn, copy, hmm, overlap_roll, adjacency_roll) and
-#'   \code{segments} (HMM segments with their continuous overlap copy number), and \code{rpcn}
+#' @return a list: \code{bins} (data.table with x, chr, depth_cn, copy, hmm, overlap_roll, adjacency_roll),
+#'   \code{segments} (segments with their state and their continuous overlap copy number), \code{rpcn},
+#'   \code{state_source} ("hmm" or "copy": what the segments are runs of) and \code{copy_source} ("hmm" when the
+#'   copy call of the cell was anchored on the HMM states, else "copy"; it sets the legend label of the call)
 cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, kmax = 12, expectation = 'panel'){
   rd <- SummarizedExperiment::rowData(sbird_sce)
   chr <- sub('^chr', '', as.character(rd$chr))
@@ -27,14 +116,19 @@ cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, km
                   reads = col('reads'), seg = col('segmented'), copy = col('copy'))
   d[, x := .I]
   d[, ok := set & is.finite(E) & E > 0 & is.finite(C)]
+  state_source <- if('hmm_cn' %in% an) 'hmm' else 'copy'
 
-  # scale read depth to copies as copyCall does (anchor on hmm_cn, else on the copy calls)
-  a <- d[is.finite(hmm) & hmm >= 1 & is.finite(seg) & seg > 1e-3]
-  rpcn <- if(nrow(a) >= 10) stats::median(a$seg / a$hmm) else {
-    b <- d[is.finite(copy) & copy >= 1 & is.finite(seg) & seg > 1e-3]
-    if(nrow(b) >= 10) stats::median(b$seg / b$copy) else NA_real_
-  }
+  # scale read depth to copies as copyCall did for this cell (call_rpcn): scale_rpcn, the HMM states or the copy
+  # calls; NA for a cell without a call
+  rpcn <- call_rpcn(sbird_sce, j, seg = d$seg, copy = d$copy, hmm = d$hmm)
   d[, depth_cn := reads / rpcn]
+  # were the calls of this cell anchored on the HMM states? copy_anchor says so; objects without it (1.14.0 and
+  # earlier) anchored on hmm_cn whenever the overlap HMM made the calls
+  anc <- SummarizedExperiment::colData(sbird_sce)$copy_anchor
+  method <- ploidy_method(sbird_sce)
+  copy_source <- if(!is.null(anc)){
+    if(as.character(anc[j]) %in% 'hmm') 'hmm' else 'copy'
+  }else if(state_source == 'hmm' && (is.na(method) || method %in% 'overlap')) 'hmm' else 'copy'
 
   to_k <- function(r) ifelse(is.finite(r), ifelse(r >= (kmax - 1) / kmax, kmax, 1 / (1 - pmax(r, 0))), NA_real_)
   roll_sum <- function(v, lo, hi){ cs <- c(0, cumsum(v)); cs[hi + 1] - cs[lo] }
@@ -60,14 +154,26 @@ cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, km
     }
   }
 
-  s <- d[ok == TRUE & is.finite(hmm)]
-  s[, run := rleid(chr, hmm)]
-  segs <- s[, .(chr = chr[1], x0 = min(x), x1 = max(x), bins = .N, state = hmm[1],
-                overlap_cn = to_k(sum(C) / (g * sum(E)))), by = run]
-  list(bins = d, segments = segs, rpcn = rpcn)
+  # segments: runs of the HMM states; without the assay hmm_cn (1.15.0 default), runs of the delivered copy number
+  d[, state := if(state_source == 'hmm') hmm else copy]
+  s <- d[ok == TRUE & is.finite(state)]
+  s[, run := rleid(chr, state)]
+  # (a cell without states, as a cell without a call, has no segments: min and max of nothing would warn)
+  quiet <- if(nrow(s)) identity else suppressWarnings
+  segs <- quiet(s[, .(chr = chr[1], x0 = min(x), x1 = max(x), bins = .N, state = state[1],
+                      overlap_cn = to_k(sum(C) / (g * sum(E)))), by = run])
+  d[, state := NULL]
+  list(bins = d, segments = segs, rpcn = rpcn, state_source = state_source, copy_source = copy_source)
 }
 
 #' plot_cn_profile
+#'
+#' Draws one cell of \code{plot_cn_qc}. With \code{prof$state_source} "hmm" (the object has the assay
+#' \code{hmm_cn}) the figure shows the HMM state and the overlap copy number per HMM segment, as in 1.14.0.
+#' With "copy" there is no HMM line, and the segments are those of the copy call. The legend names the copy call
+#' "copy call (read depth)" when it was anchored on the HMM states (\code{prof$copy_source} "hmm", as in 1.14.0),
+#' and "copy call" otherwise, for example on an object with both estimates whose calls are those of the default
+#' estimate.
 #'
 #' @param prof output of \code{cn_profile_data}
 #' @param title,subtitle plot titles
@@ -76,15 +182,26 @@ cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, km
 plot_cn_profile <- function(prof, title, subtitle = NULL){
   d <- prof$bins
   s <- prof$segments
+  with_hmm <- !identical(prof$state_source, 'copy')
   brk <- d[, .(end = max(x), mid = (min(x) + max(x)) / 2), by = chr]
   ymax <- max(6, min(14, ceiling(stats::quantile(c(d$depth_cn, d$overlap_roll, d$adjacency_roll), 0.99, na.rm = TRUE)) + 1))
-  cols <- c('read depth (corrected)' = 'grey55', 'copy call (read depth)' = 'black', 'overlap HMM state' = '#d7301f',
-            'overlap, rolling' = '#2b8cbe', 'overlap, per HMM segment' = '#fd8d3c', 'adjacency, rolling' = '#31a354')
+  if(!is.finite(ymax)) ymax <- 6                               # a cell without any estimate: an empty panel
+  # the label of the copy call: "(read depth)" only when the call was anchored on the HMM states (a profile list
+  # without copy_source, from an older version, is read as before: by the presence of the HMM states)
+  hmm_call <- if(is.null(prof$copy_source)) with_hmm else identical(prof$copy_source, 'hmm')
+  lab_copy <- if(hmm_call) 'copy call (read depth)' else 'copy call'
+  lab_seg <- if(with_hmm) 'overlap, per HMM segment' else 'overlap, per copy-call segment'
+  cols <- c('read depth (corrected)' = 'grey55', stats::setNames('black', lab_copy),
+            if(with_hmm) c('overlap HMM state' = '#d7301f'),
+            'overlap, rolling' = '#2b8cbe', stats::setNames('#fd8d3c', lab_seg), 'adjacency, rolling' = '#31a354')
   p <- ggplot2::ggplot(d, ggplot2::aes(x = x)) +
     ggplot2::geom_vline(xintercept = brk$end[-nrow(brk)] + 0.5, colour = 'grey85', linewidth = 0.3) +
-    ggplot2::geom_point(ggplot2::aes(y = depth_cn, colour = 'read depth (corrected)'), size = 0.25, alpha = 0.5, na.rm = TRUE) +
-    ggplot2::geom_line(ggplot2::aes(y = hmm, group = chr, colour = 'overlap HMM state'), linewidth = 1.6, alpha = 0.45, na.rm = TRUE) +
-    ggplot2::geom_line(ggplot2::aes(y = copy, group = chr, colour = 'copy call (read depth)'), linewidth = 0.35, na.rm = TRUE) +
+    ggplot2::geom_point(ggplot2::aes(y = depth_cn, colour = 'read depth (corrected)'), size = 0.25, alpha = 0.5, na.rm = TRUE)
+  if(with_hmm){
+    p <- p + ggplot2::geom_line(ggplot2::aes(y = hmm, group = chr, colour = 'overlap HMM state'), linewidth = 1.6, alpha = 0.45, na.rm = TRUE)
+  }
+  p <- p +
+    ggplot2::geom_line(ggplot2::aes(y = copy, group = chr, colour = lab_copy), linewidth = 0.35, na.rm = TRUE) +
     ggplot2::geom_line(ggplot2::aes(y = overlap_roll, group = chr, colour = 'overlap, rolling'), linewidth = 0.5, na.rm = TRUE)
   if(any(is.finite(d$adjacency_roll))){
     p <- p + ggplot2::geom_line(ggplot2::aes(y = adjacency_roll, group = chr, colour = 'adjacency, rolling'),
@@ -92,7 +209,7 @@ plot_cn_profile <- function(prof, title, subtitle = NULL){
   }
   if(nrow(s) > 0){
     p <- p + ggplot2::geom_segment(data = s, ggplot2::aes(x = x0, xend = x1, y = overlap_cn, yend = overlap_cn,
-                                                          colour = 'overlap, per HMM segment'),
+                                                          colour = lab_seg),
                                    linewidth = 1.1, inherit.aes = FALSE, na.rm = TRUE)
   }
   p + ggplot2::scale_colour_manual(NULL, values = cols, breaks = names(cols)) +
@@ -116,6 +233,8 @@ plot_cn_profile <- function(prof, title, subtitle = NULL){
 #'     \code{qc_overall} is NA;
 #'   \item offset: \code{F_cell} +- \code{F_cell_se} with \code{F_status} (\code{cell_offset_F}); only the
 #'     status when \code{F_cell} is NA;
+#'   \item excess of the default estimate (1.15.0): \code{A_cell} +- \code{A_cell_se} with \code{A_status}
+#'     (\code{cell_excess_A}); only the status when \code{A_cell} is NA;
 #'   \item unidentified bins: \code{hmm_unidentified_frac} in \% (\code{overlap_hmm}).
 #' }
 #' 1.8.0 line:
@@ -184,6 +303,16 @@ qc_page_note <- function(cd, j){
       new <- c(new, sprintf('F_cell %s', st))
     }
   }
+  # 1.15.0: the excess A of the default estimate (cell_excess_A), written as F_cell is
+  if(has('A_cell')){
+    Ac <- get('A_cell'); se <- get('A_cell_se'); st <- get('A_status')
+    if(is.finite(Ac)){
+      new <- c(new, sprintf('A_cell %.3f%s%s', Ac, if(is.finite(se)) sprintf(' +- %.3f', se) else '',
+                            if(!is.na(st)) sprintf(' (%s)', st) else ''))
+    }else if(!is.na(st)){
+      new <- c(new, sprintf('A_cell %s', st))
+    }
+  }
   if(has('hmm_unidentified_frac')){
     u <- get('hmm_unidentified_frac')
     if(is.finite(u)) new <- c(new, sprintf('unidentified bins %.1f%%', 100 * u))
@@ -195,33 +324,54 @@ qc_page_note <- function(cd, j){
 
 #' plot_cn_qc
 #'
-#' Writes a PDF to check the copy-number calls cell by cell. Page 1 summarises the run: each cell's HMM ploidy
+#' Writes a PDF to check the copy-number calls cell by cell. Page 1 summarises the run: each cell's ploidy
 #' against its mean copy call, and (after \code{adjacency_qc}) the overlap ratio X against the same-molecule
 #' adjacency Y with the fitted line, highlighting flagged cells. Then one page per cell shows three
 #' copy-number estimates on one axis, along the autosomes:
 #' \itemize{
-#'   \item read depth: GC/mappability-corrected reads per bin in copies (the \code{copyCall} scale: median of
-#'     segmented / hmm_cn), and the final copy call;
-#'   \item overlaps: rolling 1/(1 - sum C / (g sum E)) over \code{window} bins within each chromosome, the HMM
-#'     state, and the continuous value per HMM segment;
+#'   \item read depth: GC/mappability-corrected reads per bin in copies (the \code{copyCall} scale), and the
+#'     final copy call (assay \code{copy});
+#'   \item overlaps: rolling 1/(1 - sum C / (g sum E)) over \code{window} bins within each chromosome, and the
+#'     continuous value per segment;
 #'   \item adjacency: rolling mu' * sum N(N-1)/L / sum(D_sig - 3/26 D_bg), i.e. 1/H, with the group's mu' from
 #'     \code{adjacency_qc} (only if it was fitted).
 #' }
-#' The overall level of read depth matches the overlap HMM by construction; the comparison is about segment
-#' levels and shapes. The overlap and adjacency estimates are independent of read depth and of each other.
+#' The ploidy shown is the one of the estimate that makes the calls (the estimate that \code{ploidy_correction}
+#' ran last). For the default estimate (1.15.0) this is colData \code{corr.ploidy} of the cells with
+#' \code{ploidy_source} "excess"; the pages say "ploidy 2.04 (excess)", the depth scale is colData
+#' \code{scale_rpcn}, and the segments are the runs of the copy call. This also holds when \code{overlap_hmm} was
+#' run after the default estimate: its \code{hmm_ploidy} makes no call and is not shown as the ploidy. The
+#' rolling overlap line uses no excess term (A), so it reads a little above the copy call. When the overlap HMM
+#' makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0: the pages say
+#' "HMM ploidy", the depth scale is the median of segmented / hmm_cn, and the copy call is named
+#' "copy call (read depth)". After \code{ploidy_correction(method = "window")} the summary page says
+#' "ploidy (window)". The HMM state and the value per HMM segment are drawn whenever the object has the assay
+#' \code{hmm_cn}.
+#'
+#' The pages follow what \code{copyCall} did for each cell (colData \code{copy_anchor}). When the calls of a cell
+#' do not come from the estimate that its source names, the page says so, for example
+#' "ploidy 2.04 (excess; calls: peak)" after \code{copyCall(anchor = "peak")}; the depth scale is then the median
+#' of segmented / copy. A cell without a call (\code{copy_anchor} "none") has no copy line and no read depth in
+#' copies, also when the object holds HMM states for it.
+#'
+#' The overall level of read depth matches the estimate that set the scale by construction; the comparison is
+#' about segment levels and shapes. The overlap and adjacency estimates are independent of read depth and of each
+#' other.
 #' When the 1.8.0 per-cell results are present, a second subtitle line shows them (\code{qc_page_note}): the QC
 #' class and its reasons (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
 #' (\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}). The 1.9.0
 #' results, when present, get a line of their own above it: the overall verdict with its flags
-#' (\code{qc_overall}), the per-cell offset F with its SE and status (\code{cell_offset_F}) and the share of HMM
-#' bins above the identified states (\code{hmm_unidentified_frac}).
+#' (\code{qc_overall}), the per-cell offset F with its SE and status (\code{cell_offset_F}), the excess A of the
+#' default estimate with its SE and status (\code{cell_excess_A}) and the share of HMM bins above the identified
+#' states (\code{hmm_unidentified_frac}).
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall};
+#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{copyCall};
 #'   \code{cell_cycle_label}, \code{overlap_qc} and \code{adjacency_qc} add information if run
 #' @param file path of the PDF to write
 #' @param cells cells to plot (logical, indices or column names); NULL = all
 #' @param window number of bins in the rolling estimates
-#' @param order TRUE orders the cells by cycle label and HMM ploidy; FALSE keeps their order
+#' @param order TRUE orders the cells by cycle label and by the ploidy that made the calls; FALSE keeps their
+#'   order
 #' @param width,height page size in inches
 #'
 #' @return \code{file}, invisibly
@@ -232,9 +382,12 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
   ids <- if(!is.null(colnames(sbird_sce))) colnames(sbird_sce) else paste0('cell_', seq_len(n))
   pick <- which(cell_index(sbird_sce, cells))
   val <- function(v, j, default = NA) if(!is.null(cd[[v]]) && length(cd[[v]]) >= j) cd[[v]][j] else default
-  if(order && !is.null(cd$hmm_ploidy)){
+  # the ploidy that made the calls (1.15.0); hmm_ploidy, as in 1.14.0, when the overlap HMM makes the calls
+  pp <- plot_ploidy(sbird_sce)
+  old <- pp$label == 'HMM ploidy'
+  if(order && pp$has){
     lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else NA
-    pick <- pick[base::order(lab[pick], cd$hmm_ploidy[pick], na.last = TRUE)]
+    pick <- pick[base::order(lab[pick], pp$ploidy[pick], na.last = TRUE)]
   }
   qc_cols <- intersect(c('qc_top_state', 'qc_karyotype', 'qc_missing_chromosome', 'qc_depth_vs_hmm', 'qc_shallow',
                          'qc_above_range', 'qc_adjacency'), names(cd))
@@ -243,15 +396,19 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
   on.exit(grDevices::dev.off(), add = TRUE)
 
   # summary page
-  if(!is.null(cd$hmm_ploidy) && 'copy' %in% SummarizedExperiment::assayNames(sbird_sce)){
+  if(pp$has && 'copy' %in% SummarizedExperiment::assayNames(sbird_sce)){
     rd <- SummarizedExperiment::rowData(sbird_sce)
     auto <- sub('^chr', '', as.character(rd$chr)) %in% as.character(1:22)
-    sm <- data.frame(hmm = cd$hmm_ploidy, copy = colMeans(SummarizedExperiment::assay(sbird_sce, 'copy')[auto, , drop = FALSE], na.rm = TRUE),
-                     label = if(!is.null(cd$cycle_label)) cd$cycle_label else 'all')
+    # colour: the cycle label; without it the status of the new estimate (1.15.0), when the calls come from it
+    colour_by <- if(!is.null(cd$cycle_label)) 'cycle label' else if(!old && !is.null(cd$A_status)) 'A status' else 'cycle label'
+    sm <- data.frame(hmm = pp$ploidy, copy = colMeans(SummarizedExperiment::assay(sbird_sce, 'copy')[auto, , drop = FALSE], na.rm = TRUE),
+                     label = if(!is.null(cd$cycle_label)) cd$cycle_label else if(colour_by == 'A status') as.character(cd$A_status) else 'all')
     print(ggplot2::ggplot(sm[is.finite(sm$hmm), ], ggplot2::aes(hmm, copy, colour = label)) +
             ggplot2::geom_abline(linetype = 2, colour = 'grey60') + ggplot2::geom_point(size = 1.2) +
-            ggplot2::labs(x = 'HMM ploidy (overlaps)', y = 'mean copy call (read depth)', colour = 'cycle label',
-                          title = 'Overlap HMM ploidy vs read-depth copy calls') +
+            ggplot2::labs(x = if(old) 'HMM ploidy (overlaps)' else if(pp$label != 'ploidy') pp$label else
+                            'ploidy (the estimate that made the calls)',
+                          y = if(old) 'mean copy call (read depth)' else 'mean copy call', colour = colour_by,
+                          title = if(old) 'Overlap HMM ploidy vs read-depth copy calls' else 'Ploidy vs mean copy call (autosomes)') +
             ggplot2::theme_bw(base_size = 9))
   }
   if(!is.null(cd$adj_X) && any(is.finite(cd$adj_X))){
@@ -278,8 +435,8 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
     mu <- val('adj_mu', j, NA_real_)
     prof <- cn_profile_data(sbird_sce, j, window = window, g = g, mu = mu)
     failed <- qc_cols[vapply(qc_cols, function(q) isTRUE(cd[[q]][j]), logical(1))]
-    sub <- sprintf('HMM ploidy %.2f (%s), copy mean %.2f, cycle %s, g = %.3f%s%s',
-                   val('hmm_ploidy', j), val('ploidy_source', j), mean(prof$bins$copy, na.rm = TRUE),
+    sub <- sprintf('%s, copy mean %.2f, cycle %s, g = %.3f%s%s',
+                   ploidy_text(sbird_sce, pp, j), mean(prof$bins$copy, na.rm = TRUE),
                    val('cycle_label', j), g, if(is.finite(mu)) sprintf(', mu\' = %.1f', mu) else '',
                    if(length(failed)) paste0('; QC: ', paste(sub('^qc_', '', failed), collapse = ', ')) else '')
     note <- qc_page_note(cd, j)

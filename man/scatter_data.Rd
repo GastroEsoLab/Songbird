@@ -13,7 +13,8 @@ scatter_data(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} (and \code{copyCall} for the colours of the
+default estimate)}
 
 \item{j}{cell (column index)}
 
@@ -26,7 +27,7 @@ scatter_data(
 \value{
 a list:
   \itemize{
-    \item \code{data}: data.frame with x, y, the HMM state of each bin and v0, the variance of y beyond the
+    \item \code{data}: data.frame with x, y, the state of each bin (see above) and v0, the variance of y beyond the
       Poisson variance of its mean (adjacency: the background, 3/26 D_bg (1 + 3/26); overlaps: 0);
     \item \code{slope}: slope of \code{lm(y ~ 0 + x)}, least squares through the origin, sum(xy) / sum(x^2);
     \item \code{ratio}: sum(y) / sum(x) (for overlaps, the cell's pooled ratio over these bins);
@@ -39,4 +40,7 @@ a list:
 \description{
 Per-bin observed and expected counts of one cell for \code{plot_overlap_scatter} and
 \code{plot_adjacency_scatter}, over the HMM bins (autosomal \code{overlap_bin_set}), and four line fits.
+The state of a bin is read from the assay \code{hmm_cn} when the object has it. Without it (the default
+object of 1.15.0) the state is the delivered copy number, assay \code{copy}; it is NA for a cell without a
+call. The state only colours the dots; the fits do not use it.
 }

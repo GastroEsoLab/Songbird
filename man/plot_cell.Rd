@@ -13,7 +13,9 @@ plot_cell(sbird_sce, cell, assay = "copy", chr = NULL, return_plot = FALSE)
 
 \item{assay}{assay to plot. Will be overlaid over reads}
 
-\item{chr}{chromosome to plot, if NULL all chromosomes will be plotted}
+\item{chr}{chromosome(s) to plot, for example \code{"3"} or \code{c("3", "X")} (with or without "chr"); if
+NULL all chromosomes will be plotted. Only the bins of these chromosomes are drawn (before 1.15.0 the
+argument had no effect). The reads keep the scale of the whole cell. An unknown chromosome is an error.}
 
 \item{return_plot}{if TRUE, returns the plot object instead of plotting it}
 }
@@ -21,5 +23,10 @@ plot_cell(sbird_sce, cell, assay = "copy", chr = NULL, return_plot = FALSE)
 a ggplot object or plots the data
 }
 \description{
-plot_cell
+Plots one cell along the genome: the values of \code{assay} over the corrected reads per bin (assay
+\code{reads}), which are scaled to the mean of \code{assay}. An assay whose name contains "copy" (\code{copy},
+\code{copy_A}, ...) is drawn with the copy-number colours of \code{plot_heatmap}; any other assay is drawn in
+black over grey reads. A cell without values in \code{assay} (in the default pipeline of 1.15.0: a cell
+without a call, whose \code{copy} column is NA) gives a message and a plot of its reads alone, in grey, on
+their own scale.
 }

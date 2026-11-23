@@ -4,31 +4,56 @@
 \alias{copyCall}
 \title{copyCall}
 \usage{
-copyCall(sbird_sce, n_cpu = NULL, anchor = NULL)
+copyCall(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c("none", "peak"))
 }
 \arguments{
 \item{sbird_sce}{the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}}
 
 \item{n_cpu}{number of cores for parallel processing; NULL uses all but one}
 
-\item{anchor}{"hmm" or "peak"; NULL chooses "hmm" when the assay \code{hmm_cn} is present}
+\item{anchor}{"excess", "hmm" or "peak"; NULL follows the method that \code{ploidy_correction} ran last:
+"excess" after \code{method = "excess"}, "hmm" after \code{method = "overlap"}, else an error}
+
+\item{fallback}{what a cell without an anchor gets: "none" (the default: no call) or "peak" (the search over
+modal states)}
 }
 \value{
 the songbird object with the assay 'copy', the per-cell noise estimate \code{bin_noise} and the
-  scale used per cell, \code{copy_anchor} ("hmm", "peak" or "none")
+  source of the copy numbers of each cell, \code{copy_anchor} ("excess", "hmm", "peak" or "none")
 }
 \description{
-Calls the copy number of every bin of every cell with \code{fitMeans} on the segmented read depth.
+Writes the copy number of every bin of every cell (assay \code{copy}), from the estimate that
+\code{ploidy_correction} ran.
 }
 \details{
-With \code{anchor = "hmm"} (the default when the assay \code{hmm_cn} from \code{ploidy_correction(method =
-"overlap")} is present), cells whose ploidy came from the overlap HMM (\code{ploidy_source == "hmm"}) take their
+With \code{anchor = "excess"} (the default after \code{ploidy_correction(method = "excess")}, also when that
+run gave no cell an estimate), the copy numbers of a cell with an estimate (\code{ploidy_source == "excess"})
+are the copy numbers of \code{cell_excess_A}, assay \code{copy_A}, unchanged: in a fitted autosomal segment
+the copy number that its depth and its overlaps support together, in every other bin (short segments, masked
+bins, chrX, chrY) \code{round(segmented / scale_rpcn)}. No search and no rounding to a preferred ploidy
+follows.
+
+A cell without an anchor gets no call: its copy numbers are NA and \code{copy_anchor} is "none". With the
+anchor "excess" these are the cells with \code{ploidy_source} "too_shallow" or "no_estimate"; with the anchor
+"hmm" the cells whose ploidy did not come from the HMM (pooled ratio, too shallow) and HMM cells with fewer
+than 10 bins to set the scale. Up to 1.14.0 such cells went into the search over modal states (below) without
+a word. \code{fallback = "peak"} brings that back for them.
+
+The search over modal states (\code{fitMeans} without an anchor; 1.4.0 and earlier) tries modal copy numbers
+around \code{corr.ploidy}, or 2 to 8 without one, and leaves out candidates at half and at twice the expected
+ploidy. It runs only when asked for: \code{anchor = "peak"} (all cells) or \code{fallback = "peak"} (cells
+without an anchor). With \code{anchor = NULL} an object without an estimate, or with the ploidy of
+\code{method = "window"}, is an error that names \code{anchor = "peak"}. An anchor given by name that no cell
+of the object can serve gives a warning.
+
+With \code{anchor = "hmm"} (the default after \code{ploidy_correction(method = "overlap")}), cells whose
+ploidy came from the overlap HMM (source "hmm" in \code{hmm_source}, or in \code{ploidy_source} on objects
+of 1.14.0 and earlier) take their
 scale from it: reads per copy = the median of segmented / hmm_cn over the identified HMM bins, those called at
 most colData \code{hmm_max_identified_state} (1.9.0, default 9; the overlaps cannot tell the states above it
 apart). Every bin, unidentified ones included, then gets \code{round(segmented / reads per copy)}. Objects
 without \code{hmm_max_identified_state} (from Songbird 1.8.0 or earlier) use all HMM bins, as before, with a
-message; so does a cell where it is NA. The other cells, and all cells with \code{anchor = "peak"}, use the
-search over modal states around \code{corr.ploidy} (1.4.0 and earlier). Cells with \code{ploidy_source ==
+message; so does a cell where it is NA. Cells with \code{ploidy_source ==
 "above_range"} (r/g >= 1, too few identified bins, or a pooled DNA content above the ceiling; see
 \code{overlap_hmm}) get NA copy calls (\code{copy_anchor = "none"}).
 

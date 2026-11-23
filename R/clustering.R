@@ -1,5 +1,11 @@
 #' Identify Subclones using breakpoint identification and leiden clustering. Clusters with fewer than min_size cells are marked as noisy and put in cluster 0.
 #'
+#' Reads the assay \code{assay} (default \code{copy}, the delivered copy numbers) and the assay \code{counts}.
+#' A cell without any value in the assay is left out of the clustering, with a message, and gets NA in
+#' \code{column_name} and an NA row in the stored changepoint matrix. In the default pipeline of 1.15.0 these are
+#' the cells without a call (their \code{copy} column is NA). Before 1.15.0 such cells were clustered as cells
+#' without any change of copy number. \code{k} cannot be larger than the number of cells that are clustered.
+#'
 #' @param sbird_sce songbird object
 #' @param assay the assay to use for clustering
 #' @param k number of nearest neighbors to use for clustering
@@ -23,23 +29,41 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
   bin_mask <- unique(c(bin_mask - 2, bin_mask, bin_mask + 2))
   bin_mask <- !seq(1, nrow(counts)) %in% bin_mask
 
-  change_mtx <- generate_changepoint_matrix(SummarizedExperiment::assay(sbird_sce, assay),
-                                            bin_mask = bin_mask,
-                                            cell_mask = sbird_sce$total_reads > min_readCount)
-  change_mtx[is.na(change_mtx)] <- 0  # Replace NAs with 0s
+  assay_mtx <- SummarizedExperiment::assay(sbird_sce, assay)
+  # 1.15.0: cells without any value in the assay (cells without a call have an NA column in 'copy') are left
+  # out. Before, their NAs became zeros: they were clustered as cells without any change of copy number.
+  no_value <- colSums(!is.na(assay_mtx)) == 0
+  if(any(no_value)){
+    message('identify_subclones: ', sum(no_value), ' of ', length(no_value), ' cells have no value in the assay "',
+            assay, '" (no call); they are left out of the clustering and get NA in "', column_name, '"')
+    if(all(no_value)) stop('identify_subclones: no cell has a value in the assay "', assay, '"')
+    assay_mtx <- assay_mtx[, !no_value, drop = FALSE]
+  }
+  change_used <- generate_changepoint_matrix(assay_mtx,
+                                             bin_mask = bin_mask,
+                                             cell_mask = sbird_sce$total_reads > min_readCount)
+  change_used[is.na(change_used)] <- 0  # Replace NAs with 0s
+  # cells that were left out get NA rows in the stored matrix
+  change_mtx <- matrix(NA_real_, ncol(sbird_sce), ncol(change_used), dimnames = list(colnames(sbird_sce), colnames(change_used)))
+  if(any(no_value)) change_mtx[!no_value, ] <- change_used else change_mtx <- change_used
   SingleCellExperiment::reducedDim(sbird_sce, paste0(assay, '_changepoint')) <- change_mtx
 
   # Make graph using euclidean distance of the change matrix
-  knn_graph <- RANN::nn2(change_mtx, k = k)
+  knn_graph <- RANN::nn2(change_used, k = k)
   knn_matrix <- knn_graph$nn.idx
 
   # perform clustering
-  membership <- clustering(knn_matrix = knn_matrix, res = res)
+  membership_used <- clustering(knn_matrix = knn_matrix, res = res)
 
   # Clusters under min_size are marked as 0
-  subclones <- unique(membership)
-  subclone_counts <- sapply(subclones, function(x) sum(membership == x))
-  membership[membership %in% subclones[subclone_counts < min_size]] <- 0
+  subclones <- unique(membership_used)
+  subclone_counts <- sapply(subclones, function(x) sum(membership_used == x))
+  membership_used[membership_used %in% subclones[subclone_counts < min_size]] <- 0
+  membership <- membership_used
+  if(any(no_value)){
+    membership <- rep(NA, length(no_value))
+    membership[!no_value] <- membership_used
+  }
 
   # Add the subclone information to the SingleCellExperiment object
   if(column_name %in% colnames(SummarizedExperiment::colData(sbird_sce))){
@@ -152,8 +176,13 @@ clustering <- function(knn_matrix, res = 'auto', symmetrize = c('mean', 'prod'))
   relations$from <- paste0('Cell_', sapply(parts, `[`, 1))
   relations$to   <- paste0('Cell_', sapply(parts, `[`, 2))
 
+  # 1.15.0: the vertices are given in cell order. Without them igraph orders the vertices by their first
+  # appearance in the edge table, which is sorted by the text key ("1_10" before "1_2"): the membership then came
+  # back in that order and was attached to the wrong cells (10 cells or more), and a cell without an edge was
+  # missing from it.
   graph <- igraph::graph_from_data_frame(relations[, c('from', 'to', 'weight')],
-                                         directed = FALSE)
+                                         directed = FALSE,
+                                         vertices = data.frame(name = paste0('Cell_', seq_len(n_cells))))
   if (res == 'auto') {
     optim_res <- stats::optim(par = 1, fn = leiden, graph = graph,
                               return_modularity = TRUE, method = 'L-BFGS-B',

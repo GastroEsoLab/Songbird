@@ -48,5 +48,7 @@ plot_heatmap(
 a heatmap object if return = TRUE, otherwise plots the heatmap
 }
 \description{
-Data Heatmap Plotter
+Plots one assay as a cells x bins heatmap. NA values are drawn as 0. In an assay whose name contains "copy",
+a cell whose values are all NA (a cell without a call; in the default pipeline of 1.15.0 a cell without an
+estimate) is drawn as a white row, not as 0 copies. Such cells are clustered as before.
 }

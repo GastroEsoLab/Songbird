@@ -61,6 +61,23 @@ test_that("adjacency_qc recovers g and mu' from the line and flags a cell off it
   expect_lt(abs(out$adj_Y[1] - 100), 1)                       # Y = mu * H = 100 for H = 1/2
 })
 
+test_that("adjacency_qc fits the line on the cells of the calling estimate (1.15.0)", {
+  H <- c(rep(1 / 2, 15), rep(1 / 4, 10), rep(1 / 3, 6))
+  shift <- c(rep(0, 30), 0.08)
+  ref <- adjacency_qc(adj_sce(H, shift = shift))
+  # method "window" (ploidy_source "window"): the same fit as with "hmm"
+  w <- adj_sce(H, shift = shift); w$ploidy_source <- "window"
+  expect_equal(adjacency_qc(w)$adj_z, ref$adj_z)
+  # the default estimate makes the calls and the HMM ran as a second opinion: ploidy_source decides, not hmm_source
+  b <- adj_sce(H, shift = shift); b$ploidy_source <- "excess"; b$hmm_source <- "too_shallow"
+  expect_equal(adjacency_qc(b)$adj_z, ref$adj_z)
+  # cells without a call are left out of the fit, and still get a z
+  n <- adj_sce(H, shift = shift); n$ploidy_source <- c(rep("excess", 30), "no_estimate"); n$hmm_source <- "hmm"
+  on <- adjacency_qc(n)
+  expect_true(is.finite(on$adj_z[31]))
+  expect_equal(which(on$qc_adjacency), 31L)
+})
+
 test_that("adjacency_qc sets no flags where the line does not hold", {
   H <- withr::with_seed(3, stats::runif(30, 0.25, 0.5))
   sce <- adj_sce(H, noise = 0.2, seed = 4)

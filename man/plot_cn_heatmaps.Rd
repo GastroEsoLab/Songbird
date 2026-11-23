@@ -18,7 +18,7 @@ plot_cn_heatmaps(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall}}
 
 \item{file}{path of the PDF to write}
 
@@ -28,7 +28,7 @@ plot_cn_heatmaps(
 
 \item{raw_window}{number of bins summed for the per-bin overlap and adjacency panels}
 
-\item{order}{TRUE orders cells by cycle label and HMM ploidy}
+\item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
 \item{kmax}{values are clipped at this copy number}
 
@@ -53,6 +53,16 @@ By default the segments are those of the read-depth segmentation, so the three s
 same segments; \code{segmentation = "hmm"} uses the overlap HMM's segments, and the overlap panel then shows the
 HMM states. Single bins hold only a few overlap and adjacency events, so their per-bin panels are noisy;
 \code{raw_window} > 1 sums neighbouring bins. Page 1 shows all six; then each heatmap follows on its own page.
-Cells are ordered by cycle label and HMM ploidy (if available) and annotated with cycle label, ploidy source
-and \code{qc_pass}. All panels share the copy-number colours of \code{plot_heatmap}.
+Cells are ordered by cycle label and by the ploidy that made the calls (if available) and annotated with cycle
+label, ploidy source and \code{qc_pass}. The ploidy is the one of the estimate that makes the calls (the
+estimate that \code{ploidy_correction} ran last): colData \code{corr.ploidy} of the cells with
+\code{ploidy_source} "excess" for the default estimate (1.15.0), also when \code{overlap_hmm} was run after it;
+\code{hmm_ploidy} when the overlap HMM makes the calls, as in 1.14.0. All panels share the copy-number colours
+of \code{plot_heatmap}.
+}
+\details{
+The read-depth panels use the assay \code{copy} and the scale that made the calls (see
+\code{cn_estimate_matrices}). A cell without a call (colData \code{copy_anchor} "none") is a white row in both
+of them, also when the object holds HMM states for it. \code{segmentation = "hmm"} needs the assay
+\code{hmm_cn}; the default object of 1.15.0 does not have it.
 }

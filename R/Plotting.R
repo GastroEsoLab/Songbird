@@ -1,6 +1,10 @@
 
 #' Data Heatmap Plotter
 #'
+#' Plots one assay as a cells x bins heatmap. NA values are drawn as 0. In an assay whose name contains "copy",
+#' a cell whose values are all NA (a cell without a call; in the default pipeline of 1.15.0 a cell without an
+#' estimate) is drawn as a white row, not as 0 copies. Such cells are clustered as before.
+#'
 #' @param sce songbird object
 #' @param assay_name the name of the assay to plot
 #' @param cell_attribs column name of the metadata you want plotted next to the cells
@@ -23,6 +27,9 @@ plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
 
   # Extract the matrix and split by chromosomes
   matrix <- t(SummarizedExperiment::assay(sce, assay_name))
+  # 1.15.0: cells without any value in a copy assay (cells without a call). They are clustered as before (as
+  # zeros), but drawn in white, not as 0 copies
+  no_call <- grepl('copy', assay_name) & (rowSums(!is.na(matrix)) == 0)
   matrix[is.na(matrix)] <- 0
   chr_names <- SingleCellExperiment::rowData(sce)$chr
 
@@ -99,8 +106,15 @@ plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
   }
 
 
+  # white over the rows of cells without a call (NULL when there are none: the heatmap is then as before)
+  blank_rows <- if(any(no_call)) function(j, i, x, y, width, height, fill){
+    sel <- no_call[i]
+    if(any(sel)) grid::grid.rect(x[sel], y[sel], width[sel], height[sel], gp = grid::gpar(fill = 'white', col = NA))
+  } else NULL
+
   # Plot the heatmap
   p <- ComplexHeatmap::Heatmap(matrix,
+               layer_fun = blank_rows,
                cluster_columns = F,
                cluster_rows = T,
                show_row_names = show_cellNames,
@@ -155,10 +169,19 @@ get_binMetadata <- function(sce){
 
 #' plot_cell
 #'
+#' Plots one cell along the genome: the values of \code{assay} over the corrected reads per bin (assay
+#' \code{reads}), which are scaled to the mean of \code{assay}. An assay whose name contains "copy" (\code{copy},
+#' \code{copy_A}, ...) is drawn with the copy-number colours of \code{plot_heatmap}; any other assay is drawn in
+#' black over grey reads. A cell without values in \code{assay} (in the default pipeline of 1.15.0: a cell
+#' without a call, whose \code{copy} column is NA) gives a message and a plot of its reads alone, in grey, on
+#' their own scale.
+#'
 #' @param sbird_sce songbird object
 #' @param cell cell name to plot
 #' @param assay assay to plot. Will be overlaid over reads
-#' @param chr chromosome to plot, if NULL all chromosomes will be plotted
+#' @param chr chromosome(s) to plot, for example \code{"3"} or \code{c("3", "X")} (with or without "chr"); if
+#'   NULL all chromosomes will be plotted. Only the bins of these chromosomes are drawn (before 1.15.0 the
+#'   argument had no effect). The reads keep the scale of the whole cell. An unknown chromosome is an error.
 #' @param return_plot if TRUE, returns the plot object instead of plotting it
 #'
 #' @return a ggplot object or plots the data
@@ -170,14 +193,39 @@ plot_cell <- function(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot =
   dat <- data.frame(copy = copy_mtx[,colnames(copy_mtx)==cell,drop=T],
                     reads = reads_mtx[,colnames(reads_mtx)==cell,drop=T],
                     bin_number = seq(1, nrow(reads_mtx)),
-                    bin_name = rownames(reads_mtx))
+                    bin_name = if(is.null(rownames(reads_mtx))) rep(NA_character_, nrow(reads_mtx)) else rownames(reads_mtx))
+  # 1.15.0: a cell without a call has no values to scale the reads to; show the reads alone
+  no_values <- !any(is.finite(dat$copy))
+  if(no_values){
+    message('plot_cell: cell ', cell, ' has no values in the assay "', assay, '" (no call); only its reads are shown')
+  }
   dat$outlier <- dat$copy > stats::quantile(dat$copy, 0.95, na.rm = T)
   # Scale the reads to fit on the plot grid
-  deviation <- mean(dat$copy, na.rm = TRUE) / mean(dat$reads, na.rm = TRUE)
+  deviation <- if(no_values) 1 else mean(dat$copy, na.rm = TRUE) / mean(dat$reads, na.rm = TRUE)
   dat$adj_reads <- dat$reads*deviation
 
+  # The chromosome of each bin: from the row names ("<chr>_..."); an object without row names uses rowData chr
+  # (1.15.0)
+  rd_chr <- SummarizedExperiment::rowData(sbird_sce)$chr
+  dat$chr <- if(!is.null(rownames(reads_mtx))) gsub('^([0-9]+|X|Y)_.*', '\\1', dat$bin_name) else
+    if(!is.null(rd_chr)) sub('^chr', '', as.character(rd_chr)) else rep('', nrow(dat))
+  # 1.15.0: the bins of the requested chromosome(s) are selected here, before the plot is built. Before, the
+  # selection came after the plot was built and had no effect. The scale of the reads and the outlier limit
+  # above are those of the whole cell, so a chromosome looks the same alone and in the whole-genome plot.
+  if(!is.null(chr)){
+    keep <- sub('^chr', '', dat$chr) %in% sub('^chr', '', as.character(chr))
+    if(!any(keep)) stop('plot_cell: no bin of chromosome ', paste(chr, collapse = ', '), ' in the object')
+    dat <- dat[keep, , drop = FALSE]
+  }
+
   # Set plotting max based on outliers
-  if(assay == 'copy'){
+  # the copy colours for every assay whose name contains "copy", as plot_heatmap does (1.15.0; before, only "copy")
+  use_colors <- grepl('copy', assay) && !no_values
+  if(no_values){
+    ymax <- 1.05 * stats::quantile(dat$adj_reads, 0.999, na.rm = T)
+    if(!is.finite(ymax) || ymax <= 0) ymax <- 1
+    p <- ggplot2::ggplot(dat, ggplot2::aes(x = bin_number, y = adj_reads)) + ggplot2::geom_point(size = 0.3, color = 'grey', na.rm = TRUE)
+  }else if(use_colors){
     ymax <- max(10,max(dat$copy[!dat$outlier], na.rm = T))
 
     colors <- c('#496bab', '#9fbdd7', '#c1c1c1', '#e9c47e',
@@ -193,19 +241,22 @@ plot_cell <- function(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot =
       ggplot2::geom_point(ggplot2::aes(y = copy))
   }
 
-  # Get the plotting position for the chromsomes
-  dat$chr <- gsub('^([0-9]+|X|Y)_.*', '\\1', dat$bin_name)
+  # Get the plotting position for the chromsomes, from the bins that are drawn (bin_number is the position of a
+  # bin in the whole object, also when only some chromosomes are drawn)
   chr_labels <- unique(dat$chr)
-  chr_locs <- sapply(chr_labels, function(x) mean(which(dat$chr == x)))
-  border_locs <- sapply(chr_labels, function(x) max(which(dat$chr == x)))
-  border_locs <- border_locs[1:(length(border_locs)-1)]
+  chr_locs <- sapply(chr_labels, function(x) mean(dat$bin_number[dat$chr == x]))
+  border_locs <- sapply(chr_labels, function(x) max(dat$bin_number[dat$chr == x]))
+  border_locs <- border_locs[seq_len(length(border_locs)-1)]
   all_locs <- c(chr_locs, border_locs)
   all_labels <- c(chr_labels, rep('', length(border_locs)))
   all_tics <- c(rep(NA, length(chr_locs)), rep('black', length(border_locs)))
 
-  if(!is.null(chr)){dat <- dat[dat$chr==chr,]}
-  p <- p + ggplot2::scale_color_manual(name = 'Copy\nNumber', values = colors) +
-    ggplot2::scale_y_continuous(name = 'Copy Number', breaks = seq(0, ymax, 1), labels = seq(0, ymax, 1), limits = c(0, ymax)) +
+  # the colour scale only where the copy colours are used (it was called with an undefined object for other assays)
+  if(use_colors) p <- p + ggplot2::scale_color_manual(name = 'Copy\nNumber', values = colors)
+  y_breaks <- if(no_values) ggplot2::waiver() else seq(0, ymax, 1)
+  y_name <- if(no_values) 'Reads (corrected), no call' else 'Copy Number'
+  p <- p +
+    ggplot2::scale_y_continuous(name = y_name, breaks = y_breaks, labels = y_breaks, limits = c(0, ymax)) +
     ggplot2::scale_x_continuous(name = 'Chromosome', breaks = all_locs, labels = all_labels) + ggplot2::theme_classic() +
     ggplot2::theme(axis.ticks.x = ggplot2::element_line(color = all_tics))
 

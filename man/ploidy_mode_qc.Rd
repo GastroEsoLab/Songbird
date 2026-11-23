@@ -7,7 +7,7 @@
 ploidy_mode_qc(
   sbird_sce,
   group = NULL,
-  ploidy = "hmm_ploidy",
+  ploidy = NULL,
   tol = 0.12,
   min_share = 0.1,
   min_cells = 10L,
@@ -19,8 +19,9 @@ ploidy_mode_qc(
 
 \item{group}{NULL (one group) or the name of a colData column}
 
-\item{ploidy}{name of the colData column with the ploidy (default: the ploidy of the overlap HMM of
-\code{ploidy_correction})}
+\item{ploidy}{NULL (default: the ploidy that made the copy calls, see Details) or the name of the colData
+column with the ploidy. Before 1.15.0 the default was \code{"hmm_ploidy"}; on an object of the overlap HMM
+the default reads the same numbers. The function writes flags only and changes no ploidy}
 
 \item{tol}{relative distance to a mode within which a cell belongs to it}
 
@@ -31,7 +32,8 @@ least this number of cells}
 }
 \value{
 the songbird object with colData \code{ploidy_mode}, \code{ploidy_mode_dev} and \code{qc_off_mode},
-  and \code{metadata(sbird_sce)$ploidy_mode_qc}: the arguments and, for each group, the modes
+  and \code{metadata(sbird_sce)$ploidy_mode_qc}: the arguments (\code{ploidy} is "call_ploidy" for the
+  default) and, for each group, the modes
   (\code{modes}), the number of cells of each mode (\code{mode_cells}), the expected ploidies
   (\code{expected}: the modes and, with \code{doubled}, the doubles that are not within \code{tol} of a
   mode) and the covered share of their range (\code{covered}).
@@ -45,8 +47,15 @@ group.
 \details{
 For each group:
 \enumerate{
-  \item the cells with a ploidy are taken (and, when colData \code{ploidy_source} is present and \code{ploidy}
-    is \code{"hmm_ploidy"}, only cells whose \code{ploidy_source} is "hmm" or NA);
+  \item the cells with a ploidy are taken. With the default \code{ploidy = NULL} (1.15.0) this is the ploidy
+    that made the copy calls: colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess"
+    (the default estimate), "hmm" (the overlap HMM) or "window" (method "window"); on an object without
+    \code{corr.ploidy} it is \code{hmm_ploidy}, else \code{scale_ploidy}. \code{ploidy_source} is the source
+    of the estimate that makes the calls, so an overlap HMM that was run as a second opinion is not read.
+    With a column name the column is read as it is; for \code{"hmm_ploidy"} only the cells whose source in
+    the HMM run is "hmm" are taken. That source is colData \code{hmm_source} (written by every run of
+    \code{overlap_hmm}); on an object without the column it is \code{ploidy_source} when the overlap HMM
+    makes the calls. Cells for which no source of the HMM run is known (NA) are taken, as before 1.15.0;
   \item a mode is the ploidy with the most cells within the relative distance \code{tol}; its centre is the
     median of these cells. It is kept when it holds at least \code{min_share} of the cells of the group and at
     least \code{min_cells} cells. Its cells are set aside and the search is repeated;

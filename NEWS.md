@@ -12,6 +12,47 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.15.0 (branch `overlap_hmm`, 2026-11-20)
+
+The new estimate (`cell_excess_A`, excess A) makes the copy calls by default (`TODO.md` item R14; decisions of the user of 2026-11-20). The model of `cell_excess_A` is not changed. **Results change for every object**: the default calls now come from another estimate, cells below the fragment limit get no call, and `identify_subclones` attaches its labels to the right cells.
+
+## Changed defaults
+
+- **`ploidy_correction(method = NULL)` is `"excess"`.** It runs `cell_excess_A` and writes `corr.ploidy` (= `scale_ploidy`), `ploidy_source` ("excess"; "too_shallow" below `min_fragments`; "no_estimate" for a cell without a fit for another reason), `overlap_g`, `overlap_fragments`, `wgd` = NA. New arguments `group` (prior of A per group) and `excess_args` (further arguments of `cell_excess_A`).
+  - An object without overlap counts is now an error that names `method = "window"`. Before, the window method (clustering and the test for a doubled ploidy, `detect_wgd`) was chosen without a word.
+  - `method = "overlap"` (overlap HMM with offset F, the default of 1.5.0 to 1.14.0) and `method = "window"` are unchanged and run on request. `method = "window"` now writes `ploidy_source` = "window".
+  - The method that ran last is recorded in `metadata(sce)$ploidy_method`.
+- **`copyCall(anchor = NULL)` follows that method.** New anchor `"excess"`: the assay `copy` is `copy_A` as it is, for every cell with an estimate. `copy_anchor` has the values "excess", "hmm", "peak", "none".
+- **A cell without an anchor gets no call** (NA copy numbers, `copy_anchor` "none"), under every anchor. New argument `fallback = c("none", "peak")`; `"peak"` gives the behaviour of 1.14.0. Up to 1.14.0 these cells went into the search over modal states (`fitMeans` / `sanitize_ploidy`, which leaves out half and twice the expected ploidy): pooled-ratio and shallow cells, and HMM cells with fewer than 10 bins to set the scale (these under the label "hmm").
+  - With `anchor = NULL` an object without an estimate, or with the ploidy of `method = "window"`, is an error that names `anchor = "peak"`. An anchor given by name that no cell can serve gives a warning.
+- **`overlap_hmm` writes `hmm_source`** (the source of that run) and changes `ploidy_source` and `corr.ploidy` only when the overlap HMM is the estimate that makes the calls. Run after the default estimate it is a second opinion.
+- **`cell_excess_A` without a g** on an object without `overlap_g` is an error. Before, every cell got "no_estimate" without a message.
+- **`ploidy_mode_qc(ploidy = NULL)`** reads the ploidy that made the calls. Before, the default was `"hmm_ploidy"`.
+
+## No doubling logic in the default pipeline
+
+Audit by three independent readers (2026-11-20): logic that changes a call by a rule about a doubled or halved genome exists in three places, all in the older paths: `detect_wgd` (`method = "window"`), `sanitize_ploidy` and the search of `fitMeans`. None of them runs unless it is asked for (`method = "window"`, `anchor = "peak"`, `fallback = "peak"`); a test and a trace on real cells confirm 0 entries in the default pipeline. `cell_cycle_label`, `km_label`, `ploidy_mode_qc(doubled = TRUE)` and `ploidy_call` write labels and flags; no call depends on them. A limit that is not a rule: a cell with one copy state gets its scale from the excess of its group (see `cell_excess_A`).
+
+## Readers follow the estimate that made the calls
+
+- `cell_cycle_label`, `ploidy_summary` (new columns `ploidy_cells`, `ploidy_median`, `ploidy_q10`, `ploidy_q90`; the `hmm_ploidy_*` columns only when the HMM ran), `ploidy_mode_qc`, `cell_qc_score`, `sphase_score`, `adjacency_qc`, `overlap_qc` and all QC plots run on an object without the HMM columns and read `corr.ploidy` and the assay `copy`.
+- `overlap_qc`: the flags that describe the HMM (`qc_top_state`, `qc_depth_vs_hmm`, `qc_above_range`) are NA when it did not run, and count for `qc_pass` only when the HMM makes the calls. `qc_pass` is FALSE for a cell without a call (`copy_anchor` "none"). `qc_shallow` after `method = "window"` means "no `corr.ploidy`".
+- `qc_overall`: new checks **`no_call`** (fail: the cell has no copy call; read from `copy_anchor` "none" under any estimate, so the cells of the old path that lost their call in this version fail too) and **`scale_status`** (warn: `A_status` is ambiguous, no_low_state, at_limit or off_prior).
+  - The checks of the overlap HMM (`above_range`, `hmm_top_state`, `F_unreliable`, `depth_vs_hmm`) judge a cell only when the HMM makes the calls. When another estimate makes them and the HMM also ran, a fired one is listed as a marker `<check>_hmm_only` and changes neither the verdict nor the score. `scale_disagreement` (the two estimates differ) stays a warning.
+  - On an object without the HMM the marker `scale_not_assessed` is no longer written.
+- Plots: titles say "ploidy" with its source; the depth scale of a cell is `scale_rpcn`; a cell without a call is drawn without copy numbers; panels coloured by HMM state use the delivered copy number when the HMM did not run.
+
+## Bug fixes
+
+- **`clustering()` returned the membership in the vertex order of the graph, not in cell order** (the edge table is sorted by a text key, so the order was 1, 10, 11, ..., 2, 20, ...). With 10 cells or more `identify_subclones` attached the subclone labels to the wrong cells, and a cell without an edge was missing from the result. This also affected the clusters of `ploidy_correction(method = "window")`. Every `subclone` column and every heatmap split by subclone made before 1.15.0 is affected.
+- `identify_subclones`: cells without a value in the assay (no call) are left out with a message and get NA. Before, they were clustered as cells without any change of copy number.
+- `plot_cell`: an assay other than exactly "copy" (for example "copy_A") used an undefined colour object; the argument `chr` had no effect.
+- `copyCall(n_cpu = NULL)` on a machine with one core asked for 0 cores.
+
+## Tests
+
+New file `test-default-pipeline.R` (the default pipeline end to end; the search functions are never entered; runs in another order; the old paths on request) and `test-clustering.R`; additions in the test files of every reader. The tests of the old estimate now ask for it by name (`method = "overlap"`).
+
 # Songbird 1.14.0 (branch `overlap_hmm`, 2026-11-19)
 
 Split-half validation of the two ploidy estimates (`TODO.md` item R12; idea of the user, 2026-11-15). No estimate, call or QC verdict changes.

@@ -14,13 +14,14 @@ cn_estimate_matrices(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall}
 (adjacency needs \code{adjacency_qc})}
 
 \item{cells}{cells (logical, indices or column names); NULL = all}
 
 \item{segmentation}{"depth" (runs of the read-depth segmentation, shared by all three signals) or "hmm" (runs
-of the overlap HMM; the overlap panel then shows the HMM states)}
+of the overlap HMM; the overlap panel then shows the HMM states). "hmm" needs the assay \code{hmm_cn}
+(\code{ploidy_correction(method = "overlap")}) and stops without it}
 
 \item{raw_window}{number of bins summed for the per-bin overlap and adjacency values (1 = single bins)}
 
@@ -35,4 +36,23 @@ a list: \code{mats} (named list of six matrices: depth_raw, depth_seg, overlap_r
 \description{
 Six copy-number matrices (autosomal bins x cells) for \code{plot_cn_heatmaps}: read depth, overlaps and
 adjacency, each per bin and segmented.
+}
+\details{
+Reads the assays \code{reads}, \code{segmented}, \code{copy}, the overlap counts and, when present,
+\code{hmm_cn}.
+
+\code{depth_seg} is the assay \code{copy} as delivered. A cell without a call has NA there. Only when the
+object has no assay \code{copy} at all (\code{copyCall} was not run) it is the segmented read depth divided by
+the scale below, rounded.
+
+\code{depth_raw} is the read depth on the scale that made the calls of the cell (colData \code{copy_anchor},
+written by \code{copyCall}):
+\itemize{
+  \item "excess": colData \code{scale_rpcn};
+  \item "hmm", or an object without \code{copy_anchor} (1.14.0 and earlier): the median of segmented / hmm_cn,
+    or of segmented / copy when there are fewer than 10 usable HMM bins;
+  \item "peak": the median of segmented / copy;
+  \item "none" (a cell without a call): no scale, NA. No copy numbers are drawn from read depth for a cell
+    without a call, also when the object holds HMM states for it.
+}
 }

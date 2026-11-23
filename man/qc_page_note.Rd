@@ -24,6 +24,8 @@ own line, above the 1.8.0 line, so that neither runs off the page:
     \code{qc_overall} is NA;
   \item offset: \code{F_cell} +- \code{F_cell_se} with \code{F_status} (\code{cell_offset_F}); only the
     status when \code{F_cell} is NA;
+  \item excess of the default estimate (1.15.0): \code{A_cell} +- \code{A_cell_se} with \code{A_status}
+    (\code{cell_excess_A}); only the status when \code{A_cell} is NA;
   \item unidentified bins: \code{hmm_unidentified_frac} in \% (\code{overlap_hmm}).
 }
 1.8.0 line:

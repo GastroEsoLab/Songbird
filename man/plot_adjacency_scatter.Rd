@@ -16,8 +16,7 @@ plot_adjacency_scatter(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{adjacency_qc}
-(or \code{overlap_qc})}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})}
 
 \item{file}{path of the PDF to write}
 
@@ -25,7 +24,7 @@ plot_adjacency_scatter(
 
 \item{states}{copy numbers of the theoretical lines}
 
-\item{order}{TRUE orders cells by cycle label and HMM ploidy}
+\item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
 \item{expectation}{'panel' (default) or 'mask' expected counts}
 
@@ -39,7 +38,8 @@ Writes a PDF with one page per cell: each dot is a bin (autosomal \code{overlap_
 expected count of same-molecule neighbours if the bin had one copy, mu' N(N-1)/L with the run's mu' from
 \code{adjacency_qc}, and y = the observed neighbours above background, D_sig - 3/26 D_bg (\code{count_adjacency}).
 Neighbours come from the same copy, so the expected count falls as 1/k: the grey dashed lines are y = x/k for
-1-8 copies. Dots are coloured by the bin's HMM state.
+1-8 copies. Dots are coloured by the bin's HMM state, or by the delivered copy number (assay \code{copy}) when
+the object has no assay \code{hmm_cn} (see \code{plot_overlap_scatter}).
 }
 \details{
 The same four fits as in \code{plot_overlap_scatter} are drawn (black: least squares; green: identity-link

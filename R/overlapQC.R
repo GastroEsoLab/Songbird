@@ -1,5 +1,7 @@
 # Calibration, cell-cycle labels and per-cell QC for the overlap-based ploidy (Phase 3 of the 2026-11 fix plan).
-# All functions need a songbird object after ploidy_correction(method = "overlap").
+# fit_overlap_g needs a songbird object after ploidy_correction(method = "overlap"). From 1.15.0 the other
+# functions read the ploidy that made the calls (call_ploidy), so they also run after the default
+# ploidy_correction (method "excess").
 
 # rows used by the overlap HMM: autosomal bins of overlap_bin_set
 hmm_rows <- function(sbird_sce){
@@ -22,10 +24,12 @@ cell_index <- function(sbird_sce, cells){
 #' copy number. The default uses G2 cells of a diploid control (k = 4). In the 2026-11 review, a g fitted at
 #' k = 2 (G1 cells, about 1.04) was wrong at 4 copies and above (about 0.98), while a g fitted at k = 4 kept 2
 #' copies and corrected 6 and 8. Cells are used if their HMM ploidy is within \code{k +- tol}, if at least
-#' \code{min_frac_modal} of their HMM bins are in one state (uniform cells), and if their ploidy came from the HMM.
+#' \code{min_frac_modal} of their HMM bins are in one state (uniform cells), and if their source in the HMM run
+#' is "hmm" (colData \code{hmm_source}; \code{ploidy_source} on an object of 1.14.0 or earlier).
 #' Per cell, r = sum C / sum E over its HMM bins in state \code{k}; g = median(r) / ((k - 1)/k).
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} (any g)
+#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} or \code{overlap_hmm}
+#'   (any g)
 #' @param cells control cells (logical, indices or column names); NULL = all cells
 #' @param k copy number of the control cells to use
 #' @param tol accepted distance of the HMM ploidy from \code{k}
@@ -40,10 +44,11 @@ fit_overlap_g <- function(sbird_sce, cells = NULL, k = 4, tol = 0.5, min_frac_mo
                           expectation = c('panel', 'mask'), min_cells = 5){
   expectation <- match.arg(expectation)
   cd <- SummarizedExperiment::colData(sbird_sce)
-  if(!all(c('hmm_ploidy', 'hmm_frac_modal', 'ploidy_source') %in% names(cd))){
+  if(!all(c('hmm_ploidy', 'hmm_frac_modal') %in% names(cd)) || !any(c('ploidy_source', 'hmm_source') %in% names(cd))){
     stop('fit_overlap_g needs ploidy_correction(method = "overlap") first')
   }
-  cand <- which(cell_index(sbird_sce, cells) & cd$ploidy_source %in% 'hmm' & is.finite(cd$hmm_ploidy) &
+  # the source of the cell in the HMM run (1.15.0: also when another estimate makes the calls)
+  cand <- which(cell_index(sbird_sce, cells) & hmm_src(sbird_sce) %in% 'hmm' & is.finite(cd$hmm_ploidy) &
                   abs(cd$hmm_ploidy - k) <= tol & cd$hmm_frac_modal >= min_frac_modal)
   out <- list(g = NA_real_, k = k, n_cells = length(cand), r_median = NA_real_, r_q10 = NA_real_,
               r_q90 = NA_real_, cells = cand)
@@ -69,26 +74,35 @@ fit_overlap_g <- function(sbird_sce, cells = NULL, k = 4, tol = 0.5, min_frac_mo
 
 #' cell_cycle_label
 #'
-#' Labels each cell by its HMM ploidy relative to the G1 ploidy of its group. The G1 ploidy (\code{cycle_base})
-#' is the lowest clear peak of the group's HMM ploidies: a peak of their density on the log2 scale (bandwidth
-#' \code{bw}) at least \code{min_rel_height} times the highest peak, refined as the median of the cells within
-#' 15\% of it. Single odd cells below the G1 population therefore do not set the base. ratio = HMM ploidy / base,
-#' labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). Cells without an HMM ploidy get NA.
+#' Labels each cell by its ploidy relative to the G1 ploidy of its group. The ploidy of a cell is the ploidy
+#' that made its copy calls (1.15.0): colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is
+#' "excess" (the default estimate, \code{cell_excess_A}), "hmm" (the overlap HMM) or "window"
+#' (\code{ploidy_correction(method = "window")}). \code{ploidy_source} is the source of the estimate that makes
+#' the calls; an overlap HMM that was run as a second opinion (colData \code{hmm_source}, \code{hmm_ploidy}) is
+#' not read. Before 1.15.0 the function
+#' read \code{hmm_ploidy}; for an object of the overlap HMM the two are the same number. The G1 ploidy
+#' (\code{cycle_base}) is the lowest clear peak of the ploidies of the group: a peak of their density on the log2
+#' scale (bandwidth \code{bw}) at least \code{min_rel_height} times the highest peak, refined as the median of
+#' the cells within 15\% of it. Single odd cells below the G1 population therefore do not set the base.
+#' ratio = ploidy / base, labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). Cells without
+#' such a ploidy (for example \code{ploidy_source} "too_shallow" or "no_estimate") get NA.
 #' In a sample of two-cell wells the labels are relative to the lowest group (e.g. "G2" = twice the 2 + 2
-#' wells). A cell after whole-genome doubling reads as "G2".
+#' wells). A cell after whole-genome doubling reads as "G2". The labels change no copy call.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")}
+#' @param sbird_sce songbird object after \code{ploidy_correction}
 #' @param group NULL (all cells together) or the name of a colData column (e.g. sample or clone)
 #' @param breaks ratio boundaries between G1, S, G2 and >G2
-#' @param bw bandwidth of the density of log2 HMM ploidies
+#' @param bw bandwidth of the density of the log2 ploidies
 #' @param min_rel_height minimum height of the G1 peak relative to the highest peak
 #'
 #' @return the songbird object with colData \code{cycle_base}, \code{cycle_ratio} and \code{cycle_label}
 #' @export
 cell_cycle_label <- function(sbird_sce, group = NULL, breaks = c(1.2, 1.8, 2.3), bw = 0.05, min_rel_height = 0.25){
   cd <- SummarizedExperiment::colData(sbird_sce)
-  p <- cd$hmm_ploidy
-  ok <- cd$ploidy_source %in% 'hmm' & is.finite(p) & p > 0
+  # the ploidy that made the calls (1.15.0): corr.ploidy where ploidy_source is "excess", "hmm" or "window"
+  cp <- call_ploidy(sbird_sce)
+  p <- cp$ploidy
+  ok <- cp$called & is.finite(p) & p > 0
   grp <- if(is.null(group)) rep('all', ncol(sbird_sce)) else as.character(cd[[group]])
   base <- rep(NA_real_, ncol(sbird_sce))
   for(gname in unique(grp)){
@@ -130,12 +144,19 @@ lowest_peak <- function(p, bw = 0.05, min_rel_height = 0.25){
 
 #' ploidy_summary
 #'
-#' Number of cells and median ploidy (HMM, and mean copy call if \code{copyCall} has run) per group.
+#' Number of cells and median ploidy per group. The ploidy is the one that made the copy calls (1.15.0):
+#' colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window"; cells
+#' without a call do not count. The mean copy call is read from the assay \code{copy} (autosomes) if \code{copyCall} has run.
 #'
 #' @param sbird_sce songbird object
 #' @param by names of colData columns to group by (e.g. \code{"cycle_label"})
 #'
-#' @return a data.frame with one row per group
+#' @return a data.frame with one row per group: the columns of \code{by}, \code{cells} (all cells of the
+#'   group), \code{ploidy_cells} (cells with a ploidy), \code{ploidy_median}, \code{ploidy_q10},
+#'   \code{ploidy_q90} and \code{copy_mean_median}. When the object has colData \code{hmm_ploidy} (the overlap
+#'   HMM was run), \code{hmm_ploidy_median}, \code{hmm_ploidy_q10} and \code{hmm_ploidy_q90} are given too, as
+#'   before 1.15.0: they are read from \code{hmm_ploidy} of all cells of the group, whatever their source, and
+#'   also when the overlap HMM is not the estimate that makes the calls.
 #' @export
 ploidy_summary <- function(sbird_sce, by = 'cycle_label'){
   cd <- as.data.frame(SummarizedExperiment::colData(sbird_sce))
@@ -146,13 +167,21 @@ ploidy_summary <- function(sbird_sce, by = 'cycle_label'){
   }else{
     cd$copy_mean <- NA_real_
   }
+  pl <- call_ploidy(sbird_sce)$ploidy
+  has_hmm <- 'hmm_ploidy' %in% names(cd)
   key <- interaction(cd[by], drop = TRUE, sep = ' | ', lex.order = TRUE)
   q <- function(v, p) as.numeric(stats::quantile(v, p, na.rm = TRUE, names = FALSE))
   do.call(rbind, lapply(split(seq_len(nrow(cd)), key), function(i){
-    data.frame(cd[i[1], by, drop = FALSE], cells = length(i),
-               hmm_ploidy_median = stats::median(cd$hmm_ploidy[i], na.rm = TRUE),
-               hmm_ploidy_q10 = q(cd$hmm_ploidy[i], 0.1), hmm_ploidy_q90 = q(cd$hmm_ploidy[i], 0.9),
-               copy_mean_median = stats::median(cd$copy_mean[i], na.rm = TRUE), row.names = NULL)
+    out <- data.frame(cd[i[1], by, drop = FALSE], cells = length(i), ploidy_cells = sum(is.finite(pl[i])),
+                      ploidy_median = stats::median(pl[i], na.rm = TRUE),
+                      ploidy_q10 = q(pl[i], 0.1), ploidy_q90 = q(pl[i], 0.9), row.names = NULL)
+    if(has_hmm){
+      out$hmm_ploidy_median <- stats::median(cd$hmm_ploidy[i], na.rm = TRUE)
+      out$hmm_ploidy_q10 <- q(cd$hmm_ploidy[i], 0.1)
+      out$hmm_ploidy_q90 <- q(cd$hmm_ploidy[i], 0.9)
+    }
+    out$copy_mean_median <- stats::median(cd$copy_mean[i], na.rm = TRUE)
+    out
   }))
 }
 
@@ -167,6 +196,9 @@ ploidy_summary <- function(sbird_sce, by = 'cycle_label'){
 #' }
 #' So every cell, whatever its copy-number profile, should lie on X = g - (g / mu') * Y. Per group, the line is
 #' fitted by least squares and refitted without residuals above 3 MAD; mu' reflects Tn5 cut spacing and capture.
+#' The line is fitted on the cells whose ploidy made copy calls (\code{ploidy_source} "hmm", or from 1.15.0
+#' "excess" or "window"; all cells when the column is absent); every cell with X and Y gets a z. The source of
+#' a second run of the overlap HMM (\code{hmm_source}) is not read.
 #' Cells with |z| > \code{max_z} (residual / (1.4826 MAD)) are flagged. Flags are only set when the line holds
 #' (R^2 >= \code{min_r2}, negative slope); otherwise they are NA and a warning is given. In run 139566A the line
 #' held in all three samples (R^2 0.93-0.95, HEK included). The intercept is NOT a substitute for
@@ -206,7 +238,10 @@ adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask
   Y[!is.finite(Y)] <- NA_real_
 
   cd <- SummarizedExperiment::colData(sbird_sce)
-  src_ok <- if(is.null(cd$ploidy_source)) rep(TRUE, ncol(sbird_sce)) else cd$ploidy_source %in% 'hmm'
+  # 1.15.0: cells of the default estimate ("excess") and of method "window" fit the line too; before, an object
+  # without HMM cells had no fit. ploidy_source is the source of the estimate that makes the calls
+  src_ok <- if(is.null(cd$ploidy_source)) rep(TRUE, ncol(sbird_sce)) else
+    as.character(cd$ploidy_source) %in% c('hmm', 'excess', 'window')
   grp <- if(is.null(group)) rep('all', ncol(sbird_sce)) else as.character(cd[[group]])
   z <- a_g <- a_mu <- a_r2 <- rep(NA_real_, ncol(sbird_sce))
   flag <- rep(NA, ncol(sbird_sce))
@@ -250,7 +285,19 @@ adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask
 
 #' overlap_qc
 #'
-#' Per-cell QC flags for the overlap-based ploidy and the anchored copy calls:
+#' Per-cell QC flags for the ploidy estimate and the copy calls. Three flags describe the run of the overlap
+#' HMM (\code{qc_top_state}, \code{qc_depth_vs_hmm}, \code{qc_above_range}); they need the assay \code{hmm_cn}
+#' (\code{ploidy_correction(method = "overlap")} or \code{overlap_hmm}). On an object of the default pipeline
+#' (1.15.0, \code{ploidy_correction(method = "excess")}, no \code{hmm_cn}) these three flags and their values
+#' are NA (not assessed); the other flags are made as before.
+#'
+#' \strong{Which estimate makes the calls (1.15.0).} It is the one that \code{ploidy_correction} ran last
+#' (\code{metadata(sbird_sce)$ploidy_method}; read from the values of \code{ploidy_source} on an object without
+#' the record). \code{ploidy_source} is the source of that estimate. The source of a cell in the run of the
+#' overlap HMM is colData \code{hmm_source} (written by every run of \code{overlap_hmm}); on an object without
+#' that column it is \code{ploidy_source} when the overlap HMM makes the calls. The three HMM flags always
+#' describe the HMM run. When another estimate makes the calls ("excess" or "window") they are a second opinion:
+#' they are written, but they do not change \code{qc_pass}.
 #' \itemize{
 #'   \item \code{qc_top_state}: more than half of the HMM bins are in the top state, so the cell probably has more
 #'     copies than the HMM allows (e.g. a doublet of high-ploidy cells);
@@ -260,26 +307,38 @@ adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask
 #'     chromosome: probably a dying cell, a partial nucleus or a mis-segregation product);
 #'   \item \code{qc_depth_vs_hmm}: read depth and HMM states disagree, i.e. the bin-weighted mean of
 #'     |depth / state - 1| over HMM segments of at least 5 bins exceeds \code{depth_hmm_max};
-#'   \item \code{qc_shallow}: the ploidy did not come from the HMM (too few fragments);
-#'   \item \code{qc_above_range}: the cell's \code{ploidy_source} is "above_range" (before 1.8.0 such cells were
-#'     flagged as shallow). It follows \code{overlap_hmm}, so from 1.9.0 it fires for r/g >= 1 (more DNA than the
+#'   \item \code{qc_shallow}: the cell has no estimate that makes copy calls. When the calls come from the
+#'     default estimate: \code{ploidy_source} is "too_shallow" or "no_estimate". With method "window": the cell
+#'     has no \code{corr.ploidy}. Otherwise, as before 1.15.0: the ploidy did not come from the HMM
+#'     (\code{ploidy_source} is not "hmm" or "above_range"; too few fragments);
+#'   \item \code{qc_above_range}: the cell's source in the run of the overlap HMM (see above) is "above_range"
+#'     (before 1.8.0 such cells were flagged as shallow). It follows \code{overlap_hmm}, so from 1.9.0 it fires for r/g >= 1 (more DNA than the
 #'     overlap model can read), for an HMM cell with less than \code{min_identified_share} of its bins identified
 #'     (at most \code{max_identified_state}), and for a pooled-ratio cell whose DNA content K - N F exceeds
 #'     \code{max_identified_state};
 #'   \item \code{qc_adjacency} (if the adjacency assays exist and \code{adjacency = TRUE}): the cell is off the
 #'     overlap / same-molecule-neighbour line (\code{adjacency_qc}); NA where that line does not hold.
 #' }
-#' \code{qc_pass} is TRUE when no flag is set (NA counts as not set). Relative depth is the chromosome's median
+#' \code{qc_pass} is TRUE when no flag that judges the calls is set (NA counts as not set) and the cell has a
+#' copy call. The three HMM flags count only when the overlap HMM makes the calls. From 1.15.0 a cell without a
+#' copy call does not pass: colData \code{copy_anchor} is "none" (after \code{copyCall}); before \code{copyCall}
+#' such a cell is found by \code{qc_shallow}. Relative depth is the chromosome's median
 #' corrected read depth divided by the cell's genome-wide median (autosomal QDNAseq \code{use} bins).
+#' \code{qc_karyotype} and \code{qc_missing_chromosome} read the assay \code{reads} only, so they do not depend
+#' on the estimate. The function changes no ploidy and no copy call.
 #'
 #' The value \code{qc_unidentified_frac} (1.9.0, no flag of its own) is the share of the cell's HMM bins called
 #' above colData \code{hmm_max_identified_state}: the bins whose copy number comes from read depth only. It is NA
 #' for objects without that column (from Songbird 1.8.0 or earlier).
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}
+#' @param sbird_sce songbird object after \code{ploidy_correction} (any method with overlap counts) and
+#'   \code{copyCall}. Read: assays \code{reads}, \code{segmented} and, when present, \code{hmm_cn}; colData
+#'   \code{ploidy_source}, \code{hmm_source}, \code{copy_anchor}, \code{hmm_max_identified_state}; metadata
+#'   \code{ploidy_method}; rowData \code{chr},
+#'   \code{overlap_bin_set}, \code{overlap_use}
 #' @param group NULL (all cells) or the name of a colData column defining groups with a shared karyotype
 #'   (e.g. sample or clone)
-#' @param top_state the HMM's top state
+#' @param top_state the HMM's top state (used only with the assay \code{hmm_cn})
 #' @param karyotype_max,missing_max,depth_hmm_max thresholds (see above)
 #' @param adjacency run \code{adjacency_qc} when the adjacency assays exist
 #'
@@ -294,12 +353,27 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   chr <- as.character(rd$chr)
   n <- ncol(sbird_sce)
   hidx <- hmm_rows(sbird_sce)
-  H <- SummarizedExperiment::assay(sbird_sce, 'hmm_cn')
+  an <- SummarizedExperiment::assayNames(sbird_sce)
+  # 1.15.0: the overlap HMM is optional. Without its assay the three HMM checks are not assessed (NA)
+  has_hmm <- 'hmm_cn' %in% an
+  if(!has_hmm && is.null(cd$ploidy_source)){
+    stop('overlap_qc: the object has neither the assay hmm_cn nor colData ploidy_source; run ploidy_correction ',
+         'first')
+  }
+  miss <- setdiff(c('reads', 'segmented'), an)
+  if(length(miss)) stop('overlap_qc needs the assay(s) ', paste(miss, collapse = ', '))
+  src <- if(is.null(cd$ploidy_source)) rep(NA_character_, n) else as.character(cd$ploidy_source)
+  # the estimate that makes the calls, and the source of each cell in the run of the overlap HMM (1.15.0)
+  method <- qc_call_method(sbird_sce)
+  hmm_calls <- !(method %in% c('excess', 'window'))
+  hsrc <- hmm_src(sbird_sce)
+  if(!hmm_calls && is.null(cd$hmm_source)) hsrc <- rep(NA_character_, n)
+  H <- if(has_hmm) SummarizedExperiment::assay(sbird_sce, 'hmm_cn') else NULL
   reads <- SummarizedExperiment::assay(sbird_sce, 'reads')
   seg <- SummarizedExperiment::assay(sbird_sce, 'segmented')
 
   # top state
-  top_frac <- vapply(seq_len(n), function(j){
+  top_frac <- if(!has_hmm) rep(NA_real_, n) else vapply(seq_len(n), function(j){
     h <- H[hidx, j]; h <- h[is.finite(h)]
     if(length(h)) mean(h == top_state) else NA_real_
   }, numeric(1))
@@ -307,12 +381,14 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   # share of HMM bins above the ceiling (1.9.0): copy number from read depth only
   max_id <- cd$hmm_max_identified_state
   if(is.null(max_id)){
-    message('overlap_qc: colData hmm_max_identified_state is missing (object from Songbird 1.8.0 or earlier); ',
-            'qc_unidentified_frac is NA')
+    if(has_hmm){
+      message('overlap_qc: colData hmm_max_identified_state is missing (object from Songbird 1.8.0 or earlier); ',
+              'qc_unidentified_frac is NA')
+    }
     max_id <- rep(NA_real_, n)
   }
   max_id <- as.numeric(max_id)
-  unid_frac <- vapply(seq_len(n), function(j){
+  unid_frac <- if(!has_hmm) rep(NA_real_, n) else vapply(seq_len(n), function(j){
     h <- H[hidx, j]; h <- h[is.finite(h)]
     if(length(h) && is.finite(max_id[j])) mean(h > max_id[j]) else NA_real_
   }, numeric(1))
@@ -338,7 +414,7 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   # read depth vs HMM state per HMM segment, with the 1.8.0 copyCall anchor (median of segmented / hmm_cn over all
   # HMM bins; unchanged in 1.9.0, although copyCall now anchors on the identified bins only)
   hchr <- chr[hidx]
-  dev <- vapply(seq_len(n), function(j){
+  dev <- if(!has_hmm) rep(NA_real_, n) else vapply(seq_len(n), function(j){
     h <- H[hidx, j]; s <- seg[hidx, j]; r <- reads[hidx, j]
     a <- is.finite(h) & h >= 1 & is.finite(s) & s > 1e-3
     if(sum(a) < 10) return(NA_real_)
@@ -362,20 +438,30 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
   sbird_sce$qc_karyotype_dev <- kary_dev
   sbird_sce$qc_min_chr_depth <- min_chr
   sbird_sce$qc_depth_hmm_dev <- dev
-  sbird_sce$qc_top_state <- (top_frac > 0.5) %in% TRUE
+  # without the HMM assay its three flags are NA: not assessed (qc_overall then does not count them)
+  sbird_sce$qc_top_state <- if(has_hmm) (top_frac > 0.5) %in% TRUE else rep(NA, n)
   sbird_sce$qc_karyotype <- (kary_dev > karyotype_max) %in% TRUE
   sbird_sce$qc_missing_chromosome <- (min_chr < missing_max) %in% TRUE
-  sbird_sce$qc_depth_vs_hmm <- (dev > depth_hmm_max) %in% TRUE
-  # 1.8.0: above-range cells have their own flag instead of being called shallow; it follows ploidy_source, so
-  # from 1.9.0 it also covers too few identified bins and a pooled DNA content above the ceiling
-  sbird_sce$qc_above_range <- cd$ploidy_source %in% 'above_range'
-  sbird_sce$qc_shallow <- !(cd$ploidy_source %in% c('hmm', 'above_range'))
+  sbird_sce$qc_depth_vs_hmm <- if(has_hmm) (dev > depth_hmm_max) %in% TRUE else rep(NA, n)
+  # 1.8.0: above-range cells have their own flag instead of being called shallow; it follows the source of the HMM
+  # run, so from 1.9.0 it also covers too few identified bins and a pooled DNA content above the ceiling
+  sbird_sce$qc_above_range <- if(has_hmm) hsrc %in% 'above_range' else rep(NA, n)
+  # 1.15.0: with calls from the default estimate, a cell is shallow when that estimate gave it no call; with
+  # method "window", when it has no ploidy
+  sbird_sce$qc_shallow <- if(method %in% 'excess') src %in% c('too_shallow', 'no_estimate') else
+    if(method %in% 'window') !call_ploidy(sbird_sce)$called else !(src %in% c('hmm', 'above_range'))
   adj_flag <- rep(FALSE, n)
   if(adjacency && all(c('overlap_D_sig', 'overlap_D_bg') %in% SummarizedExperiment::assayNames(sbird_sce))){
     sbird_sce <- adjacency_qc(sbird_sce, group = group)
     adj_flag <- sbird_sce$qc_adjacency %in% TRUE
   }
-  sbird_sce$qc_pass <- !(sbird_sce$qc_top_state | sbird_sce$qc_karyotype | sbird_sce$qc_missing_chromosome |
-                           sbird_sce$qc_depth_vs_hmm | sbird_sce$qc_shallow | sbird_sce$qc_above_range | adj_flag)
+  set <- function(v) v %in% TRUE                           # NA (not assessed) counts as not set
+  # the three HMM flags count in qc_pass only when the overlap HMM makes the calls
+  hmm_flag <- hmm_calls & (set(sbird_sce$qc_top_state) | set(sbird_sce$qc_depth_vs_hmm) | set(sbird_sce$qc_above_range))
+  # a cell without a copy call does not pass: copy_anchor "none" after copyCall
+  anchor <- if(is.null(cd$copy_anchor)) rep(NA_character_, n) else as.character(cd$copy_anchor)
+  no_call <- anchor %in% 'none'
+  sbird_sce$qc_pass <- !(sbird_sce$qc_karyotype | sbird_sce$qc_missing_chromosome | sbird_sce$qc_shallow |
+                           hmm_flag | no_call | adj_flag)
   sbird_sce
 }

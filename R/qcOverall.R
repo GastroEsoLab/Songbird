@@ -4,9 +4,32 @@
 
 # the checks qc_overall knows, in their default order, with their default class
 QC_OVERALL_CHECKS <- c(contam_local = 'fail', contam_noindex = 'fail', above_range = 'fail', hmm_top_state = 'fail',
-                       missing_chromosome = 'fail', F_unreliable = 'fail', low_library = 'warn', S_phase = 'warn',
-                       hopping_high = 'warn', karyotype = 'warn', depth_vs_hmm = 'warn', adjacency = 'warn',
-                       scale_disagreement = 'warn', off_mode = 'warn')
+                       missing_chromosome = 'fail', F_unreliable = 'fail', no_call = 'fail', low_library = 'warn',
+                       S_phase = 'warn', hopping_high = 'warn', karyotype = 'warn', depth_vs_hmm = 'warn',
+                       adjacency = 'warn', scale_disagreement = 'warn', off_mode = 'warn', scale_status = 'warn')
+
+# the checks that describe the old estimate (overlap HMM, offset F, and its comparison with the new estimate).
+# They are assessed, and their markers written, only on an object on which the old estimate was run (1.15.0)
+QC_OVERALL_OLD_CHECKS <- c('above_range', 'hmm_top_state', 'F_unreliable', 'depth_vs_hmm', 'scale_disagreement')
+
+# the checks that judge the overlap HMM alone. They fail or warn a cell only when the overlap HMM makes the calls;
+# with another calling estimate a fired one is reported as the marker "<check>_hmm_only" (1.15.0)
+QC_OVERALL_HMM_CHECKS <- c('above_range', 'hmm_top_state', 'F_unreliable', 'depth_vs_hmm')
+
+# Which estimate makes the calls, for the QC functions: ploidy_method(). An object without a record and without a
+# source value that names an estimate (for example every cell "too_shallow", built by hand) is an object of the
+# default estimate when it has scale_ploidy and no hmm_ploidy. Else NA: treated as before 1.15.0.
+qc_call_method <- function(sbird_sce){
+  m <- ploidy_method(sbird_sce)
+  if(!is.na(m)) return(m)
+  cd <- SummarizedExperiment::colData(sbird_sce)
+  src <- as.character(cd$ploidy_source)
+  if('scale_ploidy' %in% names(cd) && !('hmm_ploidy' %in% names(cd)) && any(!is.na(src))) return('excess')
+  NA_character_
+}
+
+# values of A_status (cell_excess_A) that make scale_status fire
+QC_OVERALL_A_STATUS <- c('ambiguous', 'no_low_state', 'at_limit', 'off_prior')
 
 # entries of cell_qc_score's qc_flags: the checks, and its not-assessed markers with the checks each one covers
 QC_OVERALL_CELLQC_CHECKS <- c('contam_local', 'contam_noindex', 'hopping_high', 'low_library', 'S_phase')
@@ -59,7 +82,7 @@ QC_OVERALL_MARKERS <- c(
 #'   \code{contam_noindex} \tab \code{cell_qc_score} \tab \code{contam_noindex} is in \code{qc_flags} (exchange
 #'     with diagonal neighbours) \tab fail \cr
 #'   \code{above_range} \tab \code{overlap_qc}, \code{ploidy_correction} \tab \code{qc_above_range} is TRUE or
-#'     \code{ploidy_source} is "above_range" \tab fail \cr
+#'     the source of the cell in the run of the overlap HMM is "above_range" \tab fail \cr
 #'   \code{hmm_top_state} \tab \code{overlap_qc} \tab \code{qc_top_state} is TRUE (more than half of the HMM
 #'     bins in the top state) \tab fail \cr
 #'   \code{missing_chromosome} \tab \code{overlap_qc} \tab \code{qc_missing_chromosome} is TRUE \tab fail \cr
@@ -77,6 +100,50 @@ QC_OVERALL_MARKERS <- c(
 #'     copies \tab warn \cr
 #'   \code{off_mode} \tab \code{ploidy_mode_qc} \tab \code{qc_off_mode} is TRUE (the ploidy of the cell is not
 #'     near a ploidy that many cells of its group have) \tab warn \cr
+#'   \code{no_call} \tab \code{copyCall}, \code{ploidy_correction} \tab the cell has no copy call:
+#'     \code{copy_anchor} is "none" (after \code{copyCall}, with any estimate); before \code{copyCall}, on an
+#'     object of the default estimate, \code{ploidy_source} is "too_shallow" or "no_estimate" \tab fail \cr
+#'   \code{scale_status} \tab \code{cell_excess_A}, \code{ploidy_correction} \tab the call of the cell comes from
+#'     the default estimate (\code{ploidy_source} is "excess") and \code{A_status} is "ambiguous",
+#'     "no_low_state", "at_limit" or "off_prior" \tab warn \cr
+#' }
+#' \strong{The two estimates (1.15.0).} The default estimate is \code{cell_excess_A}
+#' (\code{ploidy_correction(method = "excess")}); the old estimate is the overlap HMM with the offset F
+#' (\code{ploidy_correction(method = "overlap")}, \code{overlap_hmm}, \code{cell_offset_F}).
+#' Only one of them makes the copy calls of an object: the one that \code{ploidy_correction} ran last. It is
+#' recorded in \code{metadata(sbird_sce)$ploidy_method} ("excess", "overlap" or "window"). On an object without
+#' the record (1.14.0 or earlier, or built by hand) it is read from the values of \code{ploidy_source}; an object
+#' on which nothing names another estimate is treated as an object of the overlap HMM, as before 1.15.0.
+#' \code{ploidy_source} is the source of the estimate that makes the calls. The source of a cell in the run of the
+#' overlap HMM is colData \code{hmm_source} (written by every run of \code{overlap_hmm}); on an object without
+#' that column it is \code{ploidy_source} when the overlap HMM makes the calls.
+#' \itemize{
+#'   \item \code{no_call} says that the cell has no copy call. After \code{copyCall} it is assessed in every cell
+#'     with a \code{copy_anchor} and fires for "none", whatever estimate makes the calls. With the overlap HMM
+#'     these are the cells with a pooled ratio only, the shallow cells and the HMM cells without enough bins to
+#'     set a scale (unless \code{copyCall(fallback = "peak")} was used). One exception: a cell whose source in
+#'     the calling HMM is "above_range" is left to the check \code{above_range}, so that the flags of objects
+#'     made before 1.15.0 do not change. Before \code{copyCall} (no \code{copy_anchor}, or NA in the cell) the
+#'     check is assessed on an object of the default estimate only, in the cells with a \code{ploidy_source},
+#'     and fires for "too_shallow" and "no_estimate". The check has no not-assessed marker.
+#'   \item \code{scale_status} describes the default estimate. It is assessed in the cells whose
+#'     \code{ploidy_source} is "excess" and whose \code{A_status} is not NA. A status other than "ok" says that
+#'     the scale of the cell (how many copies its depth levels are) was decided with less support; the calls are
+#'     still delivered, so the check only warns. It has no not-assessed marker.
+#'   \item \code{above_range}, \code{hmm_top_state}, \code{F_unreliable}, \code{depth_vs_hmm} and
+#'     \code{scale_disagreement} describe the old estimate. They are assessed only when the old estimate was run
+#'     on the object: colData \code{hmm_ploidy} or the assay \code{hmm_cn} is present. An object with
+#'     \code{scale_ploidy} and without them (the default pipeline alone) gets neither these checks nor their
+#'     markers. An object without all three is treated as before 1.15.0.
+#'   \item When the overlap HMM makes the calls, these five checks have their configured class (fail or warn).
+#'   \item When another estimate makes the calls ("excess" or "window") and the overlap HMM was also run, the HMM
+#'     is a second opinion. \code{above_range}, \code{hmm_top_state}, \code{F_unreliable} and \code{depth_vs_hmm}
+#'     then judge an estimate that the calls do not come from. They do not fail or warn the cell, are not
+#'     counted in the score and do not count as assessed. A check that fired is listed in
+#'     \code{qc_overall_flags} as a marker with the suffix \code{_hmm_only} (\code{above_range_hmm_only},
+#'     \code{hmm_top_state_hmm_only}, \code{F_unreliable_hmm_only}, \code{depth_vs_hmm_hmm_only}), after the
+#'     fired checks; their not-assessed markers are not written. \code{scale_disagreement} keeps its class: it
+#'     compares the two estimates.
 #' }
 #' \code{off_mode} (1.13.0) is read from \code{qc_off_mode}. It is assessed only on an object on which
 #' \code{ploidy_mode_qc} has run; a cell with NA there gets the marker \code{off_mode_not_assessed}. On an
@@ -91,7 +158,8 @@ QC_OVERALL_MARKERS <- c(
 #' and the check can also fire for cells whose only difference is that excess. It does not read
 #' \code{A_status}: in the 2026-11 comparison most cells in which it fired had a \code{scale_ploidy} that
 #' \code{cell_excess_A} itself did not give the status "ok". A cell is compared only where \code{hmm_ploidy} is
-#' its ploidy (\code{ploidy_source} is "hmm" or absent). The difference is written to colData
+#' its ploidy in the HMM run (its source in that run, see above, is "hmm" or absent). The
+#' difference is written to colData
 #' \code{scale_agreement} (NA where the check is not assessed).
 #' A check that is in neither \code{fail} nor \code{warn} is ignored: it is not counted and not reported.
 #'
@@ -104,9 +172,11 @@ QC_OVERALL_MARKERS <- c(
 #'   \item \code{qc_top_state}, \code{qc_karyotype}, \code{qc_missing_chromosome}, \code{qc_depth_vs_hmm},
 #'     \code{qc_shallow}, \code{qc_above_range} and \code{qc_adjacency} (\code{overlap_qc}). \code{qc_adjacency}
 #'     is absent when the adjacency assays are missing and NA where the adjacency line does not hold;
-#'   \item \code{ploidy_source} (\code{ploidy_correction(method = "overlap")});
+#'   \item \code{ploidy_source} (\code{ploidy_correction}: the source of the estimate that makes the calls),
+#'     \code{hmm_source} (\code{overlap_hmm}: the source of its run), \code{metadata(sbird_sce)$ploidy_method}
+#'     and \code{copy_anchor} (\code{copyCall});
 #'   \item \code{F_status} (\code{cell_offset_F}): "ok", "unreliable" or "no_estimate";
-#'   \item \code{scale_ploidy} (\code{cell_excess_A}) and \code{hmm_ploidy}
+#'   \item \code{scale_ploidy} and \code{A_status} (\code{cell_excess_A}) and \code{hmm_ploidy}
 #'     (\code{ploidy_correction(method = "overlap")}).
 #' }
 #'
@@ -122,20 +192,25 @@ QC_OVERALL_MARKERS <- c(
 #'     assessed the library;
 #'   \item \code{overlap_qc_not_assessed}: none of the \code{overlap_qc} columns is present (\code{overlap_qc} has
 #'     not run); otherwise one marker per missing check: \code{above_range_not_assessed} (neither
-#'     \code{qc_above_range} nor \code{ploidy_source}), \code{hmm_top_state_not_assessed},
+#'     \code{qc_above_range} nor a source of the HMM run), \code{hmm_top_state_not_assessed},
 #'     \code{missing_chromosome_not_assessed}, \code{karyotype_not_assessed}, \code{depth_vs_hmm_not_assessed},
 #'     \code{adjacency_not_assessed};
 #'   \item \code{F_not_assessed}: \code{F_status} is absent, NA or "no_estimate". Unlike the
 #'     \code{F_unreliable} gate of \code{ploidy_call(F = "cell")}, which also gates cells without an estimate, such
 #'     a cell is only marked here;
-#'   \item \code{scale_not_assessed}: \code{cell_excess_A} has run on the object (colData \code{scale_ploidy}
-#'     is present) and the cell has no \code{scale_ploidy} or no \code{hmm_ploidy} (for example a cell below the
-#'     fragment limit of \code{cell_excess_A}), or its \code{ploidy_source} is not "hmm". Like every marker it
-#'     makes \code{qc_overall_flags} non-empty without changing the verdict or the score. On an object without \code{scale_ploidy} the check is not
-#'     assessed and not marked: \code{cell_excess_A} is optional, and such an object keeps the verdicts and the
-#'     flags it had before 1.12.0.
+#'   \item \code{scale_not_assessed}: both estimates were run on the object (colData \code{scale_ploidy} and
+#'     \code{hmm_ploidy} are present) and the cell has no \code{scale_ploidy} or no \code{hmm_ploidy} (for
+#'     example a cell below the fragment limit of \code{cell_excess_A}), or its source in the HMM run is not
+#'     "hmm". Like every marker it makes \code{qc_overall_flags} non-empty without changing the verdict or the
+#'     score. On an object without \code{scale_ploidy} the check is not assessed and not marked, and such an
+#'     object keeps the verdicts and the flags it had before 1.12.0. From 1.15.0 the same holds for an object
+#'     with \code{scale_ploidy} and without \code{hmm_ploidy} (before, every cell of it was marked).
 #' }
 #' A marker is listed only when one of the checks it covers is in \code{fail} or \code{warn} and is not assessed.
+#' The markers of the checks of the old estimate (\code{above_range_not_assessed},
+#' \code{hmm_top_state_not_assessed}, \code{depth_vs_hmm_not_assessed}, \code{F_not_assessed},
+#' \code{scale_not_assessed}) are not written on an object on which the old estimate was not run (see above). The
+#' first four are also not written when another estimate makes the calls.
 #' With \code{cell_qc_score(use_s_phase = FALSE)} (recorded in its metadata) S phase is not assessed and, as in
 #' \code{cell_qc_score}, not marked.
 #'
@@ -160,7 +235,7 @@ QC_OVERALL_MARKERS <- c(
 #'
 #' @return the songbird object with colData \code{qc_overall} ("fail", "warn" or "pass"; NA when no check could be
 #'   assessed), \code{qc_overall_flags} (the fired checks, in the order of \code{c(fail, warn)}, then the
-#'   not-assessed markers, joined by ";"; "" when there are none) and \code{qc_overall_score} (integer, the number
+#'   \code{_hmm_only} markers, then the not-assessed markers, joined by ";"; "" when there are none) and \code{qc_overall_score} (integer, the number
 #'   of fired checks; markers are not counted) and, when \code{scale_ploidy} and \code{hmm_ploidy} are both
 #'   present, \code{scale_agreement} (\code{scale_ploidy - hmm_ploidy}, in copies). The fail and warn sets and
 #'   \code{max_scale_diff} are recorded in \code{metadata(sbird_sce)$qc_overall}. \code{qc_class}, \code{qc_pass} and all other existing columns are
@@ -168,9 +243,9 @@ QC_OVERALL_MARKERS <- c(
 #' @export
 qc_overall <- function(sbird_sce,
                        fail = c('contam_local', 'contam_noindex', 'above_range', 'hmm_top_state',
-                                'missing_chromosome', 'F_unreliable'),
+                                'missing_chromosome', 'F_unreliable', 'no_call'),
                        warn = c('low_library', 'S_phase', 'hopping_high', 'karyotype', 'depth_vs_hmm',
-                                'adjacency', 'scale_disagreement', 'off_mode'),
+                                'adjacency', 'scale_disagreement', 'off_mode', 'scale_status'),
                        max_scale_diff = 0.75){
   if(!is.numeric(max_scale_diff) || length(max_scale_diff) != 1 || !is.finite(max_scale_diff) || max_scale_diff <= 0){
     stop('qc_overall: max_scale_diff must be one number > 0')
@@ -242,6 +317,26 @@ qc_overall <- function(sbird_sce,
                                   dimnames = list(NULL, names(QC_OVERALL_OVERLAP_COLS)))
   has_oq <- rowSums(!is.na(oq)) > 0
   src <- chr('ploidy_source')
+  # the estimate that makes the calls (1.15.0). The overlap HMM makes them unless another estimate is known to
+  # (objects without a record, as in 1.14.0 and earlier, count as objects of the overlap HMM)
+  method <- qc_call_method(sbird_sce)
+  hmm_calls <- !(method %in% c('excess', 'window'))
+  # the source of the HMM run per cell (NA where the HMM did not run)
+  hsrc <- hmm_src(sbird_sce)
+  if(!hmm_calls && !('hmm_source' %in% names(cd))) hsrc <- rep(NA_character_, n)
+  has_scale <- 'scale_ploidy' %in% names(cd)
+  has_hmm <- 'hmm_ploidy' %in% names(cd)
+  # the old estimate (overlap HMM, F) was run. An object with neither estimate column is treated as before 1.15.0
+  old_run <- has_hmm || 'hmm_cn' %in% SummarizedExperiment::assayNames(sbird_sce) || !has_scale
+  a_status <- chr('A_status')
+  # no_call (1.15.0): copy_anchor "none" where copyCall has run, whatever estimate makes the calls. A cell that the
+  # above_range check of the calling HMM covers is left to that check (objects made before 1.15.0 keep their
+  # flags). Without copy_anchor: the source of the default estimate
+  anchor <- chr('copy_anchor')
+  above_calls <- old_run & hmm_calls & hsrc %in% 'above_range'
+  by_src <- is.na(anchor) & method %in% 'excess' & !is.na(src)
+  no_call_assessed <- (!is.na(anchor) & !above_calls) | by_src
+  no_call_fired <- ifelse(by_src, src %in% c('too_shallow', 'no_estimate'), anchor %in% 'none')
 
   # cell_offset_F
   f_status <- chr('F_status')
@@ -255,11 +350,10 @@ qc_overall <- function(sbird_sce,
     if(!is.numeric(x) && !is.character(x)) stop('qc_overall: colData ', nm, ' must be numeric')
     suppressWarnings(as.numeric(x))
   }
-  has_scale <- 'scale_ploidy' %in% names(cd)
   scale_diff <- num('scale_ploidy') - num('hmm_ploidy')
-  # hmm_ploidy is the ploidy of the cell only where ploidy_correction took it (ploidy_source "hmm"); for a cell
-  # with a pooled-ratio fallback, a shallow cell or a cell above the range it is not compared
-  scale_diff[!is.finite(scale_diff) | !(is.na(src) | src %in% 'hmm')] <- NA_real_
+  # hmm_ploidy is the ploidy of the cell only where the HMM run took it (its source "hmm"); for a cell with a
+  # pooled-ratio fallback, a shallow cell or a cell above the range it is not compared
+  scale_diff[!is.finite(scale_diff) | !(is.na(hsrc) | hsrc %in% 'hmm')] <- NA_real_
   scale_assessed <- !is.na(scale_diff)
 
   # ploidy between the modes of the group (1.13.0; ploidy_mode_qc)
@@ -270,10 +364,11 @@ qc_overall <- function(sbird_sce,
   assessed <- cbind(
     contam_local = cq_assessed[, 'contam_local'],
     contam_noindex = cq_assessed[, 'contam_noindex'],
-    above_range = !is.na(oq[, 'qc_above_range']) | !is.na(src),
+    above_range = !is.na(oq[, 'qc_above_range']) | !is.na(hsrc),
     hmm_top_state = !is.na(oq[, 'qc_top_state']),
     missing_chromosome = !is.na(oq[, 'qc_missing_chromosome']),
     F_unreliable = f_assessed,
+    no_call = no_call_assessed,
     low_library = cq_assessed[, 'low_library'] | !is.na(oq[, 'qc_shallow']),
     S_phase = cq_assessed[, 'S_phase'],
     hopping_high = cq_assessed[, 'hopping_high'],
@@ -281,14 +376,18 @@ qc_overall <- function(sbird_sce,
     depth_vs_hmm = !is.na(oq[, 'qc_depth_vs_hmm']),
     adjacency = !is.na(oq[, 'qc_adjacency']),
     scale_disagreement = scale_assessed,
-    off_mode = !is.na(off_mode))
+    off_mode = !is.na(off_mode),
+    scale_status = src %in% 'excess' & !is.na(a_status))
+  # the checks of the old estimate are assessed only where it was run (1.15.0)
+  if(!old_run) assessed[, QC_OVERALL_OLD_CHECKS] <- FALSE
   fired <- cbind(
     contam_local = cq_fired[, 'contam_local'],
     contam_noindex = cq_fired[, 'contam_noindex'],
-    above_range = oq[, 'qc_above_range'] %in% TRUE | src %in% 'above_range',
+    above_range = oq[, 'qc_above_range'] %in% TRUE | hsrc %in% 'above_range',
     hmm_top_state = oq[, 'qc_top_state'] %in% TRUE,
     missing_chromosome = oq[, 'qc_missing_chromosome'] %in% TRUE,
     F_unreliable = f_status %in% 'unreliable',
+    no_call = no_call_fired,
     low_library = cq_fired[, 'low_library'] | oq[, 'qc_shallow'] %in% TRUE,
     S_phase = cq_fired[, 'S_phase'],
     hopping_high = cq_fired[, 'hopping_high'],
@@ -296,11 +395,25 @@ qc_overall <- function(sbird_sce,
     depth_vs_hmm = oq[, 'qc_depth_vs_hmm'] %in% TRUE,
     adjacency = oq[, 'qc_adjacency'] %in% TRUE,
     scale_disagreement = scale_assessed & abs(scale_diff) > max_scale_diff,
-    off_mode = off_mode %in% TRUE)
+    off_mode = off_mode %in% TRUE,
+    scale_status = a_status %in% QC_OVERALL_A_STATUS)
   fired <- fired & assessed
+  # The checks of the overlap HMM judge a call only when the HMM makes the calls. With another calling estimate
+  # they are a second opinion: a fired one is reported as a marker ("<check>_hmm_only"), and none of them is
+  # counted as assessed, fails or warns the cell, or gets a not-assessed marker
+  hmm_only <- fired[, QC_OVERALL_HMM_CHECKS, drop = FALSE] & !hmm_calls
+  hmm_only[, !(QC_OVERALL_HMM_CHECKS %in% in_use)] <- FALSE
+  colnames(hmm_only) <- paste0(QC_OVERALL_HMM_CHECKS, '_hmm_only')
+  if(!hmm_calls){
+    assessed[, QC_OVERALL_HMM_CHECKS] <- FALSE
+    fired[, QC_OVERALL_HMM_CHECKS] <- FALSE
+  }
 
-  # not-assessed markers: the source or entry is missing, and a check it covers is in use and not assessed
+  # not-assessed markers: the source or entry is missing, and a check it covers is in use and not assessed.
+  # A check of the old estimate is not "open" on an object without that estimate: no marker is written for it
   open <- !assessed[, in_use, drop = FALSE]
+  if(!old_run) open[, intersect(in_use, QC_OVERALL_OLD_CHECKS)] <- FALSE
+  if(!hmm_calls) open[, intersect(in_use, QC_OVERALL_HMM_CHECKS)] <- FALSE
   trigger <- cbind(
     cell_qc_not_assessed = !has_cq,
     tok[, names(QC_OVERALL_CELLQC_MARKERS), drop = FALSE],
@@ -324,7 +437,7 @@ qc_overall <- function(sbird_sce,
   # the verdict
   hits <- fired[, in_use, drop = FALSE]
   flags <- vapply(seq_len(n), function(j){
-    paste(c(in_use[hits[j, ]], colnames(marks)[marks[j, ]]), collapse = ';')
+    paste(c(in_use[hits[j, ]], colnames(hmm_only)[hmm_only[j, ]], colnames(marks)[marks[j, ]]), collapse = ';')
   }, character(1))
   cls <- ifelse(rowSums(fired[, fail, drop = FALSE]) > 0, 'fail',
                 ifelse(rowSums(fired[, warn, drop = FALSE]) > 0, 'warn', 'pass'))
@@ -335,7 +448,7 @@ qc_overall <- function(sbird_sce,
   sbird_sce$qc_overall_score <- as.integer(rowSums(hits))
   md <- S4Vectors::metadata(sbird_sce)
   # written when both estimates are on the object, removed otherwise (no stale column after a second run)
-  sbird_sce$scale_agreement <- if(has_scale && 'hmm_ploidy' %in% names(cd)) scale_diff else NULL
+  sbird_sce$scale_agreement <- if(has_scale && has_hmm) scale_diff else NULL
   md$qc_overall <- list(fail = fail, warn = warn, max_scale_diff = max_scale_diff)
   S4Vectors::metadata(sbird_sce) <- md
   sbird_sce

@@ -15,7 +15,8 @@ fit_overlap_g(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} (any g)}
+\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} or \code{overlap_hmm}
+(any g)}
 
 \item{cells}{control cells (logical, indices or column names); NULL = all cells}
 
@@ -38,6 +39,7 @@ Fits the calibration factor g of the overlap counts, \code{C = g * (k - 1)/k * E
 copy number. The default uses G2 cells of a diploid control (k = 4). In the 2026-11 review, a g fitted at
 k = 2 (G1 cells, about 1.04) was wrong at 4 copies and above (about 0.98), while a g fitted at k = 4 kept 2
 copies and corrected 6 and 8. Cells are used if their HMM ploidy is within \code{k +- tol}, if at least
-\code{min_frac_modal} of their HMM bins are in one state (uniform cells), and if their ploidy came from the HMM.
+\code{min_frac_modal} of their HMM bins are in one state (uniform cells), and if their source in the HMM run
+is "hmm" (colData \code{hmm_source}; \code{ploidy_source} on an object of 1.14.0 or earlier).
 Per cell, r = sum C / sum E over its HMM bins in state \code{k}; g = median(r) / ((k - 1)/k).
 }

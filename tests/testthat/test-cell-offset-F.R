@@ -247,7 +247,7 @@ test_that("overlap_hmm(F = 'cell'): pass 2 corrects the labels of pass 1; edges,
   expect_equal(pc$ploidy_class[5], "multi")
   # ploidy_correction passes F = "cell" through; g = 1 (uncalibrated) warns
   one <- sce[, 1]
-  pr <- ploidy_correction(one, g = 0.97, F = "cell", n_cpu = 1)
+  pr <- ploidy_correction(one, g = 0.97, F = "cell", n_cpu = 1, method = "overlap")
   expect_equal(pr$F_cell, out$F_cell[1])
   expect_identical(SummarizedExperiment::assay(pr, "hmm_cn")[, 1], H[, 1])
   expect_equal(pr$corr.ploidy, pr$hmm_ploidy)
@@ -315,14 +315,14 @@ test_that("a downward wrap labels the whole cell one copy lower (documented limi
   # a diploid at F = -0.15: K_m 1.85 wraps to k* = 1 with F_cell about 0.85 ("unreliable"); the next pass runs at
   # that offset and calls every bin 1 copy. qc_overall fails it, but its corr.ploidy is about 1. With F = 0: 2
   s <- cof_sce(list(dip_m0.15 = cof_well(2, -0.15, 901)))
-  pc <- ploidy_correction(s, g = 0.97, F = "cell", n_cpu = 1)
+  pc <- ploidy_correction(s, g = 0.97, F = "cell", n_cpu = 1, method = "overlap")
   expect_equal(pc$F_status, "unreliable")
   expect_equal(pc$F_modal_state, 1L)
   expect_lt(pc$corr.ploidy, 1.5)
   q <- qc_overall(pc)
   expect_equal(q$qc_overall, "fail")
   expect_match(q$qc_overall_flags, "F_unreliable")
-  p0 <- ploidy_correction(s, g = 0.97, n_cpu = 1)
+  p0 <- ploidy_correction(s, g = 0.97, n_cpu = 1, method = "overlap")
   expect_lt(abs(p0$corr.ploidy - 2), 0.15)
   # g 2% too high wraps a G2 cell (true F 0) to k - 1 = 3, where it is unreliable and its HMM reads 3 copies
   g2 <- suppressMessages(overlap_hmm(cof_sce(list(g2 = cof_well(4, 0, 1501))), g = 0.97 * 1.02, F = "cell", n_cpu = 1))
@@ -344,7 +344,7 @@ test_that("a rerun without F = 'cell' removes the per-cell F of the earlier run 
   expect_false(any(grepl("F_unreliable", q$qc_overall_flags)))
   expect_error(ploidy_call(second, "none", g = 0.97, F = "cell"), "needs colData F_cell")
   # ploidy_correction does the same
-  expect_message(pc <- ploidy_correction(first, g = 0.97, n_cpu = 1), "removed the per-cell F columns")
+  expect_message(pc <- ploidy_correction(first, g = 0.97, n_cpu = 1, method = "overlap"), "removed the per-cell F columns")
   expect_null(pc$F_status)
   # F = "F_cell" reruns the HMM at the stored per-cell F: that column and its N are kept, the rest is removed
   expect_message(third <- overlap_hmm(first, g = 0.97, F = "F_cell", n_cpu = 1), "removed the per-cell F columns")

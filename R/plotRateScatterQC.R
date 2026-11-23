@@ -8,15 +8,23 @@ scatter_palette <- function(){
   stats::setNames(pal, c(0:10, '11+'))
 }
 
-# shared by the scatter QC plots: the cells to plot, ordered by cycle label and HMM ploidy as in plot_cn_qc
+# shared by the scatter QC plots: the cells to plot, ordered by cycle label and by the ploidy that made the calls
+# (plot_ploidy: hmm_ploidy when the overlap HMM makes the calls, as in 1.14.0) as in plot_cn_qc
 scatter_order <- function(sbird_sce, cells, order){
   cd <- SummarizedExperiment::colData(sbird_sce)
   pick <- which(cell_index(sbird_sce, cells))
-  if(order && !is.null(cd$hmm_ploidy)){
+  pp <- plot_ploidy(sbird_sce)
+  if(order && pp$has){
     lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else NA
-    pick <- pick[base::order(lab[pick], cd$hmm_ploidy[pick], na.last = TRUE)]
+    pick <- pick[base::order(lab[pick], pp$ploidy[pick], na.last = TRUE)]
   }
   pick
+}
+
+# shared by the scatter QC plots: the assay that gives the state of a bin (colours and pooling). The HMM states
+# (hmm_cn) when the object has them; else the delivered copy number (copy), as on the default object of 1.15.0.
+state_assay <- function(sbird_sce){
+  if('hmm_cn' %in% SummarizedExperiment::assayNames(sbird_sce)) 'hmm_cn' else 'copy'
 }
 
 # shared by the scatter QC plots: the QC flags a cell failed, as text for the subtitle
@@ -28,7 +36,8 @@ qc_failed_text <- function(cd, j){
 }
 
 # per-bin counts of one cell over the HMM bins: overlaps C and E, fragments N, N(N-1)/L, neighbours above background,
-# HMM state and reads per bin (the 'counts' assay; fragments N where it is missing)
+# state and reads per bin (the 'counts' assay; fragments N where it is missing). The state is the HMM state (assay
+# hmm_cn), or the delivered copy number (assay copy) when the object has no hmm_cn (state_assay; 1.15.0)
 pair_counts <- function(sbird_sce, j, expectation = 'panel'){
   idx <- hmm_rows(sbird_sce)
   an <- SummarizedExperiment::assayNames(sbird_sce)
@@ -42,7 +51,7 @@ pair_counts <- function(sbird_sce, j, expectation = 'panel'){
   ok <- is.finite(E) & E > 0 & is.finite(C) & is.finite(S2) & S2 > 0 & is.finite(Dex)
   depth_source <- 'reads'
   if(!any(is.finite(reads[ok]))){ reads <- N; depth_source <- 'fragments' }
-  list(d = data.frame(C = C[ok], E = E[ok], N = N[ok], S2 = S2[ok], Dex = Dex[ok], state = col('hmm_cn')[ok],
+  list(d = data.frame(C = C[ok], E = E[ok], N = N[ok], S2 = S2[ok], Dex = Dex[ok], state = col(state_assay(sbird_sce))[ok],
                       reads = reads[ok]),
        depth_source = depth_source)
 }
@@ -93,8 +102,12 @@ pair_data <- function(sbird_sce, j, type, g = 1, expectation = 'panel'){
 #'
 #' Per-bin adjacency and overlap rates of one cell for \code{plot_rate_scatter}, over the HMM bins (autosomal
 #' \code{overlap_bin_set}), pooled points and four line fits of the overlap rate on the adjacency rate.
+#' The state of a bin is read from the assay \code{hmm_cn} when the object has it. Without it (the default
+#' object of 1.15.0) the state is the delivered copy number, assay \code{copy}; "HMM state" below then means this
+#' copy number. A cell without a call has NA states and no points pooled per state.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")}
+#' @param sbird_sce songbird object after \code{ploidy_correction} (and \code{copyCall} for the states of the
+#'   default estimate)
 #' @param j cell (column index)
 #' @param g calibration factor of the overlap counts (the theory line's intercept)
 #' @param expectation 'panel' or 'mask' expected counts
@@ -135,6 +148,9 @@ pair_pages <- function(sbird_sce, file, type, cells, states, order, expectation,
   ids <- if(!is.null(colnames(sbird_sce))) colnames(sbird_sce) else paste0('cell_', seq_len(ncol(sbird_sce)))
   val <- function(v, j, default = NA) if(!is.null(cd[[v]])) cd[[v]][j] else default
   pal <- scatter_palette()
+  # 1.15.0: the ploidy that made the calls, and what the states are (HMM state, or the delivered copy number)
+  pp <- plot_ploidy(sbird_sce)
+  state_lab <- if(state_assay(sbird_sce) == 'hmm_cn') 'HMM state' else 'copy call'
   fixed_lab <- if(type == 'rates') 'intercept g' else 'through (0, 0)'
   fit_names <- c(paste0('lm, ', fixed_lab), paste0('Poisson, ', fixed_lab), 'free lm', 'free Poisson')
   fit_lty <- stats::setNames(c('solid', 'solid', 'dotdash', 'dotdash'), fit_names)
@@ -171,7 +187,7 @@ pair_pages <- function(sbird_sce, file, type, cells, states, order, expectation,
       xlab <- 'adjacency rate: (D_sig - 3/26 D_bg) / (N(N-1)/L)   [mu\' H]'
       ylab <- 'overlap rate: C / E   [g (1 - H)]'
       caption <- paste0('grey dashed: theory, y = g - (g/mu\') x, with k copies at (mu\'/k, g (k-1)/k); cross: the cell (pooled); ',
-                        'diamonds: bins pooled per HMM state (left) and per decile of reads per bin, joined by depth (right). ',
+                        'diamonds: bins pooled per ', state_lab, ' (left) and per decile of reads per bin, joined by depth (right). ',
                         'Per bin, x is noisy, so fitted slopes are flatter than the theory (regression dilution).')
     }else{
       s1 <- g / (mu * pd$rho)                                   # slope per extra copy: C = (k - 1) s1 Dex
@@ -192,10 +208,10 @@ pair_pages <- function(sbird_sce, file, type, cells, states, order, expectation,
       xlab <- 'same-molecule neighbours per bin: D_sig - 3/26 D_bg'
       ylab <- 'overlapping pairs per bin: C'
       caption <- paste0('grey dashed: theory for k copies, C = (k - 1) g / (mu\' rho) D, rho = sum N(N-1)/L / sum E of the cell; ',
-                        'depth moves a bin out along its line. Cross: the cell\'s mean bin; diamonds: mean counts per HMM ',
-                        'state (left) and per decile of reads per bin, joined by depth (right).')
+                        'depth moves a bin out along its line. Cross: the cell\'s mean bin; diamonds: mean counts per ',
+                        state_lab, ' (left) and per decile of reads per bin, joined by depth (right).')
     }
-    sub <- paste0(sub, sprintf('HMM ploidy %.2f (%s); cycle %s; %d bins%s', val('hmm_ploidy', j), val('ploidy_source', j),
+    sub <- paste0(sub, sprintf('%s; cycle %s; %d bins%s', ploidy_text(sbird_sce, pp, j),
                                val('cycle_label', j), nrow(d), qc_failed_text(cd, j)))
     # log10 reads per bin, clamped to the cell's 1-99% range so a few extreme bins do not flatten the colour scale
     lR <- log10(pmax(d$reads, 1))
@@ -210,7 +226,7 @@ pair_pages <- function(sbird_sce, file, type, cells, states, order, expectation,
       p <- ggplot2::ggplot(d, ggplot2::aes(x, y))
       p <- if(colour_by == 'state'){
         p + ggplot2::geom_point(ggplot2::aes(colour = state), size = 0.6, alpha = 0.5) +
-          ggplot2::scale_colour_manual('HMM state', values = pal, drop = TRUE, na.value = 'grey70') +
+          ggplot2::scale_colour_manual(state_lab, values = pal, drop = TRUE, na.value = 'grey70') +
           ggplot2::guides(colour = ggplot2::guide_legend(override.aes = list(size = 2, alpha = 1), order = 2))
       }else{
         p + ggplot2::geom_point(ggplot2::aes(colour = log10N), size = 0.6, alpha = 0.6) +
@@ -230,7 +246,7 @@ pair_pages <- function(sbird_sce, file, type, cells, states, order, expectation,
       p <- p +
         ggplot2::annotate('point', x = pd$point['x'], y = pd$point['y'], shape = 4, size = 3.5, stroke = 1.2,
                           colour = 'black') +
-        ggplot2::labs(x = xlab, y = ylab, title = if(colour_by == 'state') 'coloured by HMM state' else
+        ggplot2::labs(x = xlab, y = ylab, title = if(colour_by == 'state') paste0('coloured by ', state_lab) else
           paste0('coloured by ', pd$depth_source, ' per bin')) +
         ggplot2::coord_cartesian(xlim = xlim, ylim = ylim) +
         ggplot2::theme_bw(base_size = 9)
@@ -289,9 +305,16 @@ pair_pages <- function(sbird_sce, file, type, cells, states, order, expectation,
 #' Poisson on C (green), each through (0, 0) (solid) and free (dot-dash); the subtitle gives the copies each slope
 #' implies, 1 + slope mu' rho / g.
 #'
+#' On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). "HMM state" then means the
+#' delivered copy number (assay \code{copy}): the left panel is coloured by it and pooled by it, and its title
+#' says "copy call". A cell without a call has grey dots and no pooled points per state. The subtitle gives the
+#' ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall} did not
+#' take the calls of the cell from that estimate, the subtitle names what it used (colData \code{copy_anchor}),
+#' for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no excess term (A). When the overlap
+#' HMM makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0.
+#'
 #' @inheritParams plot_overlap_scatter
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{adjacency_qc}
-#'   (or \code{overlap_qc})
+#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})
 #'
 #' @return \code{file}, invisibly
 #' @export
@@ -322,9 +345,13 @@ plot_count_scatter <- function(sbird_sce, file, cells = NULL, states = 1:8, orde
 #' every fitted slope is flattened towards 0 (regression dilution). g is the cell's \code{overlap_g} and mu' the run's
 #' \code{adj_mu} from \code{adjacency_qc}.
 #'
+#' On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). "HMM state" then means the
+#' delivered copy number (assay \code{copy}), as in \code{plot_count_scatter}, and the subtitle gives the ploidy
+#' that made the calls with its source (and what \code{copyCall} used, when that differs). When the overlap HMM
+#' makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0.
+#'
 #' @inheritParams plot_overlap_scatter
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{adjacency_qc}
-#'   (or \code{overlap_qc})
+#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})
 #'
 #' @return \code{file}, invisibly
 #' @export

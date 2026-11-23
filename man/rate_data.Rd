@@ -7,7 +7,8 @@
 rate_data(sbird_sce, j, g = 1, expectation = "panel")
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} (and \code{copyCall} for the states of the
+default estimate)}
 
 \item{j}{cell (column index)}
 
@@ -35,4 +36,7 @@ a list:
 \description{
 Per-bin adjacency and overlap rates of one cell for \code{plot_rate_scatter}, over the HMM bins (autosomal
 \code{overlap_bin_set}), pooled points and four line fits of the overlap rate on the adjacency rate.
+The state of a bin is read from the assay \code{hmm_cn} when the object has it. Without it (the default
+object of 1.15.0) the state is the delivered copy number, assay \code{copy}; "HMM state" below then means this
+copy number. A cell without a call has NA states and no points pooled per state.
 }

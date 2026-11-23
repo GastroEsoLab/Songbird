@@ -152,3 +152,51 @@ test_that("existing columns are kept and the settings are recorded", {
   expect_equal(md$line_max, 0.04)
   expect_equal(md$min_fragments, 3e5)
 })
+
+# ---- 1.15.0: the fallback of k is the ploidy that made the calls
+
+test_that("qc_contam_copies falls back to the ploidy that made the calls (1.15.0)", {
+  Fc <- function(f, k) k / (1 - f)^2 - k
+  # an object of the default pipeline: no wc_K, no hmm_ploidy; corr.ploidy counts where the source is "excess"
+  cd <- data.frame(contam_total = rep(0.012, 4), corr.ploidy = c(2.04, 3.6, NA, 2.9),
+                   scale_ploidy = c(2.04, 3.6, NA, 2.9),
+                   ploidy_source = c("excess", "excess", "too_shallow", "no_estimate"), stringsAsFactors = FALSE)
+  out <- cell_qc_score(cd_sce(cd))
+  expect_equal(out$qc_contam_copies, c(Fc(0.012, 2), Fc(0.012, 4), NA, NA))
+  expect_equal(S4Vectors::metadata(out)$cell_qc_score$k, "round(wc_K), else round(corr.ploidy)")
+  expect_identical(out$corr.ploidy, cd$corr.ploidy)
+  # wc_K stays first
+  cd$wc_K <- c(3.2, NA, NA, NA)
+  expect_equal(cell_qc_score(cd_sce(cd))$qc_contam_copies, c(Fc(0.012, 3), Fc(0.012, 4), NA, NA))
+  # both estimates: the calls (corr.ploidy), not hmm_ploidy
+  cd$wc_K <- NULL; cd$hmm_ploidy <- 6
+  expect_equal(cell_qc_score(cd_sce(cd))$qc_contam_copies, c(Fc(0.012, 2), Fc(0.012, 4), NA, NA))
+  # an object of the overlap HMM alone: hmm_ploidy of every cell, as in 1.14.0 (an above-range cell included)
+  old <- data.frame(contam_total = rep(0.012, 3), hmm_ploidy = c(2.1, 3.9, 10.2), corr.ploidy = c(2.1, NA, NA),
+                    ploidy_source = c("hmm", "pooled_ratio", "above_range"), stringsAsFactors = FALSE)
+  oo <- cell_qc_score(cd_sce(old))
+  expect_equal(oo$qc_contam_copies, c(Fc(0.012, 2), Fc(0.012, 4), Fc(0.012, 10)))
+  expect_equal(S4Vectors::metadata(oo)$cell_qc_score$k, "round(wc_K), else round(hmm_ploidy)")
+  # review of 1.15.0: the calling estimate is read with ploidy_method(). Every cell of the default estimate too
+  # shallow, an HMM run as a second opinion: the calls (none), not hmm_ploidy
+  sh <- data.frame(contam_total = rep(0.012, 2), corr.ploidy = NA_real_, hmm_ploidy = c(2.1, 3.9),
+                   ploidy_source = "too_shallow", hmm_source = "hmm", stringsAsFactors = FALSE)
+  s2 <- cd_sce(sh); S4Vectors::metadata(s2)$ploidy_method <- "excess"
+  expect_true(all(is.na(cell_qc_score(s2)$qc_contam_copies)))
+  # method "window" of 1.15.0 (ploidy_source "window"): corr.ploidy, also next to an hmm_ploidy
+  wn <- data.frame(contam_total = rep(0.012, 3), corr.ploidy = c(2.1, 3.9, NA), hmm_ploidy = 6,
+                   ploidy_source = "window", stringsAsFactors = FALSE)
+  ow <- cell_qc_score(cd_sce(wn))
+  expect_equal(ow$qc_contam_copies, c(Fc(0.012, 2), Fc(0.012, 4), NA))
+  expect_equal(S4Vectors::metadata(ow)$cell_qc_score$k, "round(wc_K), else round(corr.ploidy)")
+  # Q4: method "window" before 1.15.0 (corr.ploidy, no ploidy_source, no hmm_ploidy): every finite corr.ploidy
+  # (1.14.0 gave NA)
+  lg <- data.frame(contam_total = rep(0.012, 3), corr.ploidy = c(2.1, 3.9, NA), stringsAsFactors = FALSE)
+  expect_equal(cell_qc_score(cd_sce(lg))$qc_contam_copies, c(Fc(0.012, 2), Fc(0.012, 4), NA))
+  # the synthetic object of the default pipeline
+  sce <- default_sce(); sce$contam_total <- 0.012
+  ds <- cell_qc_score(sce, min_fragments = 1e4)
+  expect_equal(ds$qc_contam_copies, c(Fc(0.012, round(sce$corr.ploidy[1:4])), NA))
+  expect_equal(ds$qc_flags[5], "low_library;contamination_not_assessed;S_not_assessed")
+  expect_identical(SummarizedExperiment::assay(ds, "copy"), SummarizedExperiment::assay(sce, "copy"))
+})

@@ -25,7 +25,9 @@ ploidy_correction(
   F_window = c(-0.1, 0.9),
   F_max = 0.6,
   F_passes = 3,
-  min_modal_bins = 50
+  min_modal_bins = 50,
+  group = NULL,
+  excess_args = list()
 )
 }
 \arguments{
@@ -38,24 +40,27 @@ ploidy_correction(
 \item{callWGD}{("window") if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still
 used)}
 
-\item{method}{"overlap" or "window"; NULL chooses "overlap" when the overlap assays are present}
+\item{method}{"excess", "overlap" or "window"; NULL is "excess", and an error when the object has no overlap
+counts}
 
-\item{expectation}{("overlap") 'panel' or 'mask' expected counts}
+\item{expectation}{("excess", "overlap") 'panel' or 'mask' expected counts}
 
-\item{g}{("overlap") calibration factor; 1 = uncalibrated. One finite number > 0, or one value per cell}
+\item{g}{("excess", "overlap") calibration factor; 1 = uncalibrated. One finite number > 0, or one value per
+cell}
 
 \item{states}{("overlap") copy-number states of the HMM}
 
-\item{min_fragments}{("overlap") cells with fewer fragments in the HMM bins use the pooled ratio}
+\item{min_fragments}{("excess") cells with fewer fragments in the bins of the fit get no estimate;
+("overlap") cells with fewer fragments in the HMM bins use the pooled ratio}
 
 \item{min_fragments_pooled}{("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)}
 
 \item{eps}{("overlap") emission floor of the HMM's 1-copy state}
 
-\item{min_bin_fraction}{("overlap") bins with fewer fragments than this fraction of the cell's median are left
-out of the HMM}
+\item{min_bin_fraction}{("excess", "overlap") bins with fewer fragments than this fraction of the cell's
+median are left out}
 
-\item{n_cpu}{("overlap") number of cores; NULL uses all but one}
+\item{n_cpu}{("excess", "overlap") number of cores; NULL uses all but one}
 
 \item{max_identified_state}{("overlap") highest HMM state the overlaps identify (default 9); bins called above
 it take their copy number from read depth, see \code{overlap_hmm}}
@@ -69,31 +74,65 @@ it take their copy number from read depth, see \code{overlap_hmm}}
 the HMM uses the well offset N F}
 
 \item{F_window, F_max, F_passes, min_modal_bins}{("overlap", \code{F = "cell"} only) see \code{overlap_hmm}}
+
+\item{group}{("excess") NULL (one group) or the name of a colData column, for example the sample: the prior
+of A is made per group, see \code{cell_excess_A}}
+
+\item{excess_args}{("excess") named list of further arguments of \code{cell_excess_A} (for example
+\code{list(prior_covariates = "contam_line")}); not the arguments that \code{ploidy_correction} sets}
 }
 \value{
-the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "window" adds
-  \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
+the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "excess" adds
+  \code{ploidy_source}, \code{overlap_g}, \code{overlap_fragments} and the outputs of \code{cell_excess_A}
+  (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn}, \code{A_cell}, \code{A_status}, ..., assay
+  \code{copy_A}); "window" adds \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
   \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
   the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
   \code{F_converged}; without it, per-cell F columns of an earlier run are removed)
 }
 \description{
-Sets each cell's ploidy (\code{corr.ploidy}), which \code{copyCall} uses.
+Sets each cell's ploidy (\code{corr.ploidy}) and its source (\code{ploidy_source}), which \code{copyCall} uses.
 }
 \details{
-\code{method = "overlap"} (the default when the overlap assays of \code{process.batch(overlap = TRUE)} are
-present): every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): \code{hmm_ploidy}, the mean
+\code{method = "excess"} (the default from 1.15.0; needs the overlap assays of \code{process.batch(overlap =
+TRUE)} and \code{segmented}): runs \code{cell_excess_A}. Every cell with at least \code{min_fragments}
+fragments gets its depth scale and its copy numbers from the model \eqn{C = g E (k - 1 + A) / k}, with one
+excess A per cell. \code{corr.ploidy} is \code{scale_ploidy}; \code{ploidy_source} is "excess", or
+"too_shallow" (fewer fragments than \code{min_fragments}) or "no_estimate" (no fit for another reason: no g,
+too few usable bins or segments) for a cell without an estimate. Such a cell gets no ploidy and, in
+\code{copyCall}, no copy numbers. There is no clustering, no test for a doubled ploidy and no preference for
+even ploidies: a G2 cell, a well with two cells or a cell after whole-genome doubling is fitted like any other
+cell and reads its own ploidy, about twice that of a G1 cell. One limit applies to every cell with a single
+copy state (a flat G2 cell, for example): its overlaps cannot fix its scale, so the excess A of its group
+decides, and a cell whose own excess is far from that of its group can read one copy off. Such cells are
+marked in \code{A_status} and by the check \code{scale_status} of \code{qc_overall}. \code{wgd} is NA (not
+assessed). \code{overlap_g} (the g used) and \code{overlap_fragments} (fragments in the bins of the fit) are
+written as well. The overlap HMM does not run. If it ran on the object before, or is run afterwards with
+\code{overlap_hmm}, it is a second opinion: its source per cell is in \code{hmm_source}, and
+\code{ploidy_source} and \code{corr.ploidy} stay those of this estimate, so that \code{qc_overall} can compare
+the two. Pass the cross-cell g of \code{fit_overlap_g_pairs}; the default \code{g = 1} is uncalibrated.
+
+The method that ran last is recorded in \code{metadata(sbird_sce)$ploidy_method}; \code{copyCall} and the QC
+functions follow it.
+
+The two older methods run only when asked for. An object without overlap counts is an error with the default
+\code{method = NULL}: "window" must be named.
+
+\code{method = "overlap"} (the default of 1.5.0 to 1.14.0):
+every cell gets its own ploidy from the overlap HMM (\code{overlap_hmm}): \code{hmm_ploidy}, the mean
 copy number over the autosomal overlap bins, with the HMM state in bins up to \code{max_identified_state} and
 read depth (\code{round(segmented / hmm_rpcn)}) in the bins called above it (1.9.0; before, the mean Viterbi
 state, now \code{hmm_ploidy_raw}). Cells with fewer than \code{min_fragments} fragments in those bins
 get the pooled DNA content K - N F, with K = 1/(1 - r/g) (K when F = 0), instead, and cells with fewer than
-\code{min_fragments_pooled} get no ploidy (NA; \code{copyCall} then searches modal states 2-8). Cells with
+\code{min_fragments_pooled} get no ploidy (NA). Cells with
 \code{ploidy_source = "above_range"} also get NA, and no copy calls: r/g >= 1, an HMM cell with less than
 \code{min_identified_share} of its bins identified, or a pooled-ratio cell with K - N F above
 \code{max_identified_state}. There is no clustering and no WGD test: a G2 cell or a cell after whole-genome
 doubling simply reads about twice the ploidy. \code{wgd} is NA (not assessed).
 
-\code{method = "window"} (1.4.0 and earlier): clusters cells on their segmented profiles
+\code{method = "window"} (1.4.0 and earlier; this is the only place in the package that changes a ploidy by a
+test for a doubled genome; \code{ploidy_source} is "window" for every cell, and \code{copyCall} then needs
+\code{anchor = "peak"}): clusters cells on their segmented profiles
 (\code{identify_subclones}, stored as \code{pc_groups}) and gives each cell the mean \code{est_ploidy} of the
 good cells in its cluster (finite estimate between 0 and 10, more than \code{min_reads} reads; at least 11
 needed). Within a cluster, \code{detect_wgd} can split off a group at about twice the ploidy; each group then

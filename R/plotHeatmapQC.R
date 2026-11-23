@@ -5,11 +5,30 @@
 #' Six copy-number matrices (autosomal bins x cells) for \code{plot_cn_heatmaps}: read depth, overlaps and
 #' adjacency, each per bin and segmented.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}
+#' Reads the assays \code{reads}, \code{segmented}, \code{copy}, the overlap counts and, when present,
+#' \code{hmm_cn}.
+#'
+#' \code{depth_seg} is the assay \code{copy} as delivered. A cell without a call has NA there. Only when the
+#' object has no assay \code{copy} at all (\code{copyCall} was not run) it is the segmented read depth divided by
+#' the scale below, rounded.
+#'
+#' \code{depth_raw} is the read depth on the scale that made the calls of the cell (colData \code{copy_anchor},
+#' written by \code{copyCall}):
+#' \itemize{
+#'   \item "excess": colData \code{scale_rpcn};
+#'   \item "hmm", or an object without \code{copy_anchor} (1.14.0 and earlier): the median of segmented / hmm_cn,
+#'     or of segmented / copy when there are fewer than 10 usable HMM bins;
+#'   \item "peak": the median of segmented / copy;
+#'   \item "none" (a cell without a call): no scale, NA. No copy numbers are drawn from read depth for a cell
+#'     without a call, also when the object holds HMM states for it.
+#' }
+#'
+#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{copyCall}
 #'   (adjacency needs \code{adjacency_qc})
 #' @param cells cells (logical, indices or column names); NULL = all
 #' @param segmentation "depth" (runs of the read-depth segmentation, shared by all three signals) or "hmm" (runs
-#'   of the overlap HMM; the overlap panel then shows the HMM states)
+#'   of the overlap HMM; the overlap panel then shows the HMM states). "hmm" needs the assay \code{hmm_cn}
+#'   (\code{ploidy_correction(method = "overlap")}) and stops without it
 #' @param raw_window number of bins summed for the per-bin overlap and adjacency values (1 = single bins)
 #' @param kmax values are clipped at this copy number
 #' @param expectation 'panel' or 'mask' expected counts
@@ -25,6 +44,9 @@ cn_estimate_matrices <- function(sbird_sce, cells = NULL, segmentation = c('dept
   chr_a <- chr[auto]
   sel <- which(cell_index(sbird_sce, cells))
   an <- SummarizedExperiment::assayNames(sbird_sce)
+  if(segmentation == 'hmm' && !('hmm_cn' %in% an)){
+    stop('segmentation = "hmm" needs the assay hmm_cn (ploidy_correction(method = "overlap")); use segmentation = "depth"')
+  }
   asy <- function(a) if(a %in% an) SummarizedExperiment::assay(sbird_sce, a)[auto, sel, drop = FALSE] else
     matrix(NA_real_, length(auto), length(sel))
   reads <- asy('reads'); seg <- asy('segmented'); copy <- asy('copy'); hmm <- asy('hmm_cn')
@@ -58,13 +80,13 @@ cn_estimate_matrices <- function(sbird_sce, cells = NULL, segmentation = c('dept
     g <- if(is.finite(g_all[j])) g_all[j] else 1
     mu <- mu_all[j]
     h <- hmm[, jj]; s <- seg[, jj]
-    a <- is.finite(h) & h >= 1 & is.finite(s) & s > 1e-3
-    rpcn <- if(sum(a) >= 10) stats::median(s[a] / h[a]) else {
-      b <- is.finite(copy[, jj]) & copy[, jj] >= 1 & is.finite(s) & s > 1e-3
-      if(sum(b) >= 10) stats::median(s[b] / copy[, jj][b]) else NA_real_
-    }
+    # the scale that made the calls of this cell (call_rpcn in plotQC.R): scale_rpcn, the HMM states or the copy
+    # calls; NA for a cell without a call (copy_anchor "none"), also when the object holds HMM states for it
+    rpcn <- call_rpcn(sbird_sce, j, seg = s, copy = copy[, jj], hmm = h)
     mats$depth_raw[, jj] <- reads[, jj] / rpcn
-    mats$depth_seg[, jj] <- if(any(is.finite(copy[, jj]))) copy[, jj] else round(s / rpcn)
+    # the copy calls as delivered: a cell without a call stays NA. Only an object without the assay copy
+    # (copyCall not run) shows the rounded segment levels on the scale above
+    mats$depth_seg[, jj] <- if('copy' %in% an) copy[, jj] else round(s / rpcn)
 
     ok <- in_set & is.finite(E[, jj]) & E[, jj] > 0 & is.finite(C[, jj])
     mats$overlap_raw[, jj] <- to_k(roll(C[, jj], ok, raw_window) / (g * roll(E[, jj], ok, raw_window)))
@@ -110,15 +132,24 @@ cn_estimate_matrices <- function(sbird_sce, cells = NULL, segmentation = c('dept
 #' same segments; \code{segmentation = "hmm"} uses the overlap HMM's segments, and the overlap panel then shows the
 #' HMM states. Single bins hold only a few overlap and adjacency events, so their per-bin panels are noisy;
 #' \code{raw_window} > 1 sums neighbouring bins. Page 1 shows all six; then each heatmap follows on its own page.
-#' Cells are ordered by cycle label and HMM ploidy (if available) and annotated with cycle label, ploidy source
-#' and \code{qc_pass}. All panels share the copy-number colours of \code{plot_heatmap}.
+#' Cells are ordered by cycle label and by the ploidy that made the calls (if available) and annotated with cycle
+#' label, ploidy source and \code{qc_pass}. The ploidy is the one of the estimate that makes the calls (the
+#' estimate that \code{ploidy_correction} ran last): colData \code{corr.ploidy} of the cells with
+#' \code{ploidy_source} "excess" for the default estimate (1.15.0), also when \code{overlap_hmm} was run after it;
+#' \code{hmm_ploidy} when the overlap HMM makes the calls, as in 1.14.0. All panels share the copy-number colours
+#' of \code{plot_heatmap}.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall}
+#' The read-depth panels use the assay \code{copy} and the scale that made the calls (see
+#' \code{cn_estimate_matrices}). A cell without a call (colData \code{copy_anchor} "none") is a white row in both
+#' of them, also when the object holds HMM states for it. \code{segmentation = "hmm"} needs the assay
+#' \code{hmm_cn}; the default object of 1.15.0 does not have it.
+#'
+#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{copyCall}
 #' @param file path of the PDF to write
 #' @param cells cells to plot (logical, indices or column names); NULL = all
 #' @param segmentation "depth" or "hmm" (see above)
 #' @param raw_window number of bins summed for the per-bin overlap and adjacency panels
-#' @param order TRUE orders cells by cycle label and HMM ploidy
+#' @param order TRUE orders cells by cycle label and by the ploidy that made the calls
 #' @param kmax values are clipped at this copy number
 #' @param width,height size of the overview page in inches (single heatmaps use half)
 #' @param use_raster rasterise the heatmap bodies (smaller files)
@@ -132,9 +163,11 @@ plot_cn_heatmaps <- function(sbird_sce, file, cells = NULL, segmentation = c('de
                               kmax = kmax)
   cd <- as.data.frame(SummarizedExperiment::colData(sbird_sce))[est$cells, , drop = FALSE]
   ord <- seq_along(est$cells)
-  if(order && !is.null(cd$hmm_ploidy)){
+  # the ploidy that made the calls (1.15.0); hmm_ploidy, as in 1.14.0, when the overlap HMM makes the calls
+  pp <- plot_ploidy(sbird_sce)
+  if(order && pp$has){
     lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else rep(NA, nrow(cd))
-    ord <- base::order(lab, cd$hmm_ploidy, na.last = TRUE)
+    ord <- base::order(lab, pp$ploidy[est$cells], na.last = TRUE)
   }
   col_fun <- circlize::colorRamp2(breaks = 0:11,
                                   colors = c('#496bab', '#9fbdd7', '#c1c1c1', '#e9c47e', '#d6804f', '#b3402e',
@@ -149,6 +182,9 @@ plot_cn_heatmaps <- function(sbird_sce, file, cells = NULL, segmentation = c('de
   if(!is.null(cd$ploidy_source)){
     ann_df$source <- cd$ploidy_source[ord]
     src_col <- c(hmm = '#66a61e', pooled_ratio = '#e6ab02', too_shallow = '#a6761d', above_range = '#e7298a')
+    # 1.15.0: the sources of the default estimate get their own colours when they occur
+    if(any(ann_df$source %in% c('excess', 'no_estimate'))) src_col <- c(excess = '#1f78b4', src_col, no_estimate = '#525252')
+    if(any(ann_df$source %in% 'window')) src_col <- c(src_col, window = '#7570b3')
     extra <- setdiff(unique(stats::na.omit(ann_df$source)), names(src_col))
     ann_col$source <- c(src_col, stats::setNames(rep('#969696', length(extra)), extra))
   }

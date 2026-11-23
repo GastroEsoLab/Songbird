@@ -49,7 +49,7 @@ test_that("cap-9: the p6_cap8.R scenarios at the limit 9", {
              k12 = cap9_cell(12, seed = 105), k16 = cap9_cell(16, seed = 106))
   k <- vapply(sc, function(x) x$k, numeric(2400))
   truth <- colMeans(k)
-  out <- ploidy_correction(cap9_sce(sc), g = 0.97, n_cpu = 1)
+  out <- ploidy_correction(cap9_sce(sc), g = 0.97, n_cpu = 1, method = "overlap")
   H <- SummarizedExperiment::assay(out, "hmm_cn")
   expect_equal(out$hmm_max_identified_state, rep(9, 6))
   expect_equal(out$hmm_identified_bins, unname(colSums(H <= 9)))
@@ -205,7 +205,7 @@ test_that("unidentified bins without usable depth: mean of the identified states
 })
 
 test_that("copyCall works on a one-cell object (review E9)", {
-  one <- ploidy_correction(cap9_sce(list(k4 = cap9_cell(4, seed = 102))), g = 0.97, n_cpu = 1)
+  one <- ploidy_correction(cap9_sce(list(k4 = cap9_cell(4, seed = 102))), g = 0.97, n_cpu = 1, method = "overlap")
   cc <- copyCall(one, n_cpu = 1)                           # before: 'dim(X) must have a positive length'
   cp <- SummarizedExperiment::assay(cc, "copy")
   expect_equal(ncol(cp), 1L)
@@ -227,7 +227,7 @@ test_that("cap-9 with a well offset in the depth too: hmm_ploidy reads low (docu
   # low: hmm_ploidy about 0.15 below the truth here (beyond the 0.05 of the cap-9 criterion, which holds at F = 0).
   # F_cell itself is right.
   c1 <- cap9_cell(c(2, 4, 10, 12), c(.6, .25, .1, .05), seed = 101, F_well = 0.3)
-  o <- ploidy_correction(cap9_sce(list(dip = c1), offset_in_depth = TRUE), g = 0.97, F = "cell", n_cpu = 1)
+  o <- ploidy_correction(cap9_sce(list(dip = c1), offset_in_depth = TRUE), g = 0.97, F = "cell", n_cpu = 1, method = "overlap")
   expect_lt(abs(o$F_cell - 0.3), 3 * o$F_cell_se)
   d <- o$hmm_ploidy - mean(c1$k)
   expect_lt(d, 0)

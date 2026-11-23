@@ -74,6 +74,10 @@ the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA ou
     \item \code{hmm_rpcn} (reads per copy of the identified bins), \code{hmm_unidentified_frac} (share of HMM
       bins above \code{max_identified_state}), \code{hmm_identified_bins} and \code{hmm_max_identified_state}
       (the setting);
+    \item \code{hmm_source} (1.15.0): the source of this run per cell, the same values as
+      \code{ploidy_source}. \code{ploidy_source} itself is written only when the overlap HMM is the estimate
+      that makes the copy calls; after \code{ploidy_correction(method = "excess")} or \code{"window"} it and
+      \code{corr.ploidy} are left as they are (a message says so), and this run is a second opinion;
     \item \code{hmm_frac_modal}, \code{hmm_bins}, \code{overlap_fragments} (fragments in the HMM bins);
     \item \code{pooled_ploidy}: K - N F with K = 1/(1 - r/g) over the HMM's bins, near-empty bins left out (K with
       F = 0); Inf when r/g >= 1;

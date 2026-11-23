@@ -6,6 +6,21 @@
 QC_CHECKS <- c(contam_local = TRUE, contam_noindex = TRUE, hopping_high = FALSE, low_library = FALSE,
                S_phase = FALSE)
 
+# The ploidy that stands in for the copy number of a cell when wc_K is missing (cell_qc_score, sphase_score).
+# 1.15.0: the ploidy that made the calls (call_ploidy: corr.ploidy where ploidy_source is "excess", "hmm" or
+# "window"). An object with colData hmm_ploidy on which the overlap HMM makes the calls, or on which no estimate
+# is recorded (ploidy_method() is not "excess" or "window"), keeps hmm_ploidy of every cell, as before 1.15.0.
+# An object with corr.ploidy and neither ploidy_source nor hmm_ploidy (method "window" before 1.15.0) gives every
+# finite corr.ploidy (1.14.0 gave NA). Returns the values and the name of the column they come from.
+fallback_ploidy <- function(sbird_sce){
+  cd <- SummarizedExperiment::colData(sbird_sce)
+  cp <- call_ploidy(sbird_sce)
+  if('hmm_ploidy' %in% names(cd) && !(ploidy_method(sbird_sce) %in% c('excess', 'window'))){
+    return(list(ploidy = suppressWarnings(as.numeric(cd$hmm_ploidy)), source = 'hmm_ploidy'))
+  }
+  list(ploidy = cp$ploidy, source = if('corr.ploidy' %in% names(cd)) 'corr.ploidy' else 'scale_ploidy')
+}
+
 #' cell_qc_score
 #'
 #' Combines the per-well contamination shares, the S-phase call and the library size into one QC class per
@@ -43,8 +58,9 @@ QC_CHECKS <- c(contam_local = TRUE, contam_noindex = TRUE, hopping_high = FALSE,
 #' @param sbird_sce songbird object. Uses colData \code{contam_line}, \code{contam_local},
 #'   \code{contam_z_local}, \code{contam_noindex}, \code{contam_z_noindex}, \code{contam_total} and
 #'   \code{contam_n} (chip contamination fit), \code{s_phase} (S-phase scorer), \code{overlap_fragments}
-#'   (\code{overlap_hmm}), and \code{wc_K} (\code{cell_overlap_summary}) or \code{hmm_ploidy} for k. Missing
-#'   columns mean "not assessed".
+#'   (\code{ploidy_correction}), and for k \code{wc_K} (\code{cell_overlap_summary}) or the ploidy of the cell
+#'   (\code{corr.ploidy} with \code{ploidy_source}, or \code{hmm_ploidy}; see \code{k}). Missing columns mean
+#'   "not assessed".
 #' @param line_max maximum line exchange share (hopping floor + local exchange) of the well's fragments
 #' @param local_max maximum local-exchange share
 #' @param noindex_max maximum no-index (diagonal) exchange share
@@ -52,9 +68,16 @@ QC_CHECKS <- c(contam_local = TRUE, contam_noindex = TRUE, hopping_high = FALSE,
 #' @param min_fragments minimum number of fragments
 #' @param use_s_phase include the S-phase check
 #' @param k own copy number of each cell for \code{qc_contam_copies}: NULL uses round(\code{wc_K}) where
-#'   \code{wc_K} is finite, NA where it is Inf (above range), and round(\code{hmm_ploidy}) where \code{wc_K} is
-#'   NA or missing; or a number, one value per cell, or the name of a colData column (used as given). A name
-#'   that is not a colData column is an error.
+#'   \code{wc_K} is finite, NA where it is Inf (above range), and the rounded ploidy of the cell where
+#'   \code{wc_K} is NA or missing. That ploidy is, from 1.15.0, the one that made the copy calls:
+#'   \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window" (the last is
+#'   written by \code{ploidy_correction(method = "window")} from 1.15.0). An object with colData
+#'   \code{hmm_ploidy} on which the overlap HMM makes the calls, or on which no calling estimate is recorded,
+#'   keeps round(\code{hmm_ploidy}) of every cell, as before; an \code{hmm_ploidy} of a second-opinion run
+#'   (the calls come from "excess" or "window") is not used. An object with \code{corr.ploidy} and neither
+#'   \code{ploidy_source} nor \code{hmm_ploidy} (method "window" before 1.15.0) uses every finite
+#'   \code{corr.ploidy}; 1.14.0 gave NA there. Or a number, one value per cell, or the name of a colData column
+#'   (used as given). A name that is not a colData column is an error.
 #'
 #' @return the songbird object with colData \code{qc_contam_copies}, \code{qc_flags} (the triggered checks,
 #'   then the not-assessed markers, joined by ";"; "" when there are none), \code{qc_score} (number of
@@ -119,7 +142,8 @@ cell_qc_score <- function(sbird_sce, line_max = 0.03, local_max = 0.02, noindex_
     wk <- num('wc_K')
     kk <- ifelse(is.finite(wk), round(wk), NA_real_)
     fill <- is.na(wk)                          # wc_K missing or NA; Inf (above range) stays NA
-    kk[fill] <- round(num('hmm_ploidy'))[fill]
+    fb <- fallback_ploidy(sbird_sce)           # 1.15.0: the ploidy that made the calls; hmm_ploidy on an HMM object
+    kk[fill] <- round(fb$ploidy)[fill]
   }else{
     if(is.character(k) && length(k) == 1 && !k %in% names(cd)){
       stop('cell_qc_score: k = "', k, '" is not a colData column; give a number, one per cell, or a column name')
@@ -138,7 +162,7 @@ cell_qc_score <- function(sbird_sce, line_max = 0.03, local_max = 0.02, noindex_
   md <- S4Vectors::metadata(sbird_sce)
   md$cell_qc_score <- list(line_max = line_max, local_max = local_max, noindex_max = noindex_max, z_min = z_min,
                            min_fragments = min_fragments, use_s_phase = use_s_phase,
-                           k = if(is.null(k)) 'round(wc_K), else round(hmm_ploidy)' else
+                           k = if(is.null(k)) paste0('round(wc_K), else round(', fb$source, ')') else
                              if(is.character(k) && length(k) == 1) k else 'given')
   S4Vectors::metadata(sbird_sce) <- md
   sbird_sce

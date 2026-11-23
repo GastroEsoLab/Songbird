@@ -15,7 +15,7 @@ plot_cn_qc(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{copyCall};
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall};
 \code{cell_cycle_label}, \code{overlap_qc} and \code{adjacency_qc} add information if run}
 
 \item{file}{path of the PDF to write}
@@ -24,7 +24,8 @@ plot_cn_qc(
 
 \item{window}{number of bins in the rolling estimates}
 
-\item{order}{TRUE orders the cells by cycle label and HMM ploidy; FALSE keeps their order}
+\item{order}{TRUE orders the cells by cycle label and by the ploidy that made the calls; FALSE keeps their
+order}
 
 \item{width, height}{page size in inches}
 }
@@ -32,24 +33,45 @@ plot_cn_qc(
 \code{file}, invisibly
 }
 \description{
-Writes a PDF to check the copy-number calls cell by cell. Page 1 summarises the run: each cell's HMM ploidy
+Writes a PDF to check the copy-number calls cell by cell. Page 1 summarises the run: each cell's ploidy
 against its mean copy call, and (after \code{adjacency_qc}) the overlap ratio X against the same-molecule
 adjacency Y with the fitted line, highlighting flagged cells. Then one page per cell shows three
 copy-number estimates on one axis, along the autosomes:
 \itemize{
-  \item read depth: GC/mappability-corrected reads per bin in copies (the \code{copyCall} scale: median of
-    segmented / hmm_cn), and the final copy call;
-  \item overlaps: rolling 1/(1 - sum C / (g sum E)) over \code{window} bins within each chromosome, the HMM
-    state, and the continuous value per HMM segment;
+  \item read depth: GC/mappability-corrected reads per bin in copies (the \code{copyCall} scale), and the
+    final copy call (assay \code{copy});
+  \item overlaps: rolling 1/(1 - sum C / (g sum E)) over \code{window} bins within each chromosome, and the
+    continuous value per segment;
   \item adjacency: rolling mu' * sum N(N-1)/L / sum(D_sig - 3/26 D_bg), i.e. 1/H, with the group's mu' from
     \code{adjacency_qc} (only if it was fitted).
 }
-The overall level of read depth matches the overlap HMM by construction; the comparison is about segment
-levels and shapes. The overlap and adjacency estimates are independent of read depth and of each other.
+The ploidy shown is the one of the estimate that makes the calls (the estimate that \code{ploidy_correction}
+ran last). For the default estimate (1.15.0) this is colData \code{corr.ploidy} of the cells with
+\code{ploidy_source} "excess"; the pages say "ploidy 2.04 (excess)", the depth scale is colData
+\code{scale_rpcn}, and the segments are the runs of the copy call. This also holds when \code{overlap_hmm} was
+run after the default estimate: its \code{hmm_ploidy} makes no call and is not shown as the ploidy. The
+rolling overlap line uses no excess term (A), so it reads a little above the copy call. When the overlap HMM
+makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0: the pages say
+"HMM ploidy", the depth scale is the median of segmented / hmm_cn, and the copy call is named
+"copy call (read depth)". After \code{ploidy_correction(method = "window")} the summary page says
+"ploidy (window)". The HMM state and the value per HMM segment are drawn whenever the object has the assay
+\code{hmm_cn}.
+}
+\details{
+The pages follow what \code{copyCall} did for each cell (colData \code{copy_anchor}). When the calls of a cell
+do not come from the estimate that its source names, the page says so, for example
+"ploidy 2.04 (excess; calls: peak)" after \code{copyCall(anchor = "peak")}; the depth scale is then the median
+of segmented / copy. A cell without a call (\code{copy_anchor} "none") has no copy line and no read depth in
+copies, also when the object holds HMM states for it.
+
+The overall level of read depth matches the estimate that set the scale by construction; the comparison is
+about segment levels and shapes. The overlap and adjacency estimates are independent of read depth and of each
+other.
 When the 1.8.0 per-cell results are present, a second subtitle line shows them (\code{qc_page_note}): the QC
 class and its reasons (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
 (\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}). The 1.9.0
 results, when present, get a line of their own above it: the overall verdict with its flags
-(\code{qc_overall}), the per-cell offset F with its SE and status (\code{cell_offset_F}) and the share of HMM
-bins above the identified states (\code{hmm_unidentified_frac}).
+(\code{qc_overall}), the per-cell offset F with its SE and status (\code{cell_offset_F}), the excess A of the
+default estimate with its SE and status (\code{cell_excess_A}) and the share of HMM bins above the identified
+states (\code{hmm_unidentified_frac}).
 }

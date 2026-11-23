@@ -16,8 +16,7 @@ plot_rate_scatter(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")} and \code{adjacency_qc}
-(or \code{overlap_qc})}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})}
 
 \item{file}{path of the PDF to write}
 
@@ -25,7 +24,7 @@ plot_rate_scatter(
 
 \item{states}{copy numbers of the theoretical lines}
 
-\item{order}{TRUE orders cells by cycle label and HMM ploidy}
+\item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
 \item{expectation}{'panel' (default) or 'mask' expected counts}
 
@@ -55,4 +54,9 @@ Four fits are drawn: least squares on the rates (black) and Poisson on the count
 each with the intercept held at g (solid) and free (dot-dash). x is noisy per bin (few neighbours per bin), so
 every fitted slope is flattened towards 0 (regression dilution). g is the cell's \code{overlap_g} and mu' the run's
 \code{adj_mu} from \code{adjacency_qc}.
+
+On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). "HMM state" then means the
+delivered copy number (assay \code{copy}), as in \code{plot_count_scatter}, and the subtitle gives the ploidy
+that made the calls with its source (and what \code{copyCall} used, when that differs). When the overlap HMM
+makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0.
 }

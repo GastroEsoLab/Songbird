@@ -7,7 +7,7 @@ test_that("cells with r/g >= 1 are 'above_range', not NA or shallow, and get no 
   C[, 3] <- round(1.02 * E[, 3])           # deep cell (720k fragments) reading more than the model allows
   C[, 4] <- round(1.02 * E[, 4])           # pooled-ratio band (120k fragments)
   SummarizedExperiment::assay(sce, "overlap_C") <- C
-  out <- ploidy_correction(sce, n_cpu = 1)
+  out <- ploidy_correction(sce, n_cpu = 1, method = "overlap")
   expect_equal(out$ploidy_source, c("hmm", "hmm", "above_range", "above_range"))
   expect_equal(out$pooled_ploidy[3:4], c(Inf, Inf))
   expect_true(all(is.na(out$corr.ploidy[3:4])))
@@ -30,7 +30,7 @@ test_that("the pooled ratio leaves out near-empty bins, as the HMM does", {
   SummarizedExperiment::assay(sce, "overlap_N") <- N
   C <- SummarizedExperiment::assay(sce, "overlap_C"); C[451:600, 1] <- 0    # lost chromosome: no overlaps
   SummarizedExperiment::assay(sce, "overlap_C") <- C
-  out <- ploidy_correction(sce, n_cpu = 1, min_fragments_pooled = 5e4)
+  out <- ploidy_correction(sce, n_cpu = 1, min_fragments_pooled = 5e4, method = "overlap")
   expect_equal(out$ploidy_source, "pooled_ratio")
   expect_lt(abs(out$pooled_ploidy - 3), 0.1)          # chromosome 4 (C = 0) would pull it to about 2
 })

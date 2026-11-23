@@ -107,8 +107,10 @@ excess_fit_cell <- function(sg, g, A0, s0, states_max, phi, sigma, bounds, depth
 #' Fits the excess of the overlap rate and the depth scale of each cell with the model of the 2026-11 checks,
 #' \deqn{C = g \, E \, (k - 1 + A) / k}
 #' for bins with k copies. A is one number per cell: the overlaps that do not come from a second copy, in
-#' units of 1/k. It replaces the constant offset F of \code{cell_offset_F} for the choice of the scale; that
-#' function, \code{ploidy_correction} and \code{copyCall} are not changed, so the two results can be compared.
+#' units of 1/k. It replaces the constant offset F of \code{cell_offset_F} for the choice of the scale. From
+#' 1.15.0 it is the default estimate: \code{ploidy_correction(method = "excess")} runs it, and \code{copyCall}
+#' delivers its copy numbers (\code{copy_A}) as the assay \code{copy}. The estimate with F
+#' (\code{ploidy_correction(method = "overlap")}, \code{overlap_hmm}) is still in the package for comparison.
 #'
 #' Steps for one cell:
 #' \enumerate{
@@ -190,7 +192,11 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
   if(!all(needed %in% an)) stop('cell_excess_A needs the assays ', paste(needed, collapse = ', '))
   cd <- as.data.frame(SummarizedExperiment::colData(sbird_sce))
   n <- ncol(sbird_sce)
-  if(is.null(g)) g <- if('overlap_g' %in% names(cd)) cd$overlap_g else NA_real_
+  if(is.null(g)){
+    # 1.15.0: without a g every cell got "no_estimate" and no message
+    if(!('overlap_g' %in% names(cd))) stop('cell_excess_A needs g: a number, one value per cell, or colData overlap_g')
+    g <- cd$overlap_g
+  }
   g <- per_cell(sbird_sce, g, 'g') * (1 + rate)
   if(!is.null(group) && !(group %in% names(cd))) stop('group must be NULL or a colData column')
   if(!is.null(prior_covariates) && !all(prior_covariates %in% names(cd))){

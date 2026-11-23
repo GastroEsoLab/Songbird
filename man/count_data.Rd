@@ -7,7 +7,8 @@
 count_data(sbird_sce, j, g = 1, expectation = "panel")
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction(method = "overlap")}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} (and \code{copyCall} for the states of the
+default estimate)}
 
 \item{j}{cell (column index)}
 

@@ -162,16 +162,17 @@ sphase_rule <- function(b_dep, t_dep, b_ce, t99, slope_min, t_floor, ce_check){
   r
 }
 
-# per-cell value on the K scale for the lowest-mode reference: wc_K, else hmm_ploidy, else the pooled
-# 1/(1 - sum C / sum E) (uncalibrated) over the masked HMM bins
+# per-cell value on the K scale for the lowest-mode reference: wc_K, else the ploidy of the cell (1.15.0: the
+# ploidy that made the calls, fallback_ploidy; hmm_ploidy on an object of the overlap HMM alone, as before), else
+# the pooled 1/(1 - sum C / sum E) (uncalibrated) over the masked HMM bins
 sphase_k_like <- function(sbird_sce, cells, okn, C, E){
   cd <- SummarizedExperiment::colData(sbird_sce)
-  for(nm in c('wc_K', 'hmm_ploidy')){
-    if(nm %in% names(cd)){
-      v <- suppressWarnings(as.numeric(cd[[nm]]))
-      if(any(is.finite(v[cells]) & v[cells] > 0)) return(list(k = v, source = nm))
-    }
+  if('wc_K' %in% names(cd)){
+    v <- suppressWarnings(as.numeric(cd[['wc_K']]))
+    if(any(is.finite(v[cells]) & v[cells] > 0)) return(list(k = v, source = 'wc_K'))
   }
+  fb <- fallback_ploidy(sbird_sce)
+  if(any(is.finite(fb$ploidy[cells]) & fb$ploidy[cells] > 0)) return(list(k = fb$ploidy, source = fb$source))
   ok <- okn & is.finite(C) & is.finite(E) & E > 0
   r <- colSums(ifelse(ok, C, 0)) / colSums(ifelse(ok, E, 0))
   list(k = unname(ifelse(is.finite(r) & r < 1, 1 / (1 - r), NA_real_)), source = 'pooled_ratio')
@@ -197,8 +198,13 @@ sphase_k_like <- function(sbird_sce, cells, okn, C, E){
 #'     (\code{"two_pass"}): the same without the cells flagged in pass 1 (slope > \code{slope_min} and t >
 #'     \code{t_floor}). \code{"lowest_mode"}: the cells not flagged in pass 1 whose K-like value is within 10\%
 #'     of the lowest clear peak (\code{lowest_peak}) of the group; K-like is colData \code{wc_K}
-#'     (\code{cell_overlap_summary}) if present, else \code{hmm_ploidy}, else the uncalibrated pooled ratio
-#'     1/(1 - sum C / sum E). With fewer than 10 such cells it falls back to two_pass with a warning. The
+#'     (\code{cell_overlap_summary}) if present, else the ploidy of the cell, else the uncalibrated pooled ratio
+#'     1/(1 - sum C / sum E). The ploidy of the cell is, from 1.15.0, the one that made the copy calls
+#'     (\code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window"); an object
+#'     with \code{hmm_ploidy} on which the overlap HMM makes the calls, or on which no calling estimate is
+#'     recorded, keeps \code{hmm_ploidy}, as before. An object with \code{corr.ploidy} and neither
+#'     \code{ploidy_source} nor \code{hmm_ploidy} (method "window" before 1.15.0) uses every finite
+#'     \code{corr.ploidy}; 1.14.0 went on to the pooled ratio there. With fewer than 10 such cells it falls back to two_pass with a warning. The
 #'     all-cell reference tilts when S cells are common (2026-11 test T3); lowest_mode is untested on real data.
 #'     The metadata column \code{low_mode_tilt} shows that tilt under two_pass (\code{ref_tilt} does not).
 #'   \item \strong{Null.} Each cell not flagged in pass 1 is refitted \code{n_rot} times with the RT proxy
@@ -255,7 +261,7 @@ sphase_k_like <- function(sbird_sce, cells, okn, C, E){
 #'   reference set) and \code{s_uncalibrated} (TRUE unless the well holds exactly one cell); and
 #'   \code{metadata(sbird_sce)$sphase}, a data.frame with one row per group: \code{group}, \code{reference}
 #'   (the reference used: "two_pass", "lowest_mode" or "two_pass_fallback"), \code{ref_k_source} (source of the
-#'   K-like value: "wc_K", "hmm_ploidy" or "pooled_ratio"), \code{n_cells} (cells in the group), \code{n_scored}
+#'   K-like value: "wc_K", "corr.ploidy", "hmm_ploidy", "scale_ploidy" or "pooled_ratio"), \code{n_cells} (cells in the group), \code{n_scored}
 #'   (cells with at least \code{min_fragments}), \code{n_ref}, \code{n_null_cells}, \code{t99}, \code{t99_lo},
 #'   \code{t99_hi}, \code{fp_full} and \code{fp_depth} (false-positive rates of the two rules in null half B),
 #'   \code{ref_tilt} (median \code{s_rt_slope} of the scored cells not flagged by the full rule; with two_pass
