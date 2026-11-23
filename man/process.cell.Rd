@@ -13,7 +13,9 @@ process.cell(
   max_length = NULL,
   tag_overlap = 10,
   dup_window = 0,
-  overlap_nse = NULL
+  overlap_nse = NULL,
+  segment_by_arm = FALSE,
+  exclude_acro_p = FALSE
 )
 }
 \arguments{
@@ -37,6 +39,12 @@ process.cell(
 result carries an attribute "overlap": a list with the per-bin all-pairs counts (\code{pairs}), the
 fragment starts per 50 bp tile (\code{tiles}) and the length cap used (\code{max_length}). The expected
 counts need the other cells of the run and are added by \code{process.batch}.}
+
+\item{segment_by_arm}{if TRUE, segment each chromosome arm on its own (\code{segment_reads}, \code{unit}); FALSE
+(default) as up to 1.16.0.}
+
+\item{exclude_acro_p}{if TRUE, leave the short arms of the acrocentric chromosomes out of the segmentation
+(FALSE by default here; \code{process.batch} passes TRUE by default)}
 }
 \value{
 a data frame with one row per bin: QDNAseq annotations, corrected reads (\code{reads}), the

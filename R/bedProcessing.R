@@ -26,6 +26,13 @@
 #'   \code{cell_id}), joined into colData by cell ID at the end (\code{\link{add_well_metadata}})
 #' @param mask_hotspots if TRUE (default; GRCh38 500-kb bins only), the bins of \code{\link{overlap_hotspots}} leave
 #'   \code{overlap_bin_set} (see \code{\link{mask_overlap_hotspots}}); their read depth stays. FALSE reproduces 1.15.0.
+#' @param segment_by_arm if TRUE, each chromosome arm is segmented on its own and is the unit of the segments
+#'   of \code{cell_excess_A}: no segment crosses a centromere or a chromosome end (\code{\link{annotate_arms}}; arm
+#'   tables for hg38 and hg19, whole chromosomes otherwise). FALSE (default): the whole genome is segmented at once
+#'   and the units are whole chromosomes, as in 1.16.0 (per-arm segmentation gave no gain on real cells in 1.17.0
+#'   tests)
+#' @param exclude_acro_p if TRUE (default), the short arms of chromosomes 13, 14, 15, 21 and 22 are left out of the
+#'   segmentation and the overlap fit and get no copy number (NA). With both FALSE the result is that of 1.16.0.
 #'
 #' @details With \code{overlap = TRUE} the run is read twice. The first pass processes the cells in chunks of
 #'   2 x \code{n_cpu}. Each cell returns, next to its bins, its all-pairs counts and its fragment starts per
@@ -59,9 +66,12 @@
 #' @export
 process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, n_cpu=NULL, dup_window = 0,
                           overlap = TRUE, near_start_exclusion = 10, expectation = c('panel', 'mask'), well_metadata = NULL,
-                          mask_hotspots = TRUE){
+                          mask_hotspots = TRUE, segment_by_arm = FALSE, exclude_acro_p = TRUE){
   expectation <- match.arg(expectation)
-  if(!is.logical(mask_hotspots) || length(mask_hotspots) != 1 || is.na(mask_hotspots)) stop('mask_hotspots must be TRUE or FALSE')
+  for(a in c('mask_hotspots', 'segment_by_arm', 'exclude_acro_p')){
+    v <- get(a)
+    if(!is.logical(v) || length(v) != 1 || is.na(v)) stop(a, ' must be TRUE or FALSE')
+  }
   if(!is.null(well_metadata)){
     well_metadata <- check_well_metadata(well_metadata)   # fail before the run, not after it
   }
@@ -98,7 +108,9 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
                    max_length = max_length,
                    tag_overlap = tag_overlap,
                    dup_window = dup_window,
-                   overlap_nse = if(overlap) near_start_exclusion else NULL),
+                   overlap_nse = if(overlap) near_start_exclusion else NULL,
+                   segment_by_arm = segment_by_arm,
+                   exclude_acro_p = exclude_acro_p),
       mc.cores = n_cpu)
     for(j in seq_along(chunk)){
       ov <- attr(out[[j]], 'overlap')
@@ -119,6 +131,12 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
   rm(pool)
 
   sbird_sce <- create_sce(res)
+  # 1.17.0: chromosome arms (units of the segmentation and of the excess fit) and the excluded short arms of the
+  # acrocentric chromosomes; before the hotspot mask and the overlap summary, which read overlap_bin_set
+  if((segment_by_arm || exclude_acro_p) && methods::is(sbird_sce, 'SummarizedExperiment') &&
+     all(c('chr', 'start', 'end') %in% names(SummarizedExperiment::rowData(sbird_sce)))){
+    sbird_sce <- annotate_arms(sbird_sce, genome = genome, exclude_acro_p = exclude_acro_p, by_arm = segment_by_arm)
+  }
   if(overlap){
     # bins whose overlap rate is wrong in every normal sample (segmental duplications, blacklisted repeats) leave the
     # overlap fit; their depth stays (overlapHotspots.R, 1.16.0). Only the GRCh38 500-kb layout has a list.
@@ -136,6 +154,7 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
                         tag_overlap = tag_overlap, dup_window = dup_window, overlap = overlap,
                         near_start_exclusion = near_start_exclusion, expectation = expectation,
                         mask_hotspots = isTRUE(S4Vectors::metadata(sbird_sce)$overlap_hotspots$masked),
+                        segment_by_arm = segment_by_arm, exclude_acro_p = exclude_acro_p,
                         n_bedpe = length(bedpes), bedpe_dirs = unique(dirname(as.character(bedpes))),
                         n_bam = length(bams), cells = colnames(sbird_sce))
     S4Vectors::metadata(sbird_sce) <- md
@@ -190,10 +209,16 @@ check_bam_bedpe_pairs <- function(bams, bedpes){
 #'   fragment starts per 50 bp tile (\code{tiles}) and the length cap used (\code{max_length}). The expected
 #'   counts need the other cells of the run and are added by \code{process.batch}.
 #'
+#' @param segment_by_arm if TRUE, segment each chromosome arm on its own (\code{segment_reads}, \code{unit}); FALSE
+#'   (default) as up to 1.16.0.
+#' @param exclude_acro_p if TRUE, leave the short arms of the acrocentric chromosomes out of the segmentation
+#'   (FALSE by default here; \code{process.batch} passes TRUE by default)
+#'
 #' @return a data frame with one row per bin: QDNAseq annotations, corrected reads (\code{reads}), the
 #'   per-bin overlap counts and \code{est_ploidy} (from the bedpe), and the segmentation (\code{ubh_tx})
 #' @export
-process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0, overlap_nse = NULL) {
+process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0, overlap_nse = NULL,
+                         segment_by_arm = FALSE, exclude_acro_p = FALSE) {
 
   # Load bin data — from BAM or from QDNAseq annotations
   if (!is.null(bam)) {
@@ -224,7 +249,16 @@ process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, mi
   }
 
   if(sum(!is.na(reads.cor$reads))>100){
-    reads.cor$ubh_tx <- segment_reads(reads.cor$reads, reads.cor$reads_filtered)
+    # 1.17.0: segmentation per chromosome arm; short arms of acrocentric chromosomes left out like filtered bins
+    filt <- reads.cor$reads_filtered %in% TRUE
+    if(length(filt) != length(reads.cor$reads)) filt <- rep(FALSE, length(reads.cor$reads))
+    unit <- NULL
+    if(segment_by_arm || exclude_acro_p){
+      au <- bin_arm_units(reads.cor$chromosome, reads.cor$start, reads.cor$end, genome)
+      if(segment_by_arm) unit <- au$unit
+      if(exclude_acro_p) filt <- filt | au$excluded
+    }
+    reads.cor$ubh_tx <- segment_reads(reads.cor$reads, filt, unit = unit)
     reads.cor$bin.depth <- reads.cor$reads / reads.cor$ubh_tx
   }else{
     reads.cor$ubh_tx <- NA
@@ -451,9 +485,10 @@ load_cell <- function(bamPath, binSize, genome){
 #' Segments a cell's binned reads with the unbalanced Haar wavelet transform (package unbalhaar).
 #'
 #' @param values GC- and mappability-corrected reads per bin; NA bins are skipped and bridged
+#' @param unit NULL, or one unit label per bin (see \code{segment_reads})
 #'
 #' @return the segmented (piecewise constant) values, one per bin
-ubh_segment <- function(values){
+ubh_segment <- function(values, unit = NULL){
 
   # Strip NAs and save their position
   out <- rep(NA, length(values))
@@ -461,10 +496,24 @@ ubh_segment <- function(values){
   filt_values <- values[!is.na(values)]
   init_sigma <- calc_madOffset(filt_values)
 
-  # Run UBH
-  transform <- unbalhaar::best.unbal.haar(filt_values)
-  transform.filt <- unbalhaar::hard.thresh(transform, init_sigma)
-  reconstr <- unbalhaar::reconstr(transform.filt)
+  # Run UBH: on the whole vector, or (1.17.0) on each unit (chromosome arm) with the noise level and the threshold of
+  # the whole vector: hard.thresh uses sigma * sqrt(2 log n) with n the length of its input, so sigma is scaled to keep
+  # n = all bins of the cell
+  if(is.null(unit)){
+    transform <- unbalhaar::best.unbal.haar(filt_values)
+    transform.filt <- unbalhaar::hard.thresh(transform, init_sigma)
+    reconstr <- unbalhaar::reconstr(transform.filt)
+  }else{
+    u <- as.character(unit)[real_idxs]
+    n_all <- length(filt_values)
+    reconstr <- filt_values
+    for(g in unique(u)){
+      ii <- which(u == g)
+      if(length(ii) < 2) next
+      s_eff <- init_sigma * sqrt(log(n_all) / log(length(ii)))
+      reconstr[ii] <- unbalhaar::reconstr(unbalhaar::hard.thresh(unbalhaar::best.unbal.haar(filt_values[ii]), s_eff))
+    }
+  }
   reconstr[(filt_values == 0) | (reconstr < 0)] = 0
   out[real_idxs] <- reconstr
 
@@ -472,27 +521,62 @@ ubh_segment <- function(values){
   na_idx <- which(is.na(values))
   next_idx <- na_idx + 1
   next_idx[next_idx > length(out)] <- length(out)-1
-  out[na_idx] <- out[next_idx]
+  if(is.null(unit)){
+    out[na_idx] <- out[next_idx]
+  }else{
+    # 1.17.0: only from the same unit (the next bin, else the previous one), never across a unit border
+    un <- as.character(unit)
+    prev_idx <- pmax(na_idx - 1, 1)
+    out[na_idx] <- ifelse(un[next_idx] == un[na_idx], out[next_idx], ifelse(un[prev_idx] == un[na_idx], out[prev_idx], NA))
+  }
 
   # Singlets which are far higher than the main distribution are likely true values, but make sure that ubh hasn't mis-estimated them
   # These are probs from focal amplifications where evidence is low, but CN fidelity is important
   bin_var <- var(out[(out > quantile(out, 0.05, na.rm = T)) & (out < quantile(out, 0.95, na.rm = T))])
-  shift_idx <- which(c(0, diff(out)) != 0)
-  singlets <- shift_idx[out[shift_idx] != out[shift_idx + 1]]
+  if(is.null(unit)){
+    shift_idx <- which(c(0, diff(out)) != 0)
+    singlets <- shift_idx[out[shift_idx] != out[shift_idx + 1]]
+    from <- singlets - 1
+  }else{
+    # 1.17.0: a singlet is a one-bin segment inside its unit. Inside the unit it differs from both neighbours; at the
+    # first (last) bin of a unit it differs from the next (previous) bin of the unit, which belongs to a segment of 2 or
+    # more bins. A smoothed singlet takes the value of that in-unit neighbour.
+    n <- length(out)
+    eq <- function(i, j) { ok <- i >= 1 & i <= n & j >= 1 & j <= n; r <- rep(FALSE, length(i)); r[ok] <- un[i[ok]] == un[j[ok]] & isTRUE_v(out[i[ok]] == out[j[ok]]); r }
+    su <- function(i, j) { ok <- i >= 1 & i <= n & j >= 1 & j <= n; r <- rep(FALSE, length(i)); r[ok] <- un[i[ok]] == un[j[ok]]; r }
+    i <- seq_len(n)
+    has_p <- su(i, i - 1); has_n <- su(i, i + 1)
+    dp <- has_p & !eq(i, i - 1); dn <- has_n & !eq(i, i + 1)
+    inner <- dp & dn
+    first <- !has_p & dn & eq(i + 1, i + 2)
+    last <- !has_n & dp & eq(i - 1, i - 2)
+    ok <- is.finite(out)
+    singlets <- which((inner | first | last) & ok)
+    from <- ifelse(first[singlets], singlets + 1, singlets - 1)
+  }
 
   # Make sure that high singlets actually reflect the underlying value - UBH can overestimate them
-  peak_singlets <- singlets[(abs(out[singlets] - values[singlets]) > bin_var) & (out[singlets] > quantile(out, 0.9, na.rm = T))]
-  peak_singlets <- peak_singlets[!is.na(peak_singlets)]
+  is_peak <- (abs(out[singlets] - values[singlets]) > bin_var) & (out[singlets] > quantile(out, 0.9, na.rm = T))
+  is_peak[is.na(is_peak)] <- FALSE
+  peak_singlets <- singlets[is_peak]
   out[peak_singlets] <- values[peak_singlets]
 
   # Singlets which are within the main distribution are likely errors, so smooth them out
-  main_singlets <- singlets[out[singlets] < quantile(out, 0.9, na.rm = T)]
-  main_singlets <- main_singlets[!is.na(main_singlets)]
-  main_singlets[main_singlets >= length(out)] <- length(out)-1
-  main_singlets <- main_singlets[main_singlets > 1]
-  out[main_singlets] <- out[main_singlets - 1]
+  is_main <- out[singlets] < quantile(out, 0.9, na.rm = T)
+  is_main[is.na(is_main)] <- FALSE
+  main_singlets <- singlets[is_main]
+  if(is.null(unit)){
+    main_singlets[main_singlets >= length(out)] <- length(out)-1
+    main_singlets <- main_singlets[main_singlets > 1]
+    out[main_singlets] <- out[main_singlets - 1]
+  }else{
+    out[main_singlets] <- out[from[is_main]]
+  }
   return(out)
 }
+
+# element-wise TRUE for comparisons that may hold NA
+isTRUE_v <- function(x) !is.na(x) & x
 
 #' segment_reads
 #'
@@ -503,17 +587,23 @@ ubh_segment <- function(values){
 #'
 #' @param reads corrected reads per bin (filtered bins hold 0)
 #' @param filtered logical, TRUE for the bins that QDNAseq filtered; NULL: no bin is left out
+#' @param unit NULL (whole genome, as up to 1.16.0), or one unit label per bin (the chromosome arm, rowData
+#'   \code{arm_unit}): each unit is segmented on its own with the noise level and threshold of the whole cell, and no
+#'   segment crosses a unit border (1.17.0)
 #'
 #' @return the segmented values, one per bin; 0 at the filtered bins
-segment_reads <- function(reads, filtered = NULL){
+segment_reads <- function(reads, filtered = NULL, unit = NULL){
   filtered <- if(is.null(filtered)) rep(FALSE, length(reads)) else filtered %in% TRUE
+  if(!is.null(unit) && length(unit) != length(reads)) stop('segment_reads: unit must have one value per bin')
   values <- reads
   values[filtered] <- NA
   if(sum(!is.na(values)) <= 100){
-    # too few bins are left: segment as before
-    return(ubh_segment(reads))
+    # too few bins are left: segment as before (with units, the filtered and excluded bins still get 0)
+    out <- ubh_segment(reads)
+    if(!is.null(unit)) out[filtered] <- 0
+    return(out)
   }
-  out <- ubh_segment(values)
+  out <- ubh_segment(values, unit)
   out[filtered] <- 0
   out
 }

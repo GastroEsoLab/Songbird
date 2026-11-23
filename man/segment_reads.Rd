@@ -4,12 +4,16 @@
 \alias{segment_reads}
 \title{segment_reads}
 \usage{
-segment_reads(reads, filtered = NULL)
+segment_reads(reads, filtered = NULL, unit = NULL)
 }
 \arguments{
 \item{reads}{corrected reads per bin (filtered bins hold 0)}
 
 \item{filtered}{logical, TRUE for the bins that QDNAseq filtered; NULL: no bin is left out}
+
+\item{unit}{NULL (whole genome, as up to 1.16.0), or one unit label per bin (the chromosome arm, rowData
+\code{arm_unit}): each unit is segmented on its own with the noise level and threshold of the whole cell, and no
+segment crosses a unit border (1.17.0)}
 }
 \value{
 the segmented values, one per bin; 0 at the filtered bins

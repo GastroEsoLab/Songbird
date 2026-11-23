@@ -12,6 +12,34 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.17.0 (branch `overlap_hmm`, 2026-11-23)
+
+The short arms of the acrocentric chromosomes are not analysed by default, and chromosome arms can be made the units of the segmentation and of the excess fit on request (`TODO.md` items P2 and P3; the user: "We should not be analysing single arm chromosomes at all and I think we should also run optimiser per arm not per chromosome"; "short arm of chr21 does the same thing"). **Results change** for every object made with `process.batch`: bins of 13p, 14p, 15p, 21p and 22p get no call.
+
+**Default decided by the user (2026-11-23): per-arm segmentation is off.** On N1 and T1 (real-data regression with both switches on, against 1.16.0) the exclusion worked (21p no longer called; nothing else lost), but per-arm segmentation gave no gain: 4 fewer right main levels net (N-G1 345 → 345, N-G2 40 → 39, T-lo 402 → 401, T-factor2 70 → 68) and more p/q disagreements in normal G1 cells (4.8% → 5.7%), because a forced break at each centromere lets two arms at the same level take different calls by noise. The default combination (exclusion on, per-arm segmentation off) was tested on synthetic data only.
+
+## Why
+- The segmentation ran once over the whole genome. Nothing forced a break at a chromosome end or a centromere, so one segment could run from the end of one chromosome into the next, or from 18p across the centromere into 18q, and carry one copy number across.
+- The bins of 21p (and 13p, 14p, 15p, 22p) were outside the overlap fit but still got a call from their depth; the 21p bin at 10.5 Mb (70% ENCODE blacklist) was called 3 or more in most cells.
+
+## New
+- Arm tables as package data: `inst/extdata/arms_hg38.tsv` and `arms_hg19.tsv` (centromere = the acen bands of the UCSC cytobands). A bin belongs to the p arm when its midpoint lies before the middle of the centromere.
+- `annotate_arms(sbird_sce, genome, exclude_acro_p, by_arm)`: rowData `arm_unit` ("1p", "1q", ...) and `arm_excluded` (the short arms of 13, 14, 15, 21 and 22); excluded bins leave `overlap_bin_set` (and `overlap_bin_set_base`); the set before the exclusion is kept as `overlap_bin_set_arms0`, so `exclude_acro_p = FALSE` puts them back. The per-cell overlap ratios are recomputed. Genomes without a table use whole chromosomes and exclude nothing.
+- `segment_by_arm(sbird_sce)`: recomputes `segmented` from `reads` per arm, for objects of earlier versions (then fit g again and run `ploidy_correction()` and `copyCall()`). It needs the bins that QDNAseq filtered: `process.batch` now stores them (rowData `reads_filtered`, or an assay when cells differ); for an older object the bins with 0 reads and 0 segmented depth are taken as filtered.
+- `segment_reads(reads, filtered, unit)`: with `unit`, each unit is segmented on its own with the noise level and the threshold of the whole cell (sigma · sqrt(2 log n), n = the cell's bins that are not filtered or excluded): a break inside an arm needs the same evidence as before, and each arm border is a break of its own. Gaps are bridged only inside a unit. Without `unit` the result is that of 1.16.0.
+
+## Changed defaults
+- `process.batch(segment_by_arm = FALSE, exclude_acro_p = TRUE)` (also passed to `process.cell`, whose own defaults are both FALSE). By default the whole genome is segmented at once, without the excluded short arms, and the units of `cell_excess_A()` are whole chromosomes. `segment_by_arm = TRUE` turns on per-arm segmentation. With both FALSE the result is that of 1.16.0 (and with `mask_hotspots = FALSE` also its bin set). The settings are recorded in `metadata(sbird_sce)$songbird`.
+- For an object of an earlier version, the default of 1.17.0 is `annotate_arms(sbird_sce, by_arm = FALSE)`, then `segment_by_arm()` (which then segments the whole genome without the excluded bins), g again, `ploidy_correction()` and `copyCall()`. `annotate_arms()` alone with its default `by_arm = TRUE` gives the per-arm units.
+
+## Changed results
+- `cell_excess_A()`: segments, and the rule that gives non-fitted bins the call of their run (1.16.0), are split at the borders of rowData `arm_unit` when it exists (arms with `segment_by_arm = TRUE`; whole chromosomes by default, as before). A, the scale and g stay one per cell: one arm has too few overlaps to set them, and an arm with one copy state cannot fix a scale.
+- `cell_excess_A()` (`copy_A`) and `copyCall()` (`copy`, every anchor): bins with `arm_excluded` get NA.
+- Single-bin clean-up with units: a one-bin segment is judged inside its unit only. At the first (last) bin of an arm it is a single bin when it differs from the next (previous) bin of the arm and that bin belongs to a segment of 2 or more bins; a low one then takes that neighbour's value, a high one keeps its raw value (as for every high single bin, so a one-bin amplicon stays).
+
+## Not changed
+- The overlap HMM (`overlap_hmm`), the cell summaries and the QC groupings still group by chromosome; they are not on the default calling path.
+
 # Songbird 1.16.0 (branch `overlap_hmm`, 2026-11-23)
 
 Overlap hotspot bins leave the overlap fit (`TODO.md` item P4; the user's review of N1 and T1: "on the short arm of chr18 you continuously call CN=3 even if there are no changes"). **Results change** for GRCh38 objects made with `process.batch`.

@@ -18,7 +18,9 @@ process.batch(
   near_start_exclusion = 10,
   expectation = c("panel", "mask"),
   well_metadata = NULL,
-  mask_hotspots = TRUE
+  mask_hotspots = TRUE,
+  segment_by_arm = FALSE,
+  exclude_acro_p = TRUE
 )
 }
 \arguments{
@@ -57,6 +59,15 @@ counted (all-pairs counting only)}
 
 \item{mask_hotspots}{if TRUE (default; GRCh38 500-kb bins only), the bins of \code{\link{overlap_hotspots}} leave
 \code{overlap_bin_set} (see \code{\link{mask_overlap_hotspots}}); their read depth stays. FALSE reproduces 1.15.0.}
+
+\item{segment_by_arm}{if TRUE, each chromosome arm is segmented on its own and is the unit of the segments
+of \code{cell_excess_A}: no segment crosses a centromere or a chromosome end (\code{\link{annotate_arms}}; arm
+tables for hg38 and hg19, whole chromosomes otherwise). FALSE (default): the whole genome is segmented at once
+and the units are whole chromosomes, as in 1.16.0 (per-arm segmentation gave no gain on real cells in 1.17.0
+tests)}
+
+\item{exclude_acro_p}{if TRUE (default), the short arms of chromosomes 13, 14, 15, 21 and 22 are left out of the
+segmentation and the overlap fit and get no copy number (NA). With both FALSE the result is that of 1.16.0.}
 }
 \value{
 a SingleCellExperiment ("songbird object") with assays counts, reads and segmented, and the

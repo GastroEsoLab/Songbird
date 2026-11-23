@@ -4,10 +4,12 @@
 \alias{ubh_segment}
 \title{ubh_segment}
 \usage{
-ubh_segment(values)
+ubh_segment(values, unit = NULL)
 }
 \arguments{
 \item{values}{GC- and mappability-corrected reads per bin; NA bins are skipped and bridged}
+
+\item{unit}{NULL, or one unit label per bin (see \code{segment_reads})}
 }
 \value{
 the segmented (piecewise constant) values, one per bin

@@ -211,7 +211,10 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
 
   idx <- hmm_rows(sbird_sce)
   if(length(idx) == 0) stop('no autosomal bins in overlap_bin_set')
-  chr <- as.character(SummarizedExperiment::rowData(sbird_sce)$chr)[idx]
+  # units of the segments: the chromosome arm when annotate_arms ran (1.17.0), else the chromosome
+  rd_all <- SummarizedExperiment::rowData(sbird_sce)
+  unit_all <- if('arm_unit' %in% names(rd_all)) as.character(rd_all$arm_unit) else as.character(rd_all$chr)
+  chr <- unit_all[idx]
   chr_id <- match(chr, unique(chr))
   asy <- function(a) as.matrix(SummarizedExperiment::assay(sbird_sce, a)[idx, , drop = FALSE])
   N <- asy('overlap_N'); C <- asy('overlap_C'); E <- asy(paste0('overlap_E_', expectation)); S <- asy('segmented')
@@ -292,7 +295,7 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
   # copy numbers of all bins (chrX and chrY included) with the chosen scale
   S_all <- as.matrix(SummarizedExperiment::assay(sbird_sce, 'segmented'))
   copy_A <- round(sweep(S_all, 2, rho, '/'))
-  chr_all <- as.character(SummarizedExperiment::rowData(sbird_sce)$chr)
+  chr_all <- unit_all
   fit_chr <- chr_all %in% unique(chr)
   for(j in which(is.finite(A))){
     kj <- fit2[[j]]$k[attr(segs[[j]], 'bin_segment')]
@@ -308,6 +311,8 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
     out <- setdiff(which(fit_chr & is.finite(run_k[rid])), rows[ok])
     copy_A[out, j] <- run_k[rid[out]]
   }
+  # short arms of the acrocentric chromosomes (annotate_arms): no call (1.17.0)
+  if('arm_excluded' %in% names(rd_all)) copy_A[rd_all$arm_excluded %in% TRUE, ] <- NA_real_
   SummarizedExperiment::assay(sbird_sce, 'copy_A', withDimnames = FALSE) <- copy_A
   sbird_sce
 }

@@ -621,6 +621,9 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c('none'
     fitMeans(segmented_matrix[,i], use, sigmas[i], corr_ploidy[i], cn_anchor = a)
   }, mc.cores = n_cpu)
   cn_matrix <- do.call(cbind, cn_matrix)
+  # short arms of the acrocentric chromosomes (annotate_arms): no call under any anchor (1.17.0)
+  ex <- SummarizedExperiment::rowData(sbird_sce)$arm_excluded
+  if(!is.null(ex)) cn_matrix[ex %in% TRUE, ] <- NA_real_
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix
   sbird_sce$bin_noise <- sigmas
@@ -640,6 +643,17 @@ create_sce <- function(res){
   segmented <- reads_to_matrix(res, assay_cols[3])
 
   sbird_sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = t(counts), reads = t(reads), segmented = t(segmented)))
+  # 1.17.0: the bins that QDNAseq filtered (left out of the segmentation; their reads are stored as 0), so that
+  # segment_by_arm() can segment again: rowData when every cell has the same flags, else an assay
+  if(all(vapply(res, function(x) 'reads_filtered' %in% names(x), logical(1)))){
+    flt <- t(reads_to_matrix(res, 'reads_filtered')) %in% TRUE
+    dim(flt) <- dim(t(reads))
+    if(all(flt == flt[, 1])){
+      SummarizedExperiment::rowData(sbird_sce)$reads_filtered <- flt[, 1]
+    }else{
+      SummarizedExperiment::assay(sbird_sce, 'reads_filtered', withDimnames = FALSE) <- flt
+    }
+  }
 
   # Per cell file information
   sbird_sce$bam_file <- sapply(res, function(x) x$bam_file[1])
@@ -721,6 +735,17 @@ create_sce_from_res <- function(res, n_cpu=NULL){
   segmented <- do.call(rbind, segmented)
 
   sbird_sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = t(counts), reads = t(reads), segmented = t(segmented)))
+  # 1.17.0: the bins that QDNAseq filtered (left out of the segmentation; their reads are stored as 0), so that
+  # segment_by_arm() can segment again: rowData when every cell has the same flags, else an assay
+  if(all(vapply(res, function(x) 'reads_filtered' %in% names(x), logical(1)))){
+    flt <- t(reads_to_matrix(res, 'reads_filtered')) %in% TRUE
+    dim(flt) <- dim(t(reads))
+    if(all(flt == flt[, 1])){
+      SummarizedExperiment::rowData(sbird_sce)$reads_filtered <- flt[, 1]
+    }else{
+      SummarizedExperiment::assay(sbird_sce, 'reads_filtered', withDimnames = FALSE) <- flt
+    }
+  }
 
   # Per cell file information
   sbird_sce$bam_file <- NA

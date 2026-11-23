@@ -137,3 +137,37 @@ test_that("the hotspot mask runs only for hg38 500-kb overlap runs with mask_hot
   expect_equal(calls, 1L)
   expect_error(process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, mask_hotspots = NA), "TRUE or FALSE")
 })
+
+test_that("segment_by_arm and exclude_acro_p reach process.cell and annotate the arms (1.17.0)", {
+  local_mocked_bindings(process.cell = function(...) list(...),
+                        create_sce = function(res) {
+                          sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = matrix(1, 2, length(res))))
+                          SummarizedExperiment::rowData(sce)$chr <- c("21", "21")
+                          SummarizedExperiment::rowData(sce)$start <- c(5e6 + 1, 40e6 + 1)
+                          SummarizedExperiment::rowData(sce)$end <- c(5.5e6, 40.5e6)
+                          S4Vectors::metadata(sce)$cells <- res
+                          sce
+                        },
+                        add_overlap_expectations = function(res, ...) res,
+                        summarise_overlap = function(sbird_sce, ...) sbird_sce,
+                        mask_overlap_hotspots = function(sbird_sce, ...) sbird_sce)
+  # default (user's decision for 1.17.0): short arms excluded (P2), no per-arm segmentation (P3 off)
+  s <- process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1)
+  cell <- S4Vectors::metadata(s)$cells[[1]]
+  expect_false(cell$segment_by_arm); expect_true(cell$exclude_acro_p)
+  expect_equal(SummarizedExperiment::rowData(s)$arm_unit, c("21", "21"))
+  expect_equal(SummarizedExperiment::rowData(s)$arm_excluded, c(TRUE, FALSE))
+  expect_false(S4Vectors::metadata(s)$songbird$segment_by_arm)
+  expect_true(S4Vectors::metadata(s)$songbird$exclude_acro_p)
+  s <- process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, segment_by_arm = TRUE)
+  cell <- S4Vectors::metadata(s)$cells[[1]]
+  expect_true(cell$segment_by_arm); expect_true(cell$exclude_acro_p)
+  expect_equal(SummarizedExperiment::rowData(s)$arm_unit, c("21p", "21q"))
+  expect_equal(SummarizedExperiment::rowData(s)$arm_excluded, c(TRUE, FALSE))
+  expect_true(S4Vectors::metadata(s)$songbird$segment_by_arm)
+  s <- process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, segment_by_arm = FALSE, exclude_acro_p = FALSE)
+  cell <- S4Vectors::metadata(s)$cells[[1]]
+  expect_false(cell$segment_by_arm); expect_false(cell$exclude_acro_p)
+  expect_null(SummarizedExperiment::rowData(s)$arm_unit)
+  expect_error(process.batch(bedpes = "d/a.bedpe.gz", n_cpu = 1, segment_by_arm = NA), "TRUE or FALSE")
+})
