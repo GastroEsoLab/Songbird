@@ -7,38 +7,62 @@
 cell_cycle_label(
   sbird_sce,
   group = NULL,
-  breaks = c(1.2, 1.8, 2.3),
+  breaks = NULL,
   bw = 0.05,
-  min_rel_height = 0.25
+  min_rel_height = 0.25,
+  method = c("replication", "ploidy")
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} (and for the default method after
+\code{sphase_score} and \code{identify_subclones})}
 
-\item{group}{NULL (all cells together) or the name of a colData column (e.g. sample or clone)}
+\item{group}{the name of a colData column that groups the cells (e.g. sample or clone), NULL for the default
+("replication": "subclone" when the column exists, else all cells together; "ploidy": all cells together), or
+FALSE for all cells together}
 
-\item{breaks}{ratio boundaries between G1, S, G2 and >G2}
+\item{breaks}{ratio boundaries; NULL for the default of the method (c(1.25, 1.75, 2.3) between G1, between, G2 and
+>G2; "ploidy": c(1.2, 1.8, 2.3) between G1, S, G2 and >G2)}
 
 \item{bw}{bandwidth of the density of the log2 ploidies}
 
 \item{min_rel_height}{minimum height of the G1 peak relative to the highest peak}
+
+\item{method}{"replication" (default) or "ploidy" (the label of 1.18.0)}
 }
 \value{
-the songbird object with colData \code{cycle_base}, \code{cycle_ratio} and \code{cycle_label}
+the songbird object with colData \code{cycle_base}, \code{cycle_ratio} and \code{cycle_label}, and
+  \code{metadata()$cycle_label} (method, group, by = the sample column when the G1 ploidy was taken per sample, else
+  NA, breaks)
 }
 \description{
-Labels each cell by its ploidy relative to the G1 ploidy of its group. The ploidy of a cell is the ploidy
-that made its copy calls (1.15.0): colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is
-"excess" (the default estimate, \code{cell_excess_A}), "hmm" (the overlap HMM) or "window"
-(\code{ploidy_correction(method = "window")}). \code{ploidy_source} is the source of the estimate that makes
-the calls; an overlap HMM that was run as a second opinion (colData \code{hmm_source}, \code{hmm_ploidy}) is
-not read. Before 1.15.0 the function
-read \code{hmm_ploidy}; for an object of the overlap HMM the two are the same number. The G1 ploidy
-(\code{cycle_base}) is the lowest clear peak of the ploidies of the group: a peak of their density on the log2
-scale (bandwidth \code{bw}) at least \code{min_rel_height} times the highest peak, refined as the median of
-the cells within 15\% of it. Single odd cells below the G1 population therefore do not set the base.
-ratio = ploidy / base, labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). Cells without
-such a ploidy (for example \code{ploidy_source} "too_shallow" or "no_estimate") get NA.
-In a sample of two-cell wells the labels are relative to the lowest group (e.g. "G2" = twice the 2 + 2
-wells). A cell after whole-genome doubling reads as "G2". The labels change no copy call.
+Labels the cell-cycle phase of each cell. Two methods:
+\itemize{
+  \item \code{"replication"} (default from 1.19.0): "S" comes only from the S-phase scorer (colData \code{s_phase}
+    TRUE, \code{\link{sphase_score}}: the replication-timing slope of the read depth). Every other cell gets "G1",
+    "between", "G2" or ">G2" from the ratio of its ploidy to the G1 ploidy of its own group, by default its clone
+    (colData \code{subclone} of \code{\link{identify_subclones}}): ratio < 1.25 "G1", 1.25-1.75 "between", 1.75-2.3
+    "G2", above ">G2". The G1 ploidy of a group is taken from its cells outside S phase. "between" marks a cell
+    whose ploidy lies between G1 and G2 of its clone that the scorer did not call S: a missed S cell, a subclone
+    that was not split off, a doublet or a cell called on a wrong scale. Cells of clone 0 (fit no clone; value 0
+    in \code{subclone}, in a clone column of \code{consensus_clones} (\code{column_name}) or in its \code{_local}
+    column) or without a group get no ratio and no label other than "S". When the clones come from
+    \code{consensus_clones} with several samples (\code{by}), the G1 ploidy is taken per sample and clone, so the
+    labels of a sample do not depend on the other samples in the object. Cells that were not scored
+    (\code{s_phase} NA: fewer than about 200,000 fragments, wells with another number of cells than one, failed fits)
+    get their ratio label only. A cell without a called ploidy gets NA, also when it is flagged as S phase.
+  \item \code{"ploidy"} (the label up to 1.18.0, unchanged): the ratio of the ploidy to the G1 ploidy of the group
+    (by default all cells together), labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). In a
+    tumour with normal cells the G1 ploidy is that of the normal cells, so tumour G1 cells with a ploidy 1.2-1.8
+    times the normal one are labelled S (on chip 139512A: 115 of 373 G1 cells of the main clone of T1 and all 31
+    cells of a subclone with a gain of chr1).
+}
+The ploidy of a cell is the ploidy that made its copy calls (1.15.0): colData \code{corr.ploidy} of the cells whose
+\code{ploidy_source} is "excess" (the default estimate), "hmm" (the overlap HMM) or "window"
+(\code{ploidy_correction(method = "window")}); an overlap HMM run as a second opinion (colData \code{hmm_source},
+\code{hmm_ploidy}) is not read. The G1 ploidy (\code{cycle_base}) is the lowest clear peak of the ploidies of the
+group: a peak of their density on the log2 scale (bandwidth \code{bw}) at least \code{min_rel_height} times the
+highest peak, refined as the median of the cells within 15\% of it; a group needs at least 3 such cells. Cells
+without such a ploidy (for example \code{ploidy_source} "too_shallow" or "no_estimate") get NA. A cell after
+whole-genome doubling reads as "G2" of its clone, unless the clone has no G1 cells. The labels change no copy call.
 }

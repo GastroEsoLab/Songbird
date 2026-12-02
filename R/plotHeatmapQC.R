@@ -166,7 +166,7 @@ plot_cn_heatmaps <- function(sbird_sce, file, cells = NULL, segmentation = c('de
   # the ploidy that made the calls (1.15.0); hmm_ploidy, as in 1.14.0, when the overlap HMM makes the calls
   pp <- plot_ploidy(sbird_sce)
   if(order && pp$has){
-    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else rep(NA, nrow(cd))
+    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = cycle_levels) else rep(NA, nrow(cd))
     ord <- base::order(lab, pp$ploidy[est$cells], na.last = TRUE)
   }
   col_fun <- circlize::colorRamp2(breaks = 0:11,
@@ -177,7 +177,7 @@ plot_cn_heatmaps <- function(sbird_sce, file, cells = NULL, segmentation = c('de
   ann_df <- list(); ann_col <- list()
   if(!is.null(cd$cycle_label)){
     ann_df$cycle <- cd$cycle_label[ord]
-    ann_col$cycle <- c(G1 = '#1b9e77', S = '#d95f02', G2 = '#7570b3', '>G2' = '#e7298a')
+    ann_col$cycle <- c(G1 = '#1b9e77', S = '#d95f02', between = '#e6ab02', G2 = '#7570b3', '>G2' = '#e7298a')
   }
   if(!is.null(cd$ploidy_source)){
     ann_df$source <- cd$ploidy_source[ord]

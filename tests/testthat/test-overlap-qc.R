@@ -40,7 +40,7 @@ test_that("cell_cycle_label finds G1, S and G2 relative to the G1 peak", {
   cells <- c(lapply(1:6, function(i) flat(2, 400 + i)),
              list(list(cn = c(rep(2, 300), rep(4, 300)), seed = 410, n_per_copy = 300, e_per_copy2 = 40)),   # S: 3.0
              lapply(1:3, function(i) flat(4, 420 + i)), list(flat(6, 430)))
-  sce <- cell_cycle_label(ploidy_correction(qc_sce(cells), method = "overlap", n_cpu = 1))
+  sce <- cell_cycle_label(ploidy_correction(qc_sce(cells), method = "overlap", n_cpu = 1), method = "ploidy")
   expect_equal(unique(sce$cycle_base), 2)
   expect_equal(sce$cycle_label, c(rep("G1", 6), "S", rep("G2", 3), ">G2"))
   s <- ploidy_summary(sce, by = "cycle_label")
@@ -104,7 +104,7 @@ calls_of <- function(sce) {
 test_that("cell_cycle_label and ploidy_summary read the ploidy that made the calls (1.15.0)", {
   sce <- default_sce()
   expect_false("hmm_ploidy" %in% names(SummarizedExperiment::colData(sce)))
-  lab <- cell_cycle_label(sce)
+  lab <- cell_cycle_label(sce, method = "ploidy")
   # base: the lowest peak of the four called cells; the cell without a call gets NA
   expect_equal(unique(lab$cycle_base), sce$corr.ploidy[1])
   expect_equal(lab$cycle_ratio, sce$corr.ploidy / sce$corr.ploidy[1])
@@ -121,12 +121,12 @@ test_that("cell_cycle_label and ploidy_summary read the ploidy that made the cal
   expect_false(any(grepl("^hmm_", names(s))))
   # a cell with a ploidy but a source without calls does not count
   odd <- sce; odd$ploidy_source[2] <- "no_estimate"
-  expect_true(is.na(cell_cycle_label(odd)$cycle_label[2]))
+  expect_true(is.na(cell_cycle_label(odd, method = "ploidy")$cycle_label[2]))
   expect_equal(ploidy_summary(odd, by = "ploidy_source")$ploidy_cells, c(3L, 0L, 0L))
   # an object of the overlap HMM: the new columns hold the same numbers for the HMM cells, the old ones stay
   old <- cell_cycle_label(ploidy_correction(qc_sce(c(lapply(1:6, function(i) flat(2, 400 + i)),
                                                     lapply(1:3, function(i) flat(4, 420 + i)))),
-                                            method = "overlap", n_cpu = 1))
+                                            method = "overlap", n_cpu = 1), method = "ploidy")
   so <- ploidy_summary(old, by = "cycle_label")
   expect_equal(so$ploidy_median, so$hmm_ploidy_median)
   expect_equal(so$ploidy_cells, so$cells)
@@ -214,12 +214,12 @@ test_that("overlap_qc and the labels on an object of method 'window' (1.15.0)", 
   S4Vectors::metadata(w)$ploidy_method <- "window"
   q <- overlap_qc(w)
   expect_equal(q$qc_shallow, c(FALSE, FALSE, FALSE, TRUE, FALSE))     # shallow = no ploidy from that method
-  lab <- cell_cycle_label(w)
+  lab <- cell_cycle_label(w, method = "ploidy")
   expect_equal(lab$cycle_ratio, c(1, 2, 1, NA, 1.5))
   expect_equal(ploidy_summary(w, by = "ploidy_source")$ploidy_cells, 4L)
   # the HMM run after the default estimate as a second opinion: labels and summary follow the calls
   b <- sce; b$hmm_source <- "hmm"; b$hmm_ploidy <- 7
-  expect_identical(cell_cycle_label(b)$cycle_ratio, cell_cycle_label(sce)$cycle_ratio)
+  expect_identical(cell_cycle_label(b, method = "ploidy")$cycle_ratio, cell_cycle_label(sce, method = "ploidy")$cycle_ratio)
   sb <- ploidy_summary(b, by = "ploidy_source")
   expect_equal(sb$ploidy_median, ploidy_summary(sce, by = "ploidy_source")$ploidy_median)
   expect_equal(sb$hmm_ploidy_median, c(7, 7))

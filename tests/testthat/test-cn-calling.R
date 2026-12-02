@@ -36,13 +36,20 @@ test_that("ploidy_correction gives every cell a ploidy, including cells with a N
   sce <- SingleCellExperiment::SingleCellExperiment(assays = list(segmented = matrix(1, 5, n)))
   sce$est_ploidy <- est
   sce$total_reads <- 1e6
+  args_seen <- NULL
   local_mocked_bindings(identify_subclones = function(sbird_sce, ...) {
+    args_seen <<- list(...)
     SummarizedExperiment::colData(sbird_sce)[["pc_groups"]] <- 1L
     sbird_sce
   })
   # 1.15.0: the window method is never chosen silently
   expect_error(ploidy_correction(sce, min_reads = 5e4), "method = \"window\"")
   out <- ploidy_correction(sce, min_reads = 5e4, method = "window")
+  # 1.19.0: the window method still clusters with the changepoint method on the segmented depth (the default of
+  # identify_subclones is now the consensus method, which needs copy calls)
+  expect_identical(args_seen$method, "changepoint")
+  expect_identical(args_seen$assay, "segmented")
+  expect_identical(args_seen$column_name, "pc_groups")
   expect_false(anyNA(out$wgd))
   expect_false(anyNA(out$corr.ploidy))
   expect_equal(sum(out$wgd), 10)

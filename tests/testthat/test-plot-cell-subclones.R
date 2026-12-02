@@ -1,3 +1,5 @@
+# 1.19.0: the tests of identify_subclones below test the changepoint method (the method up to 1.18.0), now method = "changepoint";
+# the default consensus method is tested in test-consensus-clones.R.
 # plot_cell and plot_heatmap (R/Plotting.R) and identify_subclones (R/clustering.R) on the default object of
 # 1.15.0, where a cell without a call has an NA column in the assay 'copy'. Synthetic data only; default_sce()
 # and excess_sce() are in helper-excess.R.
@@ -87,7 +89,7 @@ subclone_sce <- function(no_call = c(5, 20)) {
 
 test_that("identify_subclones leaves cells without a call out, with a message, and gives them NA", {
   sce <- subclone_sce()
-  expect_message(out <- identify_subclones(sce, k = 6, min_size = 3), "2 of 24 cells have no value in the assay \"copy\"")
+  expect_message(out <- identify_subclones(sce, method = "changepoint", k = 6, min_size = 3), "2 of 24 cells have no value in the assay \"copy\"")
   expect_true(all(is.na(out$subclone[c(5, 20)])))
   expect_false(anyNA(out$subclone[-c(5, 20)]))
   rd <- SingleCellExperiment::reducedDim(out, "copy_changepoint")
@@ -97,17 +99,17 @@ test_that("identify_subclones leaves cells without a call out, with a message, a
   # the calls are not touched
   expect_identical(SummarizedExperiment::assay(out, "copy"), SummarizedExperiment::assay(sce, "copy"))
   # the other cells are clustered as an object that holds only them
-  ref <- suppressMessages(identify_subclones(sce[, -c(5, 20)], k = 6, min_size = 3))
+  ref <- suppressMessages(identify_subclones(sce[, -c(5, 20)], method = "changepoint", k = 6, min_size = 3))
   expect_identical(out$subclone[-c(5, 20)], ref$subclone)
   expect_equal(unname(rd[-c(5, 20), ]), unname(SingleCellExperiment::reducedDim(ref, "copy_changepoint")))
   # every cell with values: no message about cells left out, no NA
   full <- subclone_sce(no_call = integer(0))
-  msgs <- testthat::capture_messages(o2 <- identify_subclones(full, k = 6, min_size = 3))
+  msgs <- testthat::capture_messages(o2 <- identify_subclones(full, method = "changepoint", k = 6, min_size = 3))
   expect_false(any(grepl("no value", msgs)))
   expect_false(anyNA(o2$subclone))
   # no cell with a value: an error that says so
   none <- subclone_sce(no_call = 1:24)
-  expect_error(suppressMessages(identify_subclones(none, k = 6)), "no cell has a value")
+  expect_error(suppressMessages(identify_subclones(none, method = "changepoint", k = 6)), "no cell has a value")
 })
 
 test_that("identify_subclones attaches the labels to the right cells when cells in the middle have no call", {
@@ -127,7 +129,7 @@ test_that("identify_subclones attaches the labels to the right cells when cells 
   used <- setdiff(seq_len(n), no_call)
   expect_equal(as.integer(table(grp[used])), c(12L, 13L))
 
-  out <- suppressMessages(identify_subclones(sce, k = 8, res = 1, min_size = 5))
+  out <- suppressMessages(identify_subclones(sce, method = "changepoint", k = 8, res = 1, min_size = 5))
   m <- out$subclone
   expect_length(m, n)
   expect_true(all(is.na(m[no_call])))
@@ -147,16 +149,16 @@ test_that("identify_subclones attaches the labels to the right cells when cells 
   expect_true(all(apply(rd[g2, , drop = FALSE], 1, function(r) identical(unname(r), unname(rd[g2[1], ])))))
   expect_false(identical(unname(rd[g1[1], ]), unname(rd[g2[1], ])))
   # min_size counts the clustered cells: with 13, the group of 12 becomes cluster 0, the group of 13 keeps its label
-  out13 <- suppressMessages(identify_subclones(sce, k = 8, res = 1, min_size = 13))
+  out13 <- suppressMessages(identify_subclones(sce, method = "changepoint", k = 8, res = 1, min_size = 13))
   expect_true(all(out13$subclone[g1] == 0))
   expect_true(all(out13$subclone[g2] == m[g2[1]]))
   expect_true(all(is.na(out13$subclone[no_call])))
   # with 14 both groups are below the limit; the cells without a call stay NA, not 0
-  out14 <- suppressMessages(identify_subclones(sce, k = 8, res = 1, min_size = 14))
+  out14 <- suppressMessages(identify_subclones(sce, method = "changepoint", k = 8, res = 1, min_size = 14))
   expect_true(all(out14$subclone[used] == 0))
   expect_true(all(is.na(out14$subclone[no_call])))
   # the automatic resolution gives the same grouping
-  auto <- suppressMessages(identify_subclones(sce, k = 8, min_size = 5))
+  auto <- suppressMessages(identify_subclones(sce, method = "changepoint", k = 8, min_size = 5))
   expect_equal(as.integer(table(grp[used], auto$subclone[used])[table(grp[used], auto$subclone[used]) > 0]), c(12L, 13L))
 })
 
@@ -177,7 +179,7 @@ test_that("identify_subclones runs on an object of the default pipeline", {
   # (1.18.0: the estimator of 1.15.0 to 1.17.0 by name; the default is the block model)
   sce <- copyCall(ploidy_correction(sce, method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1), n_cpu = 1)
   expect_identical(sce$ploidy_source[14], "too_shallow")
-  expect_message(out <- identify_subclones(sce, k = 5, min_size = 2), "1 of 14 cells")
+  expect_message(out <- identify_subclones(sce, method = "changepoint", k = 5, min_size = 2), "1 of 14 cells")
   expect_true(is.na(out$subclone[14]))
   expect_false(anyNA(out$subclone[1:13]))
   expect_identical(out$corr.ploidy, sce$corr.ploidy)

@@ -15,7 +15,7 @@ scatter_order <- function(sbird_sce, cells, order){
   pick <- which(cell_index(sbird_sce, cells))
   pp <- plot_ploidy(sbird_sce)
   if(order && pp$has){
-    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else NA
+    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = cycle_levels) else NA
     pick <- pick[base::order(lab[pick], pp$ploidy[pick], na.last = TRUE)]
   }
   pick

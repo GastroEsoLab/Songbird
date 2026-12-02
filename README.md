@@ -71,7 +71,10 @@ sbird_sce <- ploidy_correction(sbird_sce, g = g)   # the block model (1.18.0): s
 sbird_sce <- copyCall(sbird_sce)                   # assay 'copy'
 sbird_sce <- overlap_adjacency_qc(sbird_sce)       # overlaps against same-molecule neighbours, per segment
 sbird_sce <- qc_overall(sbird_sce)                 # one verdict per cell
-sbird_sce <- identify_subclones(sbird_sce)
+
+# 4. clones and cell-cycle labels (1.19.0)
+sbird_sce <- identify_subclones(sbird_sce)         # clones by consensus profiles (consensus_clones); colData 'subclone'
+sbird_sce <- cell_cycle_label(sbird_sce)           # S from sphase_score; G1 / between / G2 / >G2 relative to the G1 cells of the clone
 ```
 From 1.18.0 `ploidy_correction` runs the **block model** (`cell_block_model`). For a depth segment with k copies, the expected number of overlapping fragment pairs is
 
@@ -100,6 +103,17 @@ sce_T1 <- ploidy_correction(sce_T1, g = g_T1, block_args = list(donor_profile = 
 - **Limits.** A cell without a copy state at or below 4 (a doubled tumour clone, for example) cannot fix its scale firmly: the overlap rates of 4 and 5 copies differ by less than the terms above. On the test chip about a third of the doubled tumour cells (29 of 87) were called one level too high. Most of these wrong calls (25 of 29) carry a status other than 'ok' (`A_status = 'no_low_state'` or 'ambiguous'): the status is read from the called copy states, so a doubled cell that is called right is 'ok'. The model is confident also when it is wrong (`scale_posterior` near 1). On the truth set of that chip a `scale_lead` below 5 marked 8 of the 45 wrong calls and the overall verdict of `qc_overall` 44.
 - **QC.** `qc_overall(sbird_sce)` gives one verdict per cell. A cell without a call fails. Warnings from 1.18.0: `S_phase` (the flag of `sphase_score`, read directly), `low_depth`, and `overlap_adjacency` (`overlap_adjacency_qc`: a cell with segments called at least 1.5 copies above their read depth while the same-molecule neighbours agree with the depth; the pattern of fragments clustered inside the bins, not of extra copies).
 - **Per-cell pages.** `plot_cn_qc(sbird_sce, 'qc.pdf')` draws for each cell the read depth, the overlaps and the same-molecule neighbours in copies on one axis. With the block model the overlaps are converted with the cell's A and foreign DNA, the neighbours with the scale of `overlap_adjacency_qc`, and the subtitle gives the block's A, the ambient amount, the hopped share, f and the lead of the chosen scale. Run `overlap_adjacency_qc` before the plots.
+- **Clones (1.19.0).** `identify_subclones` runs `consensus_clones`. It compares the *shapes* of the copy-number profiles (continuous copies in 3-Mb windows inside chromosome arms, divided by the cell's mean copy), so G2 cells, doubled cells and cells called on a wrong scale stay with their clone. The good cells are those that are called, have at least 300,000 fragments and status 'ok', and were scored as not S phase by `sphase_score` (`s_phase` FALSE). Cells it did not score, such as wells with a cell count other than one or failed fits, are not good cells. The good cells are split in two again and again, and a split is kept only when:
+  - both halves have at least 10 good cells;
+  - their consensus profiles differ by at least 0.6 copies over at least 15 Mb (runs of at least 3 windows inside one arm);
+  - few cells lie between the two profiles (a clonal difference is bimodal, noise and mixtures are not);
+  - the smaller half is tight.
+
+  All other called cells go to the nearest clone, or to clone 0 when their arms fit no clone. Clones are numbered by size; NA = no call. On chip 139512A the normal sample N1 is one clone, and the tumour T1 has 7: its stroma, two lineages of the main clone (chr18 lost or kept), a 20q-amplified and a 13q subclone, and a subclone with a gain of chr1 in two parts that differ on chr6.
+  - **Several samples in one object** (a colData column `sample`, or `by = '<column>'`): the clones of each sample are called from that sample's cells alone, then clones of different samples whose consensus profiles do not differ by the same rule get one number (`subclone`; the number within the sample is `subclone_local`; the matches are in `metadata(sbird_sce)$clones$subclone$matching`). One clustering over a normal and a tumour sample (`by = FALSE`) let the garbled cells of the normal sample block tumour splits, and the tumour clones changed with the number of normal cells.
+  - **Limits.** A single event shorter than about 12 Mb cannot define a clone; one of 12–15 Mb may, depending on its size and where it falls on the 3-Mb windows. The extents of all differing runs in the genome are added, so two or more events (on different arms, or apart on one arm) can together reach 15 Mb and define a clone. Only events that cover a run of at least 3 windows count (about 9 Mb; events of about 6–9 Mb only when they fall well on the windows), so focal amplicons never do. Clones with fewer than 10 good cells are not called, and a tight group that cannot be split from a garbled one is dissolved with it. Doublets are not modelled. The thresholds were set on one chip.
+  - The method needs objects made from fragment files (rowData `overlap_bin_set`). `identify_subclones(method = 'changepoint')` gives the method of 1.18.0 and earlier, which split N1 into 11 clusters; use it for objects from BAM files only.
+- **Cell-cycle labels (1.19.0).** `cell_cycle_label` takes "S" only from the replication-timing scorer (`sphase_score`, colData `s_phase`). Every other cell of a clone gets "G1", "between", "G2" or ">G2" from its ploidy relative to the G1 cells of its own clone (ratio below 1.25, 1.25–1.75, 1.75–2.3, above). Cells of clone 0 (they fit no clone) get no ratio and are labelled NA, unless the scorer flagged them as S. Cells without a call are labelled NA, even when they are flagged as S. "between" marks a cell between G1 and G2 of its clone that the scorer did not call S. With several samples the G1 ploidy is taken per sample and clone, so a sample's labels do not depend on the other samples in the object. The label of 1.18.0 (ratio to the lowest ploidy peak of the whole sample) is `method = 'ploidy'`. In a tumour with stroma the G1 ploidy it used was the stroma's, so tumour G1 cells with a ploidy 1.2 to 1.8 times that of the stroma were labelled "S". On chip 139512A these were 115 of the 373 cells of the main clone (whose G1 ploidy is about 1.19 times the stroma's) and all 31 cells of a subclone with a gain of chr1. In all, 195 T1 cells went from "S" to "G1" in 1.19.0. The labels change no call.
 - **Older methods, on request only.** `ploidy_correction(method = 'excess')` (`cell_excess_A`: A fitted per cell under a prior, no foreign DNA; default of 1.15.0–1.17.0), `method = 'overlap'` (overlap HMM with offset F; default of 1.5.0–1.14.0), `method = 'window'` (clusters and whole-genome-doubling test; 1.4.0 and earlier; the only choice for BAM-only input) and `copyCall(anchor = 'peak')` or `fallback = 'peak'` (search over modal states).
 
 ### With calibration and QC (1.6.0; the overlap HMM, `method = 'overlap'`)
@@ -109,7 +123,7 @@ control <- ploidy_correction(process.batch(bams = control_bams, bedpes = control
 fit <- fit_overlap_g(control, k = 4)            # fit$g, fit$n_cells
 sbird_sce <- ploidy_correction(sbird_sce, g = fit$g, method = 'overlap')
 sbird_sce <- copyCall(sbird_sce)
-sbird_sce <- cell_cycle_label(sbird_sce)         # G1 / S / G2 relative to the sample's G1 cells
+sbird_sce <- cell_cycle_label(sbird_sce, method = 'ploidy')   # G1 / S / G2 by ploidy relative to the sample's G1 cells (label before 1.19.0)
 sbird_sce <- overlap_qc(sbird_sce)               # qc_* flags and qc_pass (includes adjacency_qc)
 ploidy_summary(sbird_sce, by = 'cycle_label')
 plot_cn_qc(sbird_sce, 'songbird_qc.pdf')         # one PDF: summary page + one page per cell
@@ -208,16 +222,31 @@ Per cell, a hidden Markov model over the bins of `overlap_bin_set` (autosomes) f
   - anchor: `(Default: NULL)` follows the method that `ploidy_correction` ran last (`metadata()$ploidy_method`). `'excess'` (after `ploidy_correction` with the default method or `method = 'excess'`): the copy numbers of `cell_block_model` or `cell_excess_A` (assay `copy_A`) as they are. `'hmm'` (after `method = 'overlap'`): for cells whose ploidy came from the HMM, reads per copy = median of segmented depth / `hmm_cn`, and each bin's copy number = round(segmented / reads per copy). `'peak'`: the 1.4.0 search over modal states around `corr.ploidy`; only on request. The source used per cell is in `copy_anchor`.
   - fallback: `(Default: 'none')` Cells without an anchor (too shallow, no estimate, pooled ratio) get NA copy numbers. `'peak'` sends them into the search over modal states, as before 1.15.0.
  
-- **identify_subclones**: Performs final subclone identification. Cluster 0 contains all cells which failed to be clustered properly
-  - sbird_sce: `(Required)` Songbird object generated by _process.batch_
-  - assay: `(Default 'copy')` Which data to use for clustering. Options are `counts`, `reads`, `segmented`, `copy`
-  - k: `(Default: 30)` Number of neighbors for building the graph prior to cluster detection.
-  - res: `(Default: 'auto')` Resolution parameter for leiden clustering. `'auto'` will automatically tune to maximize modularity
-  - method: Not used; the neighbour graph is built on Euclidean distances of the changepoint matrix. Kept so that existing calls still work.
-  - min_size: `(Default: 5)` Minimum cluster size. All cells in clusters smaller than this will be lumped into cluster 0
-  - seed: (`Default: 1234)` For reproducibility. Pick your favorite number.
-  - min_readCount: `(Default: 100000)` Minimum read count for breakpoint identification for clustering
-  - column_name: `(Default: 'subclone')` colData column for the subclone. Change if you want to save older clusterings
+- **identify_subclones**: Calls the clones. Clone 0 holds the cells that fit no clone; NA = no call
+  - sbird_sce: `(Required)` Songbird object after _copyCall_
+  - method: `(Default: NULL = 'consensus')` `'consensus'`: _consensus_clones_ (1.19.0; needs rowData `overlap_bin_set`, i.e. an object made from fragment files). `'changepoint'`: the method of 1.18.0 and earlier (changepoints seen in 10–90% of the cells, k-nearest-neighbour graph, Leiden clustering); `ploidy_correction(method = 'window')` uses it. `'inv_manhattan'` (the old default of the argument, which was not used) runs `'changepoint'` with a warning
+  - min_size: `(Default: NULL)` minimum clone size: 10 good cells (consensus) or 5 cells (changepoint)
+  - seed: `(Default: NULL)` 1 (consensus; the session's random state is restored) or 1234 (changepoint)
+  - column_name: `(Default: 'subclone')` colData column for the clone. Change if you want to keep an older clustering
+  - assay, k, res, min_readCount: changepoint method only (`assay` default `'copy'`; `k` 30 neighbours; `res` Leiden resolution, `'auto'` maximises modularity; `min_readCount` 100,000)
+  - ...: consensus method, the arguments of _consensus_clones_ (e.g. `by`)
+
+- **consensus_clones**: Clones by consensus profiles (default of _identify_subclones_ from 1.19.0; see "Clones" above)
+  - by: `(Default: NULL)` colData column naming the sample of each cell; NULL uses a column `sample` when it has two or more values; FALSE = all cells together. The clones of each sample come from its own cells and are matched across samples afterwards
+  - min_size: `(Default: 10)` good cells of a clone and of each half of a split
+  - delta, min_extent, run_min: `(Default: 0.6, 15e6, 3)` a split needs consensus profiles that differ by at least `delta` copies over at least `min_extent` bp, in runs of at least `run_min` windows inside one arm; clones of different samples are matched (one clone) when their consensus profiles do not differ by this rule
+  - window: `(Default: 6)` bins per window (3 Mb with 500-kb bins)
+  - valley_max, tight_max: `(Default: 0.25, 0.1)` at most `valley_max` x the smaller half's size of cells between the two consensus profiles; a clone's median arm mismatch at most `tight_max`
+  - tau, tau_q: `(Default: 0.2, 0.95)` a cell outside the good cells goes to clone 0 when its arm mismatch to the nearest clone exceeds max(`tau`, the `tau_q` quantile of the clone's own good cells)
+  - s_phase_core: `(Default: 'exclude')` no S-phase cell shapes a clone; `'flat'` lets S-flagged cells with a flat profile in. On chip 139512A the scorer flagged 42 normal cells; 33 of them pass the other gates of the good cells (called, at least 300,000 fragments, `A_status` ok), and 30 of these 33 passed as flat, so `'flat'` is not the default
+  - max_clones, n_pc, seed: `(Default: 30, 10, 1)`
+  - column_name: `(Default: 'subclone')` also writes `<column_name>_local`, `_core`, `_nearest` and `_mismatch`
+
+- **cell_cycle_label**: Cell-cycle label of each cell (changes no call)
+  - method: `(Default: 'replication')` S from colData `s_phase`; G1 / between / G2 / >G2 by the ratio of the ploidy to the G1 peak of the cell's group. `'ploidy'`: the label of 1.18.0 (G1 / S / G2 / >G2 by ratio alone)
+  - group: `(Default: NULL)` 'replication': colData `subclone` when present (clone 0 gets no ratio; with several samples per sample and clone), else all cells; 'ploidy': all cells. FALSE = all cells; or the name of a colData column
+  - breaks: `(Default: NULL)` c(1.25, 1.75, 2.3) ('replication') or c(1.2, 1.8, 2.3) ('ploidy')
+  - bw, min_rel_height: `(Default: 0.05, 0.25)` the G1 peak: the lowest density peak of the log2 ploidies of the group at least `min_rel_height` times the highest
 
 - **plot_heatmap**: Convienence function for Plotting
   - sce: `(Required)` Songbird object generated by _process.batch_

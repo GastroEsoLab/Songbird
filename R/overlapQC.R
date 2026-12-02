@@ -74,51 +74,113 @@ fit_overlap_g <- function(sbird_sce, cells = NULL, k = 4, tol = 0.5, min_frac_mo
 
 #' cell_cycle_label
 #'
-#' Labels each cell by its ploidy relative to the G1 ploidy of its group. The ploidy of a cell is the ploidy
-#' that made its copy calls (1.15.0): colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is
-#' "excess" (the default estimate, \code{cell_excess_A}), "hmm" (the overlap HMM) or "window"
-#' (\code{ploidy_correction(method = "window")}). \code{ploidy_source} is the source of the estimate that makes
-#' the calls; an overlap HMM that was run as a second opinion (colData \code{hmm_source}, \code{hmm_ploidy}) is
-#' not read. Before 1.15.0 the function
-#' read \code{hmm_ploidy}; for an object of the overlap HMM the two are the same number. The G1 ploidy
-#' (\code{cycle_base}) is the lowest clear peak of the ploidies of the group: a peak of their density on the log2
-#' scale (bandwidth \code{bw}) at least \code{min_rel_height} times the highest peak, refined as the median of
-#' the cells within 15\% of it. Single odd cells below the G1 population therefore do not set the base.
-#' ratio = ploidy / base, labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). Cells without
-#' such a ploidy (for example \code{ploidy_source} "too_shallow" or "no_estimate") get NA.
-#' In a sample of two-cell wells the labels are relative to the lowest group (e.g. "G2" = twice the 2 + 2
-#' wells). A cell after whole-genome doubling reads as "G2". The labels change no copy call.
+#' Labels the cell-cycle phase of each cell. Two methods:
+#' \itemize{
+#'   \item \code{"replication"} (default from 1.19.0): "S" comes only from the S-phase scorer (colData \code{s_phase}
+#'     TRUE, \code{\link{sphase_score}}: the replication-timing slope of the read depth). Every other cell gets "G1",
+#'     "between", "G2" or ">G2" from the ratio of its ploidy to the G1 ploidy of its own group, by default its clone
+#'     (colData \code{subclone} of \code{\link{identify_subclones}}): ratio < 1.25 "G1", 1.25-1.75 "between", 1.75-2.3
+#'     "G2", above ">G2". The G1 ploidy of a group is taken from its cells outside S phase. "between" marks a cell
+#'     whose ploidy lies between G1 and G2 of its clone that the scorer did not call S: a missed S cell, a subclone
+#'     that was not split off, a doublet or a cell called on a wrong scale. Cells of clone 0 (fit no clone; value 0
+#'     in \code{subclone}, in a clone column of \code{consensus_clones} (\code{column_name}) or in its \code{_local}
+#'     column) or without a group get no ratio and no label other than "S". When the clones come from
+#'     \code{consensus_clones} with several samples (\code{by}), the G1 ploidy is taken per sample and clone, so the
+#'     labels of a sample do not depend on the other samples in the object. Cells that were not scored
+#'     (\code{s_phase} NA: fewer than about 200,000 fragments, wells with another number of cells than one, failed fits)
+#'     get their ratio label only. A cell without a called ploidy gets NA, also when it is flagged as S phase.
+#'   \item \code{"ploidy"} (the label up to 1.18.0, unchanged): the ratio of the ploidy to the G1 ploidy of the group
+#'     (by default all cells together), labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). In a
+#'     tumour with normal cells the G1 ploidy is that of the normal cells, so tumour G1 cells with a ploidy 1.2-1.8
+#'     times the normal one are labelled S (on chip 139512A: 115 of 373 G1 cells of the main clone of T1 and all 31
+#'     cells of a subclone with a gain of chr1).
+#' }
+#' The ploidy of a cell is the ploidy that made its copy calls (1.15.0): colData \code{corr.ploidy} of the cells whose
+#' \code{ploidy_source} is "excess" (the default estimate), "hmm" (the overlap HMM) or "window"
+#' (\code{ploidy_correction(method = "window")}); an overlap HMM run as a second opinion (colData \code{hmm_source},
+#' \code{hmm_ploidy}) is not read. The G1 ploidy (\code{cycle_base}) is the lowest clear peak of the ploidies of the
+#' group: a peak of their density on the log2 scale (bandwidth \code{bw}) at least \code{min_rel_height} times the
+#' highest peak, refined as the median of the cells within 15\% of it; a group needs at least 3 such cells. Cells
+#' without such a ploidy (for example \code{ploidy_source} "too_shallow" or "no_estimate") get NA. A cell after
+#' whole-genome doubling reads as "G2" of its clone, unless the clone has no G1 cells. The labels change no copy call.
 #'
-#' @param sbird_sce songbird object after \code{ploidy_correction}
-#' @param group NULL (all cells together) or the name of a colData column (e.g. sample or clone)
-#' @param breaks ratio boundaries between G1, S, G2 and >G2
+#' @param sbird_sce songbird object after \code{ploidy_correction} (and for the default method after
+#'   \code{sphase_score} and \code{identify_subclones})
+#' @param group the name of a colData column that groups the cells (e.g. sample or clone), NULL for the default
+#'   ("replication": "subclone" when the column exists, else all cells together; "ploidy": all cells together), or
+#'   FALSE for all cells together
+#' @param breaks ratio boundaries; NULL for the default of the method (c(1.25, 1.75, 2.3) between G1, between, G2 and
+#'   >G2; "ploidy": c(1.2, 1.8, 2.3) between G1, S, G2 and >G2)
 #' @param bw bandwidth of the density of the log2 ploidies
 #' @param min_rel_height minimum height of the G1 peak relative to the highest peak
+#' @param method "replication" (default) or "ploidy" (the label of 1.18.0)
 #'
-#' @return the songbird object with colData \code{cycle_base}, \code{cycle_ratio} and \code{cycle_label}
+#' @return the songbird object with colData \code{cycle_base}, \code{cycle_ratio} and \code{cycle_label}, and
+#'   \code{metadata()$cycle_label} (method, group, by = the sample column when the G1 ploidy was taken per sample, else
+#'   NA, breaks)
 #' @export
-cell_cycle_label <- function(sbird_sce, group = NULL, breaks = c(1.2, 1.8, 2.3), bw = 0.05, min_rel_height = 0.25){
+cell_cycle_label <- function(sbird_sce, group = NULL, breaks = NULL, bw = 0.05, min_rel_height = 0.25, method = c('replication', 'ploidy')){
+  method <- match.arg(method)
   cd <- SummarizedExperiment::colData(sbird_sce)
+  if(is.null(breaks)) breaks <- if(method == 'replication') c(1.25, 1.75, 2.3) else c(1.2, 1.8, 2.3)
+  if(!is.numeric(breaks) || length(breaks) != 3 || any(!is.finite(breaks)) || is.unsorted(breaks, strictly = TRUE)){
+    stop('cell_cycle_label: breaks must be three increasing numbers')
+  }
+  if(isFALSE(group)) group <- NULL else if(is.null(group) && method == 'replication'){
+    if('subclone' %in% names(cd)) group <- 'subclone' else
+      message('cell_cycle_label: no colData subclone (identify_subclones not run); the G1 ploidy is taken from all cells together')
+  }
+  if(!is.null(group) && !(is.character(group) && length(group) == 1 && group %in% names(cd))){
+    stop('cell_cycle_label: group must be the name of a colData column')
+  }
   # the ploidy that made the calls (1.15.0): corr.ploidy where ploidy_source is "excess", "hmm" or "window"
   cp <- call_ploidy(sbird_sce)
   p <- cp$ploidy
   ok <- cp$called & is.finite(p) & p > 0
   grp <- if(is.null(group)) rep('all', ncol(sbird_sce)) else as.character(cd[[group]])
+  sph <- rep(FALSE, ncol(sbird_sce)); by_col <- NA_character_
+  if(method == 'replication'){
+    if(is.null(cd$s_phase)) warning('cell_cycle_label: no colData s_phase (sphase_score not run); no cell is labelled S') else
+      sph <- as.logical(cd$s_phase) %in% TRUE
+    # clone 0 (fits no clone) has no G1 ploidy of its own: only in a column of clones (subclone, or a clone column of
+    # consensus_clones or its _local column); a value 0 in another column is a group like any other
+    cl_md <- S4Vectors::metadata(sbird_sce)$clones
+    clone_cols <- c('subclone', names(cl_md), if(length(names(cl_md))) paste0(names(cl_md), '_local'))
+    if(!is.null(group) && group %in% clone_cols){
+      grp[grp %in% '0'] <- NA_character_
+      # clones of several samples (consensus_clones with by): the G1 ploidy is taken per sample and clone, so the labels
+      # of one sample do not depend on the other samples in the object
+      key <- sub('_local$', '', group)
+      b <- if(!is.null(cl_md[[key]])) cl_md[[key]]$by else NULL
+      if(!is.null(b) && !is.na(b) && b %in% names(cd)){
+        by_col <- b; sm <- as.character(cd[[b]])
+        grp <- ifelse(is.na(grp) | is.na(sm) | !nzchar(trimws(sm)), NA_character_, paste(sm, grp, sep = '\r'))
+      }
+    }
+  }
   base <- rep(NA_real_, ncol(sbird_sce))
-  for(gname in unique(grp)){
-    i <- which(grp == gname & ok)
+  for(gname in unique(stats::na.omit(grp))){
+    i <- which(grp == gname & ok & !sph)
     if(length(i) < 3) next
-    base[grp == gname] <- lowest_peak(p[i], bw, min_rel_height)
+    base[grp %in% gname] <- lowest_peak(p[i], bw, min_rel_height)
   }
   ratio <- p / base
-  label <- as.character(cut(ratio, c(-Inf, breaks, Inf), labels = c('G1', 'S', 'G2', '>G2'), right = FALSE))
+  labs <- if(method == 'replication') c('G1', 'between', 'G2', '>G2') else c('G1', 'S', 'G2', '>G2')
+  label <- as.character(cut(ratio, c(-Inf, breaks, Inf), labels = labs, right = FALSE))
+  if(method == 'replication') label[sph] <- 'S'
   label[!ok] <- NA_character_
   ratio[!ok] <- NA_real_
   sbird_sce$cycle_base <- base
   sbird_sce$cycle_ratio <- ratio
   sbird_sce$cycle_label <- label
+  md <- S4Vectors::metadata(sbird_sce)
+  md$cycle_label <- list(method = method, group = if(is.null(group)) NA_character_ else group, by = by_col, breaks = breaks)
+  S4Vectors::metadata(sbird_sce) <- md
   sbird_sce
 }
+
+# the levels of colData cycle_label in the order of the cell cycle (both methods; "between" from 1.19.0)
+cycle_levels <- c('G1', 'S', 'between', 'G2', '>G2')
 
 #' lowest_peak
 #'

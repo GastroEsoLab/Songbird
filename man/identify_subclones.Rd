@@ -2,7 +2,7 @@
 % Please edit documentation in R/clustering.R
 \name{identify_subclones}
 \alias{identify_subclones}
-\title{Identify Subclones using breakpoint identification and leiden clustering. Clusters with fewer than min_size cells are marked as noisy and put in cluster 0.}
+\title{Identify subclones}
 \usage{
 identify_subclones(
   sbird_sce,
@@ -10,39 +10,60 @@ identify_subclones(
   k = 30,
   res = "auto",
   method = NULL,
-  min_size = 5,
-  seed = 1234,
+  min_size = NULL,
+  seed = NULL,
   min_readCount = 1e+05,
-  column_name = "subclone"
+  column_name = "subclone",
+  ...
 )
 }
 \arguments{
 \item{sbird_sce}{songbird object}
 
-\item{assay}{the assay to use for clustering}
+\item{assay}{changepoint method: the assay to use for clustering}
 
-\item{k}{number of nearest neighbors to use for clustering}
+\item{k}{changepoint method: number of nearest neighbors}
 
-\item{res}{Leiden resolution, or 'auto' to choose the resolution that maximises modularity}
+\item{res}{changepoint method: Leiden resolution, or 'auto' to choose the resolution that maximises modularity}
 
-\item{method}{not used (the k-nearest-neighbour graph is built on Euclidean distances of the changepoint
-matrix); kept so that existing calls still work. Its old default, \code{inv_manhattan}, no longer exists.}
+\item{method}{NULL or "consensus" (default), or "changepoint". "inv_manhattan", the old default of this argument
+when it was not used (1.18.0 and earlier ran the changepoint method whatever was given), runs "changepoint" with a
+warning; other values are an error. On an object without rowData \code{overlap_bin_set} (BAM input only) use
+"changepoint". When "changepoint" overwrites a column of an earlier consensus run, that run's companion columns
+(\code{_local}, \code{_core}, \code{_nearest}, \code{_mismatch}) and metadata are removed.}
 
-\item{min_size}{minimum size of a subclone to be considered, default is 5 cells}
+\item{min_size}{minimum size of a clone; NULL: 10 core cells (consensus) or 5 cells (changepoint)}
 
-\item{seed}{random seed for reproducibility (calls \code{set.seed})}
+\item{seed}{random seed; NULL: 1 (consensus; the random state is restored afterwards) or 1234 (changepoint; calls
+\code{set.seed})}
 
-\item{min_readCount}{minimum read count for a cell to be considered, default is 1e5}
+\item{min_readCount}{changepoint method: minimum read count for a cell to be considered, default is 1e5}
 
 \item{column_name}{the column name to store the subclone information in, default is 'subclone'}
+
+\item{...}{consensus method: further arguments of \code{\link{consensus_clones}}}
 }
 \value{
-A SingleCellExperiment object with clonal membership
+the songbird object with colData \code{column_name}; see \code{\link{consensus_clones}} for the columns and
+  metadata of the consensus method
 }
 \description{
-Reads the assay \code{assay} (default \code{copy}, the delivered copy numbers) and the assay \code{counts}.
-A cell without any value in the assay is left out of the clustering, with a message, and gets NA in
-\code{column_name} and an NA row in the stored changepoint matrix. In the default pipeline of 1.15.0 these are
-the cells without a call (their \code{copy} column is NA). Before 1.15.0 such cells were clustered as cells
-without any change of copy number. \code{k} cannot be larger than the number of cells that are clustered.
+Calls the clones of a sample. Two methods:
+\itemize{
+  \item \code{"consensus"} (default from 1.19.0): \code{\link{consensus_clones}}, divisive splitting of the cells by
+    the consensus profiles of their copy numbers; a split needs a clonal difference of at least 0.6 copies over at
+    least 15 Mb. \code{min_size} (default 10), \code{seed} (default 1), \code{column_name} and the arguments in
+    \code{...} go to \code{consensus_clones}; \code{assay}, \code{k}, \code{res} and \code{min_readCount} are not used.
+  \item \code{"changepoint"} (the method up to 1.18.0, unchanged): changepoints of the assay \code{assay} seen in
+    10-90\% of the cells, a k-nearest-neighbour graph on their Euclidean distances and Leiden clustering. Clusters
+    with fewer than \code{min_size} (default 5) cells are put in cluster 0. Reads the assay \code{assay} (default
+    \code{copy}) and the assay \code{counts}. A cell without any value in the assay is left out, with a message,
+    and gets NA in \code{column_name} and an NA row in the stored changepoint matrix (reducedDim
+    \code{<assay>_changepoint}). \code{k} cannot be larger than the number of cells that are clustered. On chip
+    139512A this method split the all-normal sample N1 into 11 clusters; \code{ploidy_correction(method = "window")}
+    still uses it.
+}
+}
+\seealso{
+\code{\link{consensus_clones}}
 }

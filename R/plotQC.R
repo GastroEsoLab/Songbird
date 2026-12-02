@@ -418,7 +418,7 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
   pp <- plot_ploidy(sbird_sce)
   old <- pp$label == 'HMM ploidy'
   if(order && pp$has){
-    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = c('G1', 'S', 'G2', '>G2')) else NA
+    lab <- if(!is.null(cd$cycle_label)) factor(cd$cycle_label, levels = cycle_levels) else NA
     pick <- pick[base::order(lab[pick], pp$ploidy[pick], na.last = TRUE)]
   }
   qc_cols <- intersect(c('qc_top_state', 'qc_karyotype', 'qc_missing_chromosome', 'qc_depth_vs_hmm', 'qc_shallow',

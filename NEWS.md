@@ -12,6 +12,144 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.19.0 (branch `overlap_hmm`, 2026-12-02)
+
+Clones are called from the consensus profiles of the cells, and the cell-cycle label takes "S" from the S-phase scorer only
+(`TODO.md` items C1 to C9; the user: "Check how s-phase cells are called. in T1, clones with triploid chr1-2 are called as S,
+but i think they are G1 and a subclone. they are also completely off on the clonal analysis"; "build 1.19.0 and test on N1+T1
+first"). **Results change** for `identify_subclones()` and `cell_cycle_label()` with their defaults. No copy number, ploidy,
+S-phase flag or QC verdict changes.
+
+**Decided by the user (2026-12-02):** clones of several samples in one object are called per sample and then matched ("Per
+sample + matching"); S-flagged cells never shape a clone by default (`s_phase_core = "exclude"`); two fixes tried on the
+combined N1+T1 object (re-splitting the final clones; refinement only to a clone the cell fits) are not kept. Open, at the
+user's request: why one clustering over N1 and T1 together does not give the clones of T1 alone (C9).
+
+## Why
+- `cell_cycle_label()` cut the ratio of each cell's ploidy to the lowest ploidy peak of the whole sample. In a tumour with
+  stroma that peak is the stroma, so tumour G1 cells were labelled "S": in T1 of chip 139512A 115 of the 373 cells of the
+  main clone at its G1 copy level (372 of them G1 by the replication-timing scorer) and all 31 G1 cells of a subclone with a
+  gain of chr1. These 31 are G1 by the replication-timing scorer and by their flat replication-timing signature; DLP calls 2
+  of them S.
+- `identify_subclones()` kept the changepoints seen in 10–90% of the cells, measured Euclidean distances of raw copy differences
+  and cut the cell graph at the modularity-maximising resolution: it split the all-normal N1 into 11 clusters and the T1 main
+  clone into five, grouped S-phase cells by their phase and lost the chr1-gain subclone (`stage3_report.md` section 13).
+
+## New
+- **`consensus_clones()`** (`R/clones.R`), the default of `identify_subclones()`:
+  - Features: continuous copies (segmented / reads per copy) in 3-Mb windows inside chromosome arms, divided by the cell's
+    mean copy (the shape of the profile: G2, doubled and mis-scaled cells stay with their clone).
+  - The core cells (called, not low depth, `A_status` "ok", `s_phase` FALSE) are split divisively. A split is accepted only
+    when: both halves have ≥ 10 core cells; their consensus profiles differ by ≥ 0.6 copies over ≥ 15 Mb (runs of ≥ 3 windows
+    inside one arm); few cells lie between the two profiles (valley rule); and the smaller half is tight.
+  - Clean-up: refinement, merging, dissolving of small or loose clones.
+  - The other called cells go to the nearest clone, or to clone 0 when their arms do not fit it (per-clone limit).
+  - **Several samples** (`by`, default: a colData column `sample` with two or more values): the clones of each sample come
+    from its own cells (identical to a run on the sample alone) and are then matched across samples with the same rule
+    (complete linkage, at most one clone per sample).
+  - Outputs: colData `subclone` (numbers over the object, by size; 0 = fits no clone; NA = no call), `subclone_local`,
+    `subclone_core`, `subclone_nearest`, `subclone_mismatch`; `metadata()$clones$subclone` (windows, per-sample consensus
+    profiles, clone tables and split logs, the matching table).
+  - A port of the prototype c2c (`2026-12-02_sphase_subclones/scripts/c2c.R`), chosen by a judge from three independently
+    built designs (c1, c2, c3). Grafts: the option `s_phase_core = "flat"` (not the default) and explicit `matrixStats::`
+    calls. New import: `matrixStats`.
+- **`cell_cycle_label(method = "replication")`**, the new default:
+  - "S" only from colData `s_phase` (`sphase_score()`).
+  - Every other cell gets "G1", "between", "G2" or ">G2" from the ratio of its ploidy to the G1 ploidy of its own clone (from
+    the clone's cells outside S phase; breaks 1.25, 1.75, 2.3). Clone 0 gets no ratio.
+  - With several samples the G1 ploidy is taken per sample and clone.
+  - New label "between": a cell between G1 and G2 of its clone that the scorer did not call S.
+  - `metadata()$cycle_label` records method, group, sample column and breaks.
+- The QC plots (`plot_cn_qc()`, the scatter plots, `plot_cn_heatmaps()`) order and colour the new label.
+
+## Changed defaults and behaviour (1.18.0 calls that now behave differently)
+- `identify_subclones(sce)` runs `consensus_clones()`. The old method is `method = "changepoint"` and gives the 1.18.0 result
+  unchanged. Its defaults stay: min_size 5, seed 1234. An explicit `min_size = NULL` or `seed = NULL` now means these
+  defaults (1.18.0: no size filter, a random seed).
+  - With the consensus method, `assay`, `k`, `res` and `min_readCount` are ignored with a warning, and the arguments of
+    `consensus_clones()` can be passed in `...`.
+  - `method` was not used before 1.19.0. Now `"inv_manhattan"` (its old default) runs `"changepoint"` with a warning, and any
+    other value except "consensus" and "changepoint" is an error.
+  - The consensus method needs `copy` and rowData `overlap_bin_set`. Objects from BAM files only need `method = "changepoint"`.
+  - The random state of the session is restored after the consensus method; the changepoint method calls `set.seed()` as
+    before.
+  - When the changepoint method overwrites a column written by `consensus_clones()`, the companion columns and metadata of that
+    run are removed.
+- `ploidy_correction(method = "window")` asks for the changepoint method explicitly; its result is unchanged.
+- `cell_cycle_label(sce)` uses the method "replication".
+  - It groups by `subclone` when that column exists (1.18.0: all cells together).
+  - "S" comes from `s_phase` only, and ratio labels between G1 and G2 are "between". `cell_cycle_label(sce, 'grp')` and calls
+    with the 1.18.0 breaks given by position therefore change their labels.
+  - `method = "ploidy"` gives the 1.18.0 label unchanged.
+  - `breaks` defaults to NULL (the breaks of the method). Unsorted breaks, and a group that is not a colData column, are now
+    errors; 1.18.0 sorted the breaks and gave NA labels.
+
+## Not changed
+- Everything that makes a copy number: `process.batch()`, the block model, `copyCall()`; also `sphase_score()`,
+  `overlap_adjacency_qc()`, `qc_overall()` (no check reads `cycle_label` or `subclone`). On chip 139512A the copy calls,
+  ploidies, S-phase flags and QC verdicts of the 1.19.0 run are identical to those of the 1.18.0 run (see "Real data").
+
+## Real data (chip 139512A; aggregates)
+- **Port check** (`2026-12-02_v1190/results/v5_checks.tsv`, 25 checks, all pass; run again after the fixes of the review):
+  - on the objects of the 1.18.0 run the package gives the prototype's clones and core cells exactly (N1 820, T1 1,025 called
+    cells), and the prototype's cycle labels exactly (ratios and G1 bases equal by `all.equal()`; largest difference 5.3e-15
+    in the earlier port check, `logs/v1r_port.log`);
+  - `method = "changepoint"` and `method = "ploidy"` give the 1.18.0 columns exactly.
+  - The first port check failed: rowData `arm_unit` holds whole chromosomes when the segmentation does not run per arm (the
+    default since 1.17.0). The method now takes the arms from the genome's arm table.
+- **Clones:**
+  - N1 is one clone (767 cells; 53 in clone 0).
+  - T1 has 7 clones: 351 main clone with chr18 lost; 221 stroma; 215 main clone with chr18 kept; 80 with a chr9 gain and a
+    20q amplification; 76 with 13q at 6.6 instead of 4.8 copies; 29 and 26 (chr6 at 2 and 3 copies) for the chr1-gain
+    lineage, including its doubled and S-phase cells. These two clones hold 25 of the 31 G1 cells of the chr1-gain subclone;
+    the other 6 are in clones 1, 3 and 5 (numbered by size).
+  - Cycle labels in T1:
+    - main-clone G1 cells: 372 G1 and 1 S (1.18.0: 115 S);
+    - the 31 G1 cells of the chr1-gain subclone: 31 G1 (1.18.0: 31 S);
+    - the 31 cells with chr1–5 at 3 copies: 21 S, 9 between and 1 without a label (clone 0).
+- **Combined N1+T1 object** (criteria written before the first run, `logs/c5_criteria.md`): with clones per sample all 8
+  criteria pass. N1's clone and T1's stroma clone differ over 0 Mb and are matched; every tumour clone differs from N1 over
+  152–514 Mb; T1's clones are those of T1 alone (ARI 1).
+  - One clustering over all cells (`by = FALSE`) failed 1 to 4 criteria in every version tried (T1 ARI 0.75–0.98). About 5%
+    of N1's good cells have garbled profiles that block real tumour splits, and the tumour clones depended on the number of
+    normal cells (`stage3_report.md` section 14).
+- **Full run** from the fragment files (`2026-12-02_n1_t1_full_run_v.1.19.0`, 2 h 03 min):
+  - against the 1.18.0 run the copy calls (0 bins differ), ploidies, S-phase flags, QC verdicts and flags and the truth scores
+    (343/345, 29/39, 390/394, 58/87) are identical;
+  - clones as in the port check (N1 1 clone; T1 7), and the chip-level matching joins N1's clone with T1's stroma clone;
+  - cycle labels: N1 G1 571, S 42, between 59, G2 65, >G2 30; T1 G1 635, S 121, between 39, G2 110, >G2 93.
+  - "S" now equals the scorer (1.18.0: 89 and 248). Of the 248 T1 cells labelled "S" in 1.18.0, 195 are G1.
+  - Of the 59 "between" cells of N1, 52 were scored (7 have fewer than 200,000 fragments). Their median replication-timing
+    slope (-0.0076) is that of the G1 cells (-0.0069; S 0.0283), so as a group they are not missed S phase. They are called
+    near ploidy 3 (median 3.24; 18 below 300,000 fragments). Doublets or a wrong scale could explain them; neither was checked.
+  - ">G2" mostly marks suspect calls: cells at ploidy 10, status not "ok", or doubled cells called one level too high.
+
+## Tests
+- New, synthetic data only:
+  - `helper-clones.R` (500-kb bins on chromosomes 1–6 of hg38 with real centromeres; clones, G2, S-phase, garbled, low-depth
+    and uncalled cells);
+  - `test-consensus-clones.R` (43 tests): splits that must and must not happen (subclones under 10 cells, focal events, 14-Mb
+    and 15-Mb boundaries, continua, garbled populations, merging, dissolving); outputs, metadata, seeds and random state;
+    missing columns and data; argument checks; the `identify_subclones()` dispatch;
+  - `test-clones-samples.R` (20 tests): per-sample calling equals single-sample runs; matching (complete linkage, one clone per
+    sample, tie-break, the 15-Mb boundary); numbering; NA and empty sample names; cycle labels per sample and clone;
+  - `test-cycle-label-v1190.R` (23 tests): S from the scorer only, per-clone base from non-S cells, the breaks at their
+    boundaries, clone 0, groups, the 1.18.0 method, the readers of "between".
+  - Together 86 tests, 956 expectations.
+- Mutation check: every new test file was checked by planting single errors in a copy of the code. After a second round of
+  tests, 43 of 43 planted errors are caught.
+- Existing tests: the tests of the old clone method and of the old label name their method (`method = "changepoint"`,
+  `method = "ploidy"`). The window-method test now checks that the changepoint method is asked for.
+- Review: three independent reviewers (logic; fidelity to the prototypes and to 1.18.0; wiring and documentation), each
+  finding checked by two skeptics. 23 findings (17 distinct), all confirmed and all worked in:
+  - seeds above about 2.1 million overflowed;
+  - objects without `arm_excluded` stopped;
+  - empty sample names lost their clone numbers;
+  - with several samples, `cell_cycle_label()` pooled the G1 ploidy of a matched clone across samples;
+  - arms without data counted as agreeing in the fit check;
+  - unclear messages when every clone was dissolved and for BAM-only objects;
+  - documentation, and the list of changed behaviour above.
+
 # Songbird 1.18.0 (branch `overlap_hmm`, 2026-12-01)
 
 The block model becomes the default estimate of the scale and the copy numbers, and `qc_overall` gets flags for S phase, for calls below the depth of the block constants and for a discrepancy between overlaps and same-molecule neighbours (`TODO.md` items B1 to B8; the user: "prepare version 1.18.0 of the package. It should include the new way of estimating the ploidy following best results of testing in stage 3 [and] QC flags of S-phase and the discrepancy between adjacency and overlaps"). **Results change** for every object: `ploidy_correction()` runs another model, calls cells from 100,000 fragments, and `qc_overall()` has three more sources of warnings.

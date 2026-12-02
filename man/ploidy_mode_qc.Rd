@@ -86,7 +86,7 @@ a well with a cell and a part of a second cell, and a real rare subclone. The fl
     \code{metadata(sbird_sce)$ploidy_mode_qc$covered} gives the covered share of each group, and a message
     names the groups above 0.8.
   \item Two populations nearer than \code{2 * tol} are not separated reliably.
-  \item In a diploid sample the flag is close to the label "S" or ">G2" of \code{cell_cycle_label}, which is
+  \item In a diploid sample the flag is close to the label "S" or ">G2" of \code{cell_cycle_label(method = "ploidy")}, which is
     cut from the same ploidy.
   \item The result changes with \code{tol} and \code{min_share}. The defaults were chosen on five samples.
 }
