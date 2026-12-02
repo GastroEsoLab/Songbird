@@ -13,7 +13,7 @@ ploidy_correction(
   expectation = "panel",
   g = 1,
   states = 1:12,
-  min_fragments = 3e+05,
+  min_fragments = NULL,
   min_fragments_pooled = 1e+05,
   eps = 0.01,
   min_bin_fraction = 0.1,
@@ -27,7 +27,8 @@ ploidy_correction(
   F_passes = 3,
   min_modal_bins = 50,
   group = NULL,
-  excess_args = list()
+  excess_args = list(),
+  block_args = list()
 )
 }
 \arguments{
@@ -40,27 +41,29 @@ ploidy_correction(
 \item{callWGD}{("window") if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still
 used)}
 
-\item{method}{"excess", "overlap" or "window"; NULL is "excess", and an error when the object has no overlap
-counts}
+\item{method}{"block", "excess", "overlap" or "window"; NULL is "block", and an error when the object has no
+overlap counts}
 
-\item{expectation}{("excess", "overlap") 'panel' or 'mask' expected counts}
+\item{expectation}{("block", "excess", "overlap") 'panel' or 'mask' expected counts}
 
-\item{g}{("excess", "overlap") calibration factor; 1 = uncalibrated. One finite number > 0, or one value per
-cell}
+\item{g}{("block", "excess", "overlap") calibration factor: one finite number > 0, or one value per cell;
+"block" also takes the list of \code{fit_overlap_g_pairs}. The default 1 (uncalibrated) is used by "excess"
+and "overlap" only: "block" needs a g, given here or in colData \code{overlap_g}}
 
 \item{states}{("overlap") copy-number states of the HMM}
 
-\item{min_fragments}{("excess") cells with fewer fragments in the bins of the fit get no estimate;
-("overlap") cells with fewer fragments in the HMM bins use the pooled ratio}
+\item{min_fragments}{("block", "excess") cells with fewer fragments in the bins of the fit get no estimate;
+("overlap") cells with fewer fragments in the HMM bins use the pooled ratio. NULL: 1e5 for "block", 3e5 for
+the other methods}
 
 \item{min_fragments_pooled}{("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)}
 
 \item{eps}{("overlap") emission floor of the HMM's 1-copy state}
 
-\item{min_bin_fraction}{("excess", "overlap") bins with fewer fragments than this fraction of the cell's
+\item{min_bin_fraction}{("block", "excess", "overlap") bins with fewer fragments than this fraction of the cell's
 median are left out}
 
-\item{n_cpu}{("excess", "overlap") number of cores; NULL uses all but one}
+\item{n_cpu}{("block", "excess", "overlap") number of cores; NULL uses all but one}
 
 \item{max_identified_state}{("overlap") highest HMM state the overlaps identify (default 9); bins called above
 it take their copy number from read depth, see \code{overlap_hmm}}
@@ -80,12 +83,17 @@ of A is made per group, see \code{cell_excess_A}}
 
 \item{excess_args}{("excess") named list of further arguments of \code{cell_excess_A} (for example
 \code{list(prior_covariates = "contam_line")}); not the arguments that \code{ploidy_correction} sets}
+
+\item{block_args}{("block") named list of further arguments of \code{cell_block_model} (for example
+\code{list(donor_profile = dp)} or \code{list(depth_sd = 0.15)}); not the arguments that
+\code{ploidy_correction} sets}
 }
 \value{
-the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "excess" adds
-  \code{ploidy_source}, \code{overlap_g}, \code{overlap_fragments} and the outputs of \code{cell_excess_A}
-  (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn}, \code{A_cell}, \code{A_status}, ..., assay
-  \code{copy_A}); "window" adds \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
+the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "block" and "excess" add
+  \code{ploidy_source}, \code{overlap_g}, \code{overlap_fragments} and the outputs of \code{cell_block_model}
+  or \code{cell_excess_A} (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn}, \code{A_cell},
+  \code{A_status}, ..., assay \code{copy_A}; "block" also \code{block_A}, \code{block_phi}, \code{block_h},
+  \code{scale_lead}, \code{qc_low_depth}, ... and \code{metadata()$block_model}); "window" adds \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
   \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
   the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
   \code{F_converged}; without it, per-cell F columns of an earlier run are removed)
@@ -94,7 +102,22 @@ the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "excess" 
 Sets each cell's ploidy (\code{corr.ploidy}) and its source (\code{ploidy_source}), which \code{copyCall} uses.
 }
 \details{
-\code{method = "excess"} (the default from 1.15.0; needs the overlap assays of \code{process.batch(overlap =
+\code{method = "block"} (the default from 1.18.0; needs the overlap assays of \code{process.batch(overlap =
+TRUE)}, \code{segmented} and \code{reads}): runs \code{cell_block_model}. The overlap rate of a segment with k
+copies is \eqn{g [1 - (1 - A) k / (k + f)^2]}: A (overlaps inside one molecule, measured from the crossings of
+\code{count_crossings}) and the ambient DNA in f are constants per dispense block (\code{dispense_blocks}),
+estimated from the cells with at least 300,000 fragments; index hopping per well comes from
+\code{add_contamination}; nothing is fitted per cell and there is no prior. Every cell with at least
+\code{min_fragments} fragments (default 100,000 for this method) is called; a called cell below 300,000 gets
+\code{qc_low_depth}. The calibration factor g must be given (\code{fit_overlap_g_pairs}) or be in colData
+\code{overlap_g}: the default \code{g = 1} is not used. Optional inputs, each with a message when absent: the
+dispense blocks (one block), the hopped share \code{contam_hop} (0), the S-phase flag \code{s_phase} (no cell
+left out of the block constants). Further arguments of \code{cell_block_model} go in \code{block_args}. The
+outputs carry the same names as those of \code{method = "excess"}: \code{ploidy_source} is "excess" for a
+called cell, \code{metadata(sbird_sce)$ploidy_method} is "excess" (the family: the scale from the excess of
+the overlap rate), and \code{metadata(sbird_sce)$ploidy_model} says which model ran, "block" or "cell".
+
+\code{method = "excess"} (the default of 1.15.0 to 1.17.0; needs the overlap assays of \code{process.batch(overlap =
 TRUE)} and \code{segmented}): runs \code{cell_excess_A}. Every cell with at least \code{min_fragments}
 fragments gets its depth scale and its copy numbers from the model \eqn{C = g E (k - 1 + A) / k}, with one
 excess A per cell. \code{corr.ploidy} is \code{scale_ploidy}; \code{ploidy_source} is "excess", or

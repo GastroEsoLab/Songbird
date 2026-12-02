@@ -159,11 +159,12 @@ pair_pages <- function(sbird_sce, file, type, cells, states, order, expectation,
 
   grDevices::pdf(file, width = width, height = height)
   on.exit(grDevices::dev.off(), add = TRUE)
+  mu_all <- plot_adjacency_mu(sbird_sce)             # 1.18.0: the scale of overlap_adjacency_qc with the block model
   for(j in scatter_order(sbird_sce, cells, order)){
     g <- val('overlap_g', j, 1); if(!is.finite(g)) g <- 1
-    mu <- val('adj_mu', j, NA_real_)
+    mu <- mu_all[j]
     if(!is.finite(mu)){
-      graphics::plot.new(); graphics::title(paste0(ids[j], ': no mu\' (run adjacency_qc first)'))
+      graphics::plot.new(); graphics::title(paste0(ids[j], ': no mu\' (run adjacency_qc or overlap_adjacency_qc first)'))
       next
     }
     pd <- pair_data(sbird_sce, j, type, g = g, expectation = expectation)

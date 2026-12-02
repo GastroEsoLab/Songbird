@@ -56,7 +56,7 @@ cn_estimate_matrices <- function(sbird_sce, cells = NULL, segmentation = c('dept
   L <- (rd$end - rd$start + 1)[auto]
   cd <- SummarizedExperiment::colData(sbird_sce)
   g_all <- if(is.null(cd$overlap_g)) rep(1, ncol(sbird_sce)) else cd$overlap_g
-  mu_all <- if(is.null(cd$adj_mu)) rep(NA_real_, ncol(sbird_sce)) else cd$adj_mu
+  mu_all <- plot_adjacency_mu(sbird_sce)             # 1.18.0: the scale of overlap_adjacency_qc with the block model
 
   to_k <- function(r) ifelse(is.finite(r), ifelse(r >= (kmax - 1) / kmax, kmax, 1 / (1 - pmax(r, 0))), NA_real_)
   # sums over a centred window of usable bins within each chromosome

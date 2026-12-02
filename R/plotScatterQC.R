@@ -105,12 +105,13 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
 
   grDevices::pdf(file, width = width, height = height)
   on.exit(grDevices::dev.off(), add = TRUE)
+  mu_all <- plot_adjacency_mu(sbird_sce)             # 1.18.0: the scale of overlap_adjacency_qc with the block model
   for(j in pick){
     g <- val('overlap_g', j, 1); if(!is.finite(g)) g <- 1
-    mu <- val('adj_mu', j, NA_real_)
+    mu <- mu_all[j]
     title <- ids[j]
     if(type == 'adjacency' && !is.finite(mu)){
-      graphics::plot.new(); graphics::title(paste0(title, ': no mu\' (run adjacency_qc first)'))
+      graphics::plot.new(); graphics::title(paste0(title, ': no mu\' (run adjacency_qc or overlap_adjacency_qc first)'))
       next
     }
     sd <- scatter_data(sbird_sce, j, type = type, mu = mu, expectation = expectation)

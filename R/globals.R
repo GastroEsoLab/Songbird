@@ -23,7 +23,9 @@ utils::globalVariables(c(
   "D", "dbin", "region", "kap", "hop", "wt", "k_new", "i.k_new", "mu", "chi2", "df", "phi", "ha", "hb", "resid_line",
   "typ", "phi_p", "h_rec", "Md", "inr", "contam_hop", "contam_local", "contam_local_model", "contam_noindex",
   "exchange_share", "d_lo", "twins", "chance", "excess", "exposure", "o1", "o2", "kappa", "source",
-  "chip_column", "chip_row", "fill", "xmin", "xmax", "ymin", "ymax", "vj", "c1", "c2", "v"
+  "chip_column", "chip_row", "fill", "xmin", "xmax", "ymin", "ymax", "vj", "c1", "c2", "v",
+  # 1.18.0: crossings (crossings.R)
+  "L1", "same", "odd", "obs", "r"
 ))
 
 #' @importFrom stats aggregate density median quantile var

@@ -107,8 +107,9 @@ excess_fit_cell <- function(sg, g, A0, s0, states_max, phi, sigma, bounds, depth
 #' Fits the excess of the overlap rate and the depth scale of each cell with the model of the 2026-11 checks,
 #' \deqn{C = g \, E \, (k - 1 + A) / k}
 #' for bins with k copies. A is one number per cell: the overlaps that do not come from a second copy, in
-#' units of 1/k. It replaces the constant offset F of \code{cell_offset_F} for the choice of the scale. From
-#' 1.15.0 it is the default estimate: \code{ploidy_correction(method = "excess")} runs it, and \code{copyCall}
+#' units of 1/k. It replaces the constant offset F of \code{cell_offset_F} for the choice of the scale. It was
+#' the default estimate of 1.15.0 to 1.17.0; from 1.18.0 the default is the block model
+#' (\code{cell_block_model}), and \code{ploidy_correction(method = "excess")} runs this function. \code{copyCall}
 #' delivers its copy numbers (\code{copy_A}) as the assay \code{copy}. The estimate with F
 #' (\code{ploidy_correction(method = "overlap")}, \code{overlap_hmm}) is still in the package for comparison.
 #'
@@ -314,5 +315,6 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
   # short arms of the acrocentric chromosomes (annotate_arms): no call (1.17.0)
   if('arm_excluded' %in% names(rd_all)) copy_A[rd_all$arm_excluded %in% TRUE, ] <- NA_real_
   SummarizedExperiment::assay(sbird_sce, 'copy_A', withDimnames = FALSE) <- copy_A
-  sbird_sce
+  # 1.18.0: what only a block-model fit wrote on the object (cell_block_model) does not describe this estimate
+  block_clear(sbird_sce)
 }

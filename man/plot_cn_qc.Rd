@@ -49,8 +49,15 @@ The ploidy shown is the one of the estimate that makes the calls (the estimate t
 ran last). For the default estimate (1.15.0) this is colData \code{corr.ploidy} of the cells with
 \code{ploidy_source} "excess"; the pages say "ploidy 2.04 (excess)", the depth scale is colData
 \code{scale_rpcn}, and the segments are the runs of the copy call. This also holds when \code{overlap_hmm} was
-run after the default estimate: its \code{hmm_ploidy} makes no call and is not shown as the ploidy. The
-rolling overlap line uses no excess term (A), so it reads a little above the copy call. When the overlap HMM
+run after the default estimate: its \code{hmm_ploidy} makes no call and is not shown as the ploidy. With the
+block model (1.18.0; \code{metadata()$ploidy_model} "block") the overlap lines are in copies of the model:
+the rate is inverted through r = 1 - (1 - A) k / (k + f)^2 with the A of the cell's block and the cell's
+foreign DNA f (ambient plus hopping, its mean over the segments), the adjacency line uses the scale of
+\code{overlap_adjacency_qc} (colData \code{adjacency_scale}; \code{adj_mu} of \code{adjacency_qc} only where
+that is missing), and a subtitle line gives the block, A, the
+ambient amount, the hopped share, f and the lead of the chosen scale. After \code{cell_excess_A}
+(\code{method = "excess"}) the rolling overlap line uses no excess term (A), so it reads a little above the
+copy call. When the overlap HMM
 makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0: the pages say
 "HMM ploidy", the depth scale is the median of segmented / hmm_cn, and the copy call is named
 "copy call (read depth)". After \code{ploidy_correction(method = "window")} the summary page says

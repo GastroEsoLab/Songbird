@@ -88,7 +88,7 @@ chip_value <- function(v, cell_ids, name){
 # .gz) give no keys. A malformed file is an error, not a silently shortened well: fread only warns when a line has
 # the wrong number of fields (it stops there, or drops a last line), and positions must be numbers. Error messages
 # never quote the file's lines.
-twin_keys <- function(file, max_length = 2047L){
+twin_keys <- function(file, max_length = 2047L, autosomes_only = FALSE){
   if(is.na(file) || !file.exists(file) || file.size(file) == 0) return(numeric(0))
   x <- withCallingHandlers(
     tryCatch(data.table::fread(file, header = FALSE, sep = '\t', showProgress = FALSE, nThread = 1),
@@ -118,7 +118,8 @@ twin_keys <- function(file, max_length = 2047L){
     if(nb) stop('bedpe file ', file, ': ', nb, ' line(s) with a position that is not a number in column ', j, call. = FALSE)
     r
   }
-  chrs <- c(as.character(1:22), 'X', 'Y')
+  # 1.18.0: with autosomes_only, read pairs on chrX and chrY give no key (no sex chromosome in any estimate)
+  chrs <- if(autosomes_only) as.character(1:22) else c(as.character(1:22), 'X', 'Y')
   c1 <- sub('^chr', '', as.character(x[[1]])); c2 <- sub('^chr', '', as.character(x[[4]]))
   ci <- match(c1, chrs)
   st <- pmin(pos(2), pos(5))
@@ -162,7 +163,8 @@ twin_chr <- function(keys, ci, cap){
 #'
 #' Counts exact-fragment twins between every pair of wells of a chip. Each well's read pairs become exact keys
 #' (chromosome, fragment start, fragment length, read-1 strand); a key found in two wells is a twin. Only read pairs
-#' with both mates on the same chromosome (1-22, X, Y) and on opposite strands are keyed; the fragment runs from the
+#' with both mates on the same chromosome (1-22; also X and Y with \code{autosomes_only = FALSE}) and on opposite
+#' strands are keyed; the fragment runs from the
 #' smaller start to the larger end of the two mates, with 0 < length <= \code{max_length}. Keys found in more than
 #' \code{cap} wells (pile-ups) are left out of \code{T} (they doubled the chance twins on chip 139571A) but are
 #' kept in \code{T_all}. The bedpe files are read as they are (already deduplicated within the well by the
@@ -181,6 +183,9 @@ twin_chr <- function(keys, ci, cap){
 #' @param max_length longest fragment keyed (at most 2047, the key's length field)
 #' @param n_cpu workers for reading the files
 #' @param chr_cores workers for counting (one chromosome each)
+#' @param autosomes_only TRUE (the default from 1.18.0): only read pairs on chromosomes 1-22 are keyed, so that
+#'   the hopped share of a well (\code{contam_hop}), which enters the block model, uses no sex chromosome. FALSE
+#'   keys chrX and chrY too, as before 1.18.0
 #'
 #' @return a list of class \code{songbird_twins}:
 #' \itemize{
@@ -190,10 +195,11 @@ twin_chr <- function(keys, ci, cap){
 #'   \item \code{wells}: the input table plus \code{n}, the number of unique fragment keys per well (0 for empty
 #'     or missing files);
 #'   \item \code{multiplicity}: data.table of \code{wells_per_key} and \code{keys} (keys shared by 2 or more wells);
-#'   \item \code{params}: cap, max_length, total keys, shared keys, number of wells and run time.
+#'   \item \code{params}: cap, max_length, total keys, shared keys, number of wells, \code{autosomes_only} and
+#'     run time.
 #' }
 #' @export
-count_twins <- function(wells, cap = 6L, max_length = 2047L, n_cpu = 4L, chr_cores = 2L){
+count_twins <- function(wells, cap = 6L, max_length = 2047L, n_cpu = 4L, chr_cores = 2L, autosomes_only = TRUE){
   t0 <- Sys.time()
   if(is.character(wells)) wells <- chip_wells(wells)
   wells <- data.table::as.data.table(wells)
@@ -205,13 +211,17 @@ count_twins <- function(wells, cap = 6L, max_length = 2047L, n_cpu = 4L, chr_cor
     stop('count_twins: max_length must be between 1 and 2047 (the key holds lengths below 2048)')
   }
   n_cpu <- max(1L, as.integer(n_cpu)); chr_cores <- max(1L, as.integer(chr_cores))
+  if(!is.logical(autosomes_only) || length(autosomes_only) != 1 || is.na(autosomes_only)){
+    stop('count_twins: autosomes_only must be TRUE or FALSE')
+  }
   files <- as.character(wells$bedpe)
   NW <- length(files)
   if(NW < 2) stop('count_twins: at least 2 wells are needed')
   absent <- is.na(files) | !file.exists(files)
   if(any(absent)) warning('count_twins: ', sum(absent), ' bedpe file(s) missing; these wells get n = 0')
 
-  keys <- parallel::mclapply(seq_len(NW), function(i) tryCatch(twin_keys(files[i], max_length), error = function(e) e),
+  keys <- parallel::mclapply(seq_len(NW), function(i) tryCatch(twin_keys(files[i], max_length, autosomes_only),
+                                                              error = function(e) e),
                              mc.cores = n_cpu, mc.preschedule = FALSE)
   bad <- vapply(keys, function(k) is.null(k) || inherits(k, 'error') || inherits(k, 'try-error'), TRUE)
   if(any(bad)){
@@ -251,7 +261,7 @@ count_twins <- function(wells, cap = 6L, max_length = 2047L, n_cpu = 4L, chr_cor
   data.table::set(out_w, j = 'n', value = as.numeric(n))
   structure(list(T = T_cap, T_all = T_all, wells = out_w, multiplicity = mult,
                  params = list(cap = cap, max_length = as.integer(max_length), n_keys = sum(n),
-                               shared_keys = sum(mult$keys), wells = NW,
+                               shared_keys = sum(mult$keys), wells = NW, autosomes_only = autosomes_only,
                                minutes = as.numeric(difftime(Sys.time(), t0, units = 'mins')))),
             class = 'songbird_twins')
 }
@@ -605,7 +615,8 @@ fit_chip_contamination <- function(twins, region = NULL, breaks = c(1, 2, 3, 5, 
                      max_iter = max_iter, tol = tol, iterations = it, relative_change = rel,
                      kappa_min_null = kappa_min_null, kappa_global = k_glob, phi_global = phi_glob,
                      region = reg_desc, exclude = exclude, wells_in_fit = length(fi), pairs = nrow(P),
-                     line_pairs = nrow(L), cap = twins$params$cap),
+                     line_pairs = nrow(L), cap = twins$params$cap,
+                     autosomes_only = isTRUE(twins$params$autosomes_only)),
        converged = converged)
 }
 

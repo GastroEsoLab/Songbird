@@ -11,7 +11,9 @@ cn_profile_data(
   g = 1,
   mu = NA_real_,
   kmax = 12,
-  expectation = "panel"
+  expectation = "panel",
+  A = 0,
+  f = 0
 )
 }
 \arguments{
@@ -28,6 +30,9 @@ cn_profile_data(
 \item{kmax}{upper limit of the copy-number axis values}
 
 \item{expectation}{'panel' or 'mask' expected counts}
+
+\item{A, f}{the excess A and the foreign DNA f (copies) of the cell for the overlap estimate: with both 0 the
+copies are 1 / (1 - r); else the rate is inverted through the block model, r = 1 - (1 - A) k / (k + f)^2}
 }
 \value{
 a list: \code{bins} (data.table with x, chr, depth_cn, copy, hmm, overlap_roll, adjacency_roll),

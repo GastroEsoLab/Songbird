@@ -123,7 +123,7 @@ test_that("excluded bins get no call from cell_excess_A or copyCall", {
   ex <- rep(FALSE, nrow(sce)); ex[1:20] <- TRUE
   SummarizedExperiment::rowData(sce)$arm_excluded <- ex
   SummarizedExperiment::rowData(sce)$arm_unit <- SummarizedExperiment::rowData(sce)$chr
-  sce <- ploidy_correction(sce, g = 0.97, min_fragments = 1e4, n_cpu = 1)
+  sce <- ploidy_correction(sce, method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1)   # 1.18.0: by name
   sce <- copyCall(sce, n_cpu = 1)
   called <- which(colSums(is.finite(SummarizedExperiment::assay(sce, "copy"))) > 0)
   expect_gt(length(called), 0)

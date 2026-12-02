@@ -9,7 +9,8 @@ qc_overall(
   fail = c("contam_local", "contam_noindex", "above_range", "hmm_top_state",
     "missing_chromosome", "F_unreliable", "no_call"),
   warn = c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm",
-    "adjacency", "scale_disagreement", "off_mode", "scale_status"),
+    "adjacency", "scale_disagreement", "off_mode", "scale_status", "low_depth",
+    "overlap_adjacency"),
   max_scale_diff = 0.75
 )
 }
@@ -65,7 +66,8 @@ Checks, the colData they are read from, and their default class:
     fail \cr
   \code{low_library} \tab \code{cell_qc_score}, \code{overlap_qc} \tab \code{low_library} is in
     \code{qc_flags} or \code{qc_shallow} is TRUE; reported once \tab warn \cr
-  \code{S_phase} \tab \code{cell_qc_score} \tab \code{S_phase} is in \code{qc_flags} \tab warn \cr
+  \code{S_phase} \tab \code{sphase_score}, \code{cell_qc_score} \tab colData \code{s_phase} is TRUE (1.18.0:
+    read directly), or \code{S_phase} is in \code{qc_flags} \tab warn \cr
   \code{hopping_high} \tab \code{cell_qc_score} \tab \code{hopping_high} is in \code{qc_flags} \tab warn \cr
   \code{karyotype} \tab \code{overlap_qc} \tab \code{qc_karyotype} is TRUE \tab warn \cr
   \code{depth_vs_hmm} \tab \code{overlap_qc} \tab \code{qc_depth_vs_hmm} is TRUE \tab warn \cr
@@ -78,12 +80,19 @@ Checks, the colData they are read from, and their default class:
   \code{no_call} \tab \code{copyCall}, \code{ploidy_correction} \tab the cell has no copy call:
     \code{copy_anchor} is "none" (after \code{copyCall}, with any estimate); before \code{copyCall}, on an
     object of the default estimate, \code{ploidy_source} is "too_shallow" or "no_estimate" \tab fail \cr
-  \code{scale_status} \tab \code{cell_excess_A}, \code{ploidy_correction} \tab the call of the cell comes from
-    the default estimate (\code{ploidy_source} is "excess") and \code{A_status} is "ambiguous",
-    "no_low_state", "at_limit" or "off_prior" \tab warn \cr
+  \code{scale_status} \tab \code{cell_block_model}, \code{cell_excess_A}, \code{ploidy_correction} \tab the
+    call of the cell comes from the default estimate (\code{ploidy_source} is "excess") and \code{A_status} is
+    "ambiguous", "no_low_state", "at_limit" or "off_prior" \tab warn \cr
+  \code{low_depth} \tab \code{cell_block_model}, \code{ploidy_correction} \tab \code{qc_low_depth} is TRUE: the
+    cell is called, with fewer fragments than the cells that gave the block constants (300,000) \tab warn \cr
+  \code{overlap_adjacency} \tab \code{overlap_adjacency_qc} \tab \code{qc_overlap_adjacency} is TRUE: more
+    than 5\% of the fitted bins lie in segments whose call is at least 1.5 copies above their depth while the
+    same-molecule neighbours agree with the depth \tab warn \cr
 }
-\strong{The two estimates (1.15.0).} The default estimate is \code{cell_excess_A}
-(\code{ploidy_correction(method = "excess")}); the old estimate is the overlap HMM with the offset F
+\strong{The two estimates (1.15.0).} The default estimate is the scale from the excess of the overlap rate:
+the block model from 1.18.0 (\code{cell_block_model}, \code{ploidy_correction(method = "block")}) and
+\code{cell_excess_A} before (\code{method = "excess"}); both record \code{ploidy_method} "excess" and write
+the same columns. The old estimate is the overlap HMM with the offset F
 (\code{ploidy_correction(method = "overlap")}, \code{overlap_hmm}, \code{cell_offset_F}).
 Only one of them makes the copy calls of an object: the one that \code{ploidy_correction} ran last. It is
 recorded in \code{metadata(sbird_sce)$ploidy_method} ("excess", "overlap" or "window"). On an object without
@@ -120,6 +129,12 @@ that column it is \code{ploidy_source} when the overlap HMM makes the calls.
     fired checks; their not-assessed markers are not written. \code{scale_disagreement} keeps its class: it
     compares the two estimates.
 }
+\code{S_phase} (1.18.0) is assessed in every cell with a value in colData \code{s_phase} (\code{sphase_score}),
+also when \code{cell_qc_score} has not run; with \code{cell_qc_score(use_s_phase = FALSE)} it is not assessed.
+\code{low_depth} and \code{overlap_adjacency} (1.18.0) are assessed where \code{qc_low_depth} and
+\code{qc_overlap_adjacency} are not NA; a cell with NA in \code{qc_overlap_adjacency} (below the depth limit
+of \code{overlap_adjacency_qc}) gets the marker \code{overlap_adjacency_not_assessed}. On an object without
+these columns the two checks are not assessed and not marked.
 \code{off_mode} (1.13.0) is read from \code{qc_off_mode}. It is assessed only on an object on which
 \code{ploidy_mode_qc} has run; a cell with NA there gets the marker \code{off_mode_not_assessed}. On an
 object without the column the check is not assessed and not marked.
@@ -156,7 +171,7 @@ their order among themselves does not matter):
 }
 
 \strong{Not assessed.} A check is assessed in a cell when at least one of its sources is present there (column
-present and not NA in that cell); a check with two sources (\code{low_library}, \code{above_range}) fires when
+present and not NA in that cell); a check with two sources (\code{low_library}, \code{above_range}, and from 1.18.0 \code{S_phase}) fires when
 either source fires. Checks that cannot be assessed are not counted, and \code{qc_overall_flags} lists a
 marker after the fired checks instead:
 \itemize{

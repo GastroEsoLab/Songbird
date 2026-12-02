@@ -39,6 +39,22 @@ ploidy_text <- function(sbird_sce, pp, j){
   sprintf('%s %.2f (%s%s)', label, pp$ploidy[j], src, calls)
 }
 
+# The adjacency constant mu' of each cell for the QC plots. With the block model (1.18.0; metadata ploidy_model
+# "block") it is the scale of overlap_adjacency_qc (colData adjacency_scale: the median over the deep cells with
+# status "ok", consistent with the calls); where that is absent or NA, and for every other object, the one of the
+# X-Y line of adjacency_qc (colData adj_mu). On chip 139512A that line gave no scale for one sample and a scale
+# 1.8 times too high (intercept 0.75 instead of g) for the other.
+plot_adjacency_mu <- function(sbird_sce){
+  cd <- SummarizedExperiment::colData(sbird_sce)
+  n <- ncol(sbird_sce)
+  mu <- if(is.null(cd$adj_mu)) rep(NA_real_, n) else as.numeric(cd$adj_mu)
+  if(identical(S4Vectors::metadata(sbird_sce)$ploidy_model, 'block') && !is.null(cd$adjacency_scale)){
+    s <- as.numeric(cd$adjacency_scale)
+    mu <- ifelse(is.finite(s), s, mu)
+  }
+  mu
+}
+
 # Reads per copy of one cell from the new estimate (1.15.0): colData scale_rpcn, when copyCall took the calls of
 # the cell from it (colData copy_anchor "excess"). On an object without copy_anchor (copyCall not run yet): for a
 # cell whose ploidy_source is "excess". NA for every other cell (for example after copyCall(anchor = "peak"));
@@ -98,12 +114,15 @@ call_rpcn <- function(sbird_sce, j, seg, copy, hmm){
 #' @param mu adjacency constant mu' (from \code{adjacency_qc}); NA skips the adjacency estimate
 #' @param kmax upper limit of the copy-number axis values
 #' @param expectation 'panel' or 'mask' expected counts
+#' @param A,f the excess A and the foreign DNA f (copies) of the cell for the overlap estimate: with both 0 the
+#'   copies are 1 / (1 - r); else the rate is inverted through the block model, r = 1 - (1 - A) k / (k + f)^2
 #'
 #' @return a list: \code{bins} (data.table with x, chr, depth_cn, copy, hmm, overlap_roll, adjacency_roll),
 #'   \code{segments} (segments with their state and their continuous overlap copy number), \code{rpcn},
 #'   \code{state_source} ("hmm" or "copy": what the segments are runs of) and \code{copy_source} ("hmm" when the
 #'   copy call of the cell was anchored on the HMM states, else "copy"; it sets the legend label of the call)
-cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, kmax = 12, expectation = 'panel'){
+cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, kmax = 12, expectation = 'panel',
+                            A = 0, f = 0){
   rd <- SummarizedExperiment::rowData(sbird_sce)
   chr <- sub('^chr', '', as.character(rd$chr))
   auto <- which(chr %in% as.character(1:22))
@@ -130,7 +149,13 @@ cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, km
     if(as.character(anc[j]) %in% 'hmm') 'hmm' else 'copy'
   }else if(state_source == 'hmm' && (is.na(method) || method %in% 'overlap')) 'hmm' else 'copy'
 
-  to_k <- function(r) ifelse(is.finite(r), ifelse(r >= (kmax - 1) / kmax, kmax, 1 / (1 - pmax(r, 0))), NA_real_)
+  # copies from an overlap rate in g units: 1 / (1 - r); with the block model (1.18.0) the inverse of
+  # r = 1 - (1 - A) k / (k + f)^2 with the A and the foreign DNA f of the cell
+  to_k <- if(A == 0 && f == 0){
+    function(r) ifelse(is.finite(r), ifelse(r >= (kmax - 1) / kmax, kmax, 1 / (1 - pmax(r, 0))), NA_real_)
+  }else{
+    function(r) ifelse(is.finite(r), block_inv_k(pmax(r, 0), A, f, kmax), NA_real_)
+  }
   roll_sum <- function(v, lo, hi){ cs <- c(0, cumsum(v)); cs[hi + 1] - cs[lo] }
   d[, `:=`(overlap_roll = NA_real_, adjacency_roll = NA_real_)]
   for(ch in levels(d$chr)){
@@ -340,8 +365,15 @@ qc_page_note <- function(cd, j){
 #' ran last). For the default estimate (1.15.0) this is colData \code{corr.ploidy} of the cells with
 #' \code{ploidy_source} "excess"; the pages say "ploidy 2.04 (excess)", the depth scale is colData
 #' \code{scale_rpcn}, and the segments are the runs of the copy call. This also holds when \code{overlap_hmm} was
-#' run after the default estimate: its \code{hmm_ploidy} makes no call and is not shown as the ploidy. The
-#' rolling overlap line uses no excess term (A), so it reads a little above the copy call. When the overlap HMM
+#' run after the default estimate: its \code{hmm_ploidy} makes no call and is not shown as the ploidy. With the
+#' block model (1.18.0; \code{metadata()$ploidy_model} "block") the overlap lines are in copies of the model:
+#' the rate is inverted through r = 1 - (1 - A) k / (k + f)^2 with the A of the cell's block and the cell's
+#' foreign DNA f (ambient plus hopping, its mean over the segments), the adjacency line uses the scale of
+#' \code{overlap_adjacency_qc} (colData \code{adjacency_scale}; \code{adj_mu} of \code{adjacency_qc} only where
+#' that is missing), and a subtitle line gives the block, A, the
+#' ambient amount, the hopped share, f and the lead of the chosen scale. After \code{cell_excess_A}
+#' (\code{method = "excess"}) the rolling overlap line uses no excess term (A), so it reads a little above the
+#' copy call. When the overlap HMM
 #' makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0: the pages say
 #' "HMM ploidy", the depth scale is the median of segmented / hmm_cn, and the copy call is named
 #' "copy call (read depth)". After \code{ploidy_correction(method = "window")} the summary page says
@@ -390,7 +422,8 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
     pick <- pick[base::order(lab[pick], pp$ploidy[pick], na.last = TRUE)]
   }
   qc_cols <- intersect(c('qc_top_state', 'qc_karyotype', 'qc_missing_chromosome', 'qc_depth_vs_hmm', 'qc_shallow',
-                         'qc_above_range', 'qc_adjacency'), names(cd))
+                         'qc_above_range', 'qc_adjacency', 'qc_low_depth', 'qc_overlap_adjacency'), names(cd))
+  block_model <- identical(S4Vectors::metadata(sbird_sce)$ploidy_model, 'block')
 
   grDevices::pdf(file, width = width, height = height)
   on.exit(grDevices::dev.off(), add = TRUE)
@@ -430,15 +463,29 @@ plot_cn_qc <- function(sbird_sce, file, cells = NULL, window = 21L, order = TRUE
     print(p)
   }
 
+  mu_all <- plot_adjacency_mu(sbird_sce)
   for(j in pick){
     g <- val('overlap_g', j, 1); if(!is.finite(g)) g <- 1
-    mu <- val('adj_mu', j, NA_real_)
-    prof <- cn_profile_data(sbird_sce, j, window = window, g = g, mu = mu)
+    mu <- mu_all[j]
+    # 1.18.0, block model: the overlap copies use the A and the foreign DNA of the cell; the adjacency scale is
+    # that of overlap_adjacency_qc (plot_adjacency_mu)
+    A_j <- 0; f_j <- 0; block_note <- ''
+    f_fit <- val('f_ambient', j, NA_real_) + val('f_hopping', j, NA_real_)
+    # only a cell with a fit has its foreign DNA; a cell without a call keeps the plain 1 / (1 - r)
+    if(block_model && is.finite(val('block_A', j, NA_real_)) && is.finite(f_fit)){
+      A_j <- val('block_A', j, 0)
+      f_j <- f_fit
+      block_note <- sprintf('\nblock %s: A %.3f, ambient %.3f copies, hopped share %.3f; foreign DNA f %.2f copies; lead over the next scale %.1f',
+                            val('block_id', j), A_j, val('block_phi', j, NA_real_), val('block_h', j, NA_real_), f_j,
+                            val('scale_lead', j, NA_real_))
+    }
+    prof <- cn_profile_data(sbird_sce, j, window = window, g = g, mu = mu, A = A_j, f = f_j)
     failed <- qc_cols[vapply(qc_cols, function(q) isTRUE(cd[[q]][j]), logical(1))]
     sub <- sprintf('%s, copy mean %.2f, cycle %s, g = %.3f%s%s',
                    ploidy_text(sbird_sce, pp, j), mean(prof$bins$copy, na.rm = TRUE),
                    val('cycle_label', j), g, if(is.finite(mu)) sprintf(', mu\' = %.1f', mu) else '',
                    if(length(failed)) paste0('; QC: ', paste(sub('^qc_', '', failed), collapse = ', ')) else '')
+    sub <- paste0(sub, block_note)
     note <- qc_page_note(cd, j)
     if(nzchar(note)) sub <- paste0(sub, '\n', note)
     print(plot_cn_profile(prof, ids[j], sub))

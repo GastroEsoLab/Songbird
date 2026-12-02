@@ -4,7 +4,14 @@
 \alias{count_twins}
 \title{count_twins}
 \usage{
-count_twins(wells, cap = 6L, max_length = 2047L, n_cpu = 4L, chr_cores = 2L)
+count_twins(
+  wells,
+  cap = 6L,
+  max_length = 2047L,
+  n_cpu = 4L,
+  chr_cores = 2L,
+  autosomes_only = TRUE
+)
 }
 \arguments{
 \item{wells}{wells table from \code{chip_wells} (needs \code{cell_id} and \code{bedpe}), or a vector of bedpe
@@ -17,6 +24,10 @@ paths (passed to \code{chip_wells})}
 \item{n_cpu}{workers for reading the files}
 
 \item{chr_cores}{workers for counting (one chromosome each)}
+
+\item{autosomes_only}{TRUE (the default from 1.18.0): only read pairs on chromosomes 1-22 are keyed, so that
+the hopped share of a well (\code{contam_hop}), which enters the block model, uses no sex chromosome. FALSE
+keys chrX and chrY too, as before 1.18.0}
 }
 \value{
 a list of class \code{songbird_twins}:
@@ -27,13 +38,15 @@ a list of class \code{songbird_twins}:
   \item \code{wells}: the input table plus \code{n}, the number of unique fragment keys per well (0 for empty
     or missing files);
   \item \code{multiplicity}: data.table of \code{wells_per_key} and \code{keys} (keys shared by 2 or more wells);
-  \item \code{params}: cap, max_length, total keys, shared keys, number of wells and run time.
+  \item \code{params}: cap, max_length, total keys, shared keys, number of wells, \code{autosomes_only} and
+    run time.
 }
 }
 \description{
 Counts exact-fragment twins between every pair of wells of a chip. Each well's read pairs become exact keys
 (chromosome, fragment start, fragment length, read-1 strand); a key found in two wells is a twin. Only read pairs
-with both mates on the same chromosome (1-22, X, Y) and on opposite strands are keyed; the fragment runs from the
+with both mates on the same chromosome (1-22; also X and Y with \code{autosomes_only = FALSE}) and on opposite
+strands are keyed; the fragment runs from the
 smaller start to the larger end of the two mates, with 0 < length <= \code{max_length}. Keys found in more than
 \code{cap} wells (pile-ups) are left out of \code{T} (they doubled the chance twins on chip 139571A) but are
 kept in \code{T_all}. The bedpe files are read as they are (already deduplicated within the well by the

@@ -164,7 +164,7 @@ test_that("overlap_qc on an object with both estimates: HMM checks from the HMM 
   old <- ploidy_correction(qc_sce(cells), method = "overlap", n_cpu = 1)
   expect_equal(old$ploidy_source, c("hmm", "above_range", "hmm", "hmm"))
   qo <- overlap_qc(old, adjacency = FALSE)
-  both <- ploidy_correction(old, g = 1, min_fragments = 1e4, n_cpu = 1)
+  both <- ploidy_correction(old, method = "excess", g = 1, min_fragments = 1e4, n_cpu = 1)   # 1.18.0: by name
   expect_equal(both$hmm_source, old$ploidy_source)
   expect_true(all(both$ploidy_source %in% c("excess", "no_estimate", "too_shallow")))
   qb <- overlap_qc(both, adjacency = FALSE)
@@ -194,7 +194,7 @@ test_that("overlap_qc: the stale-source sequence and the no-call rule with the o
   cells <- list(flat(2, 701), flat(6, 702), flat(3, 703), flat(3, 704))
   s <- ploidy_correction(qc_sce(cells), method = "overlap", n_cpu = 1)
   expect_equal(s$ploidy_source, rep("hmm", 4))
-  s <- ploidy_correction(s, g = 1, min_fragments = 1e4, n_cpu = 1)
+  s <- ploidy_correction(s, method = "excess", g = 1, min_fragments = 1e4, n_cpu = 1)        # 1.18.0: by name
   s <- copyCall(ploidy_correction(s, method = "overlap", max_identified_state = 3, n_cpu = 1), n_cpu = 1)
   expect_equal(s$ploidy_source[2], "above_range")
   expect_equal(s$copy_anchor[2], "none")

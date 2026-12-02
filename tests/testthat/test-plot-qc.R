@@ -183,7 +183,7 @@ test_that("plot_cn_qc runs on the default object, with and without a cell withou
 
 # the default estimate, then overlap_hmm on the same object: the HMM columns exist, but make no call
 excess_then_hmm <- function() {
-  ex <- ploidy_correction(default_sce(run = FALSE), g = 0.97, min_fragments = 1e4, n_cpu = 1)
+  ex <- ploidy_correction(default_sce(run = FALSE), method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1)
   suppressMessages(overlap_hmm(ex, g = 0.97, min_fragments = 1e4, min_fragments_pooled = 5e3, n_cpu = 1))
 }
 legend_keys <- function(p) as.character(ggplot2::ggplot_build(p)$plot$scales$get_scales("colour")$get_breaks())
@@ -239,7 +239,7 @@ test_that("after copyCall(anchor = 'peak') the plots use the scale of the calls 
   expect_identical(ploidy_text(pk, plot_ploidy(pk), 1), sprintf("ploidy %.2f (excess; calls: peak)", pk$corr.ploidy[1]))
   expect_identical(ploidy_text(pk, plot_ploidy(pk), 5), "ploidy NA (too_shallow; calls: peak)")
   # before copyCall (no copy_anchor): the scale of the estimate
-  ex <- ploidy_correction(default_sce(run = FALSE), g = 0.97, min_fragments = 1e4, n_cpu = 1)
+  ex <- ploidy_correction(default_sce(run = FALSE), method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1)
   expect_equal(excess_rpcn(ex, 2), ex$scale_rpcn[2])
   expect_true(is.na(excess_rpcn(ex, 5)))
   expect_true(is.na(excess_rpcn(profile_sce(list(cn1)), 1)))            # no scale_rpcn, no ploidy_source "excess"

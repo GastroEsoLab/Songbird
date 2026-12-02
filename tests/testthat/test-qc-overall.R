@@ -21,8 +21,9 @@ qo_cd <- function(n) {
 
 QO_FAIL <- c("contam_local", "contam_noindex", "above_range", "hmm_top_state", "missing_chromosome", "F_unreliable",
              "no_call")
+# 1.18.0: two more warn checks in the defaults, low_depth and overlap_adjacency
 QO_WARN <- c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm", "adjacency", "scale_disagreement",
-             "off_mode", "scale_status")
+             "off_mode", "scale_status", "low_depth", "overlap_adjacency")
 QO_OVERLAP <- c("qc_top_state", "qc_karyotype", "qc_missing_chromosome", "qc_depth_vs_hmm", "qc_shallow",
                 "qc_above_range", "qc_adjacency")
 
@@ -620,7 +621,7 @@ test_that("the checks of the HMM judge the calls only when the HMM makes them (1
 test_that("overlap -> excess -> overlap -> copyCall: an above_range cell fails (1.15.0, review Q3)", {
   cells <- list(flat(2, 701), flat(6, 702), flat(3, 703), flat(3, 704))
   s <- ploidy_correction(qc_sce(cells), method = "overlap", n_cpu = 1)
-  s <- ploidy_correction(s, g = 1, min_fragments = 1e4, n_cpu = 1)
+  s <- ploidy_correction(s, method = "excess", g = 1, min_fragments = 1e4, n_cpu = 1)        # 1.18.0: by name
   s <- ploidy_correction(s, method = "overlap", max_identified_state = 3, n_cpu = 1)
   s <- copyCall(s, n_cpu = 1)
   ab <- which(s$ploidy_source %in% "above_range")

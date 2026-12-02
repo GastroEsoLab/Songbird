@@ -245,7 +245,22 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #'
 #' Sets each cell's ploidy (\code{corr.ploidy}) and its source (\code{ploidy_source}), which \code{copyCall} uses.
 #'
-#' \code{method = "excess"} (the default from 1.15.0; needs the overlap assays of \code{process.batch(overlap =
+#' \code{method = "block"} (the default from 1.18.0; needs the overlap assays of \code{process.batch(overlap =
+#' TRUE)}, \code{segmented} and \code{reads}): runs \code{cell_block_model}. The overlap rate of a segment with k
+#' copies is \eqn{g [1 - (1 - A) k / (k + f)^2]}: A (overlaps inside one molecule, measured from the crossings of
+#' \code{count_crossings}) and the ambient DNA in f are constants per dispense block (\code{dispense_blocks}),
+#' estimated from the cells with at least 300,000 fragments; index hopping per well comes from
+#' \code{add_contamination}; nothing is fitted per cell and there is no prior. Every cell with at least
+#' \code{min_fragments} fragments (default 100,000 for this method) is called; a called cell below 300,000 gets
+#' \code{qc_low_depth}. The calibration factor g must be given (\code{fit_overlap_g_pairs}) or be in colData
+#' \code{overlap_g}: the default \code{g = 1} is not used. Optional inputs, each with a message when absent: the
+#' dispense blocks (one block), the hopped share \code{contam_hop} (0), the S-phase flag \code{s_phase} (no cell
+#' left out of the block constants). Further arguments of \code{cell_block_model} go in \code{block_args}. The
+#' outputs carry the same names as those of \code{method = "excess"}: \code{ploidy_source} is "excess" for a
+#' called cell, \code{metadata(sbird_sce)$ploidy_method} is "excess" (the family: the scale from the excess of
+#' the overlap rate), and \code{metadata(sbird_sce)$ploidy_model} says which model ran, "block" or "cell".
+#'
+#' \code{method = "excess"} (the default of 1.15.0 to 1.17.0; needs the overlap assays of \code{process.batch(overlap =
 #' TRUE)} and \code{segmented}): runs \code{cell_excess_A}. Every cell with at least \code{min_fragments}
 #' fragments gets its depth scale and its copy numbers from the model \eqn{C = g E (k - 1 + A) / k}, with one
 #' excess A per cell. \code{corr.ploidy} is \code{scale_ploidy}; \code{ploidy_source} is "excess", or
@@ -294,23 +309,28 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' @param k ("window") number of nearest neighbours for the clustering
 #' @param callWGD ("window") if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still
 #'   used)
-#' @param method "excess", "overlap" or "window"; NULL is "excess", and an error when the object has no overlap
-#'   counts
-#' @param expectation ("excess", "overlap") 'panel' or 'mask' expected counts
-#' @param g ("excess", "overlap") calibration factor; 1 = uncalibrated. One finite number > 0, or one value per
-#'   cell
+#' @param method "block", "excess", "overlap" or "window"; NULL is "block", and an error when the object has no
+#'   overlap counts
+#' @param expectation ("block", "excess", "overlap") 'panel' or 'mask' expected counts
+#' @param g ("block", "excess", "overlap") calibration factor: one finite number > 0, or one value per cell;
+#'   "block" also takes the list of \code{fit_overlap_g_pairs}. The default 1 (uncalibrated) is used by "excess"
+#'   and "overlap" only: "block" needs a g, given here or in colData \code{overlap_g}
 #' @param states ("overlap") copy-number states of the HMM
-#' @param min_fragments ("excess") cells with fewer fragments in the bins of the fit get no estimate;
-#'   ("overlap") cells with fewer fragments in the HMM bins use the pooled ratio
+#' @param min_fragments ("block", "excess") cells with fewer fragments in the bins of the fit get no estimate;
+#'   ("overlap") cells with fewer fragments in the HMM bins use the pooled ratio. NULL: 1e5 for "block", 3e5 for
+#'   the other methods
 #' @param min_fragments_pooled ("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)
 #' @param eps ("overlap") emission floor of the HMM's 1-copy state
-#' @param min_bin_fraction ("excess", "overlap") bins with fewer fragments than this fraction of the cell's
+#' @param min_bin_fraction ("block", "excess", "overlap") bins with fewer fragments than this fraction of the cell's
 #'   median are left out
-#' @param n_cpu ("excess", "overlap") number of cores; NULL uses all but one
+#' @param n_cpu ("block", "excess", "overlap") number of cores; NULL uses all but one
 #' @param group ("excess") NULL (one group) or the name of a colData column, for example the sample: the prior
 #'   of A is made per group, see \code{cell_excess_A}
 #' @param excess_args ("excess") named list of further arguments of \code{cell_excess_A} (for example
 #'   \code{list(prior_covariates = "contam_line")}); not the arguments that \code{ploidy_correction} sets
+#' @param block_args ("block") named list of further arguments of \code{cell_block_model} (for example
+#'   \code{list(donor_profile = dp)} or \code{list(depth_sd = 0.15)}); not the arguments that
+#'   \code{ploidy_correction} sets
 #' @param max_identified_state ("overlap") highest HMM state the overlaps identify (default 9); bins called above
 #'   it take their copy number from read depth, see \code{overlap_hmm}
 #' @param min_identified_share ("overlap") HMM cells with a smaller share of identified bins are "above_range"
@@ -320,53 +340,40 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #'   the HMM uses the well offset N F
 #' @param F_window,F_max,F_passes,min_modal_bins ("overlap", \code{F = "cell"} only) see \code{overlap_hmm}
 #'
-#' @return the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "excess" adds
-#'   \code{ploidy_source}, \code{overlap_g}, \code{overlap_fragments} and the outputs of \code{cell_excess_A}
-#'   (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn}, \code{A_cell}, \code{A_status}, ..., assay
-#'   \code{copy_A}); "window" adds \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
+#' @return the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "block" and "excess" add
+#'   \code{ploidy_source}, \code{overlap_g}, \code{overlap_fragments} and the outputs of \code{cell_block_model}
+#'   or \code{cell_excess_A} (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn}, \code{A_cell},
+#'   \code{A_status}, ..., assay \code{copy_A}; "block" also \code{block_A}, \code{block_phi}, \code{block_h},
+#'   \code{scale_lead}, \code{qc_low_depth}, ... and \code{metadata()$block_model}); "window" adds \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
 #'   \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
 #'   the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
 #'   \code{F_converged}; without it, per-cell F columns of an earlier run are removed)
 #' @export
 ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = TRUE, method = NULL,
-                              expectation = 'panel', g = 1, states = 1:12, min_fragments = 3e5,
+                              expectation = 'panel', g = 1, states = 1:12, min_fragments = NULL,
                               min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL,
                               max_identified_state = 9, min_identified_share = 0.5, F = 0, cells_per_well = 1,
                               F_window = c(-0.1, 0.9), F_max = 0.6, F_passes = 3, min_modal_bins = 50,
-                              group = NULL, excess_args = list()){
+                              group = NULL, excess_args = list(), block_args = list()){
+  g_given <- !missing(g) && !is.null(g)
   if(is.null(method)){
     # 1.15.0: no method is chosen silently for an object without overlap counts ("window" clusters the cells
     # and splits clusters by a test for a doubled ploidy)
     if(!('overlap_C' %in% SummarizedExperiment::assayNames(sbird_sce))){
       stop('ploidy_correction: the object has no overlap counts (process.batch(overlap = TRUE) with bedpe files), ',
-           'so the default method "excess" cannot run. The method of Songbird 1.4.0 and earlier must be asked ',
+           'so the default method "block" cannot run. The method of Songbird 1.4.0 and earlier must be asked ',
            'for: method = "window" (it clusters the cells and can split a cluster at twice the ploidy).')
     }
-    method <- 'excess'
+    method <- 'block'
   }
-  method <- match.arg(method, c('excess', 'overlap', 'window'))
-  if(method == 'excess'){
-    if(!is.list(excess_args)) stop('excess_args must be a list of arguments of cell_excess_A')
-    reserved <- c('sbird_sce', 'g', 'group', 'expectation', 'min_fragments', 'min_bin_fraction', 'n_cpu')
-    if(length(excess_args) > 0 && (is.null(names(excess_args)) || any(names(excess_args) %in% c('', reserved)))){
-      stop('excess_args must be named, and must not hold ', paste(reserved, collapse = ', '),
-           ' (these are arguments of ploidy_correction)')
-    }
-    cd0 <- SummarizedExperiment::colData(sbird_sce)
-    # An earlier overlap-HMM run keeps its source in hmm_source (overlap_hmm writes it from 1.15.0). An object of
-    # 1.14.0 or earlier has it in ploidy_source only: it is copied before ploidy_source is overwritten.
-    if(is.null(cd0$hmm_source) && !is.null(cd0$ploidy_source) && !is.null(cd0$hmm_ploidy) &&
-       ploidy_method(sbird_sce) %in% 'overlap'){
-      sbird_sce$hmm_source <- as.character(cd0$ploidy_source)
-    }
-    g_cell <- per_cell(sbird_sce, g, 'g')
-    cores <- if(is.null(n_cpu)) max(parallel::detectCores() - 1L, 1L) else n_cpu
-    sbird_sce <- do.call(cell_excess_A, c(list(sbird_sce, g = g_cell, group = group, expectation = expectation,
-                                               min_fragments = min_fragments,
-                                               min_bin_fraction = min_bin_fraction, n_cpu = cores), excess_args))
+  method <- match.arg(method, c('block', 'excess', 'overlap', 'window'))
+  # 1.18.0: the block model calls cells from 1e5 fragments; the other methods keep 3e5
+  if(is.null(min_fragments)) min_fragments <- if(method == 'block') 1e5 else 3e5
+  # the outputs that "block" and "excess" share (the contract of copyCall and of the QC and plot functions)
+  finish_excess <- function(sbird_sce, g_cell, model){
     idx <- hmm_rows(sbird_sce)
     N <- as.matrix(SummarizedExperiment::assay(sbird_sce, 'overlap_N')[idx, , drop = FALSE])
-    # the same fragment count as cell_excess_A uses for its limit (bins that pass the near-empty mask)
+    # the same fragment count as the estimate uses for its limit (bins that pass the near-empty mask)
     frags <- colSums(ifelse(bin_mask(N, min_bin_fraction), N, 0), na.rm = TRUE)
     has <- is.finite(sbird_sce$scale_ploidy) & is.finite(sbird_sce$scale_rpcn)
     sbird_sce$overlap_fragments <- as.numeric(frags)
@@ -375,11 +382,84 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
     sbird_sce$corr.ploidy <- ifelse(has, sbird_sce$scale_ploidy, NA_real_)
     sbird_sce$wgd <- NA
     S4Vectors::metadata(sbird_sce)$ploidy_method <- 'excess'
-    return(sbird_sce)
+    S4Vectors::metadata(sbird_sce)$ploidy_model <- model
+    sbird_sce
+  }
+  keep_hmm_source <- function(sbird_sce){
+    cd0 <- SummarizedExperiment::colData(sbird_sce)
+    # An earlier overlap-HMM run keeps its source in hmm_source (overlap_hmm writes it from 1.15.0). An object of
+    # 1.14.0 or earlier has it in ploidy_source only: it is copied before ploidy_source is overwritten.
+    if(is.null(cd0$hmm_source) && !is.null(cd0$ploidy_source) && !is.null(cd0$hmm_ploidy) &&
+       ploidy_method(sbird_sce) %in% 'overlap'){
+      sbird_sce$hmm_source <- as.character(cd0$ploidy_source)
+    }
+    sbird_sce
+  }
+  if(method == 'block'){
+    if(!is.list(block_args)) stop('block_args must be a list of arguments of cell_block_model')
+    reserved <- c('sbird_sce', 'g', 'expectation', 'min_fragments', 'min_bin_fraction', 'n_cpu')
+    if(length(block_args) > 0 && (is.null(names(block_args)) || any(names(block_args) %in% c('', reserved)))){
+      stop('block_args must be named, and must not hold ', paste(reserved, collapse = ', '),
+           ' (these are arguments of ploidy_correction)')
+    }
+    if(!is.null(group)){
+      warning('ploidy_correction: group is an argument of method "excess" (the prior of A per group); the block ',
+              'model has no prior and ignores it. Dispense blocks are given with block_args = list(block = ).')
+    }
+    if(length(excess_args) > 0){
+      warning('ploidy_correction: excess_args are arguments of method "excess" (cell_excess_A) and are ignored by ',
+              'the default method "block"; its arguments go in block_args')
+    }
+    sbird_sce <- keep_hmm_source(sbird_sce)
+    no_g <- 'ploidy_correction: the block model needs the calibration factor g. Fit it with fit_overlap_g_pairs(sbird_sce)$g and pass it as g (the default g = 1, uncalibrated, is not used).'
+    if(g_given){
+      g_cell <- per_cell(sbird_sce, if(is.list(g) && !is.null(g$g)) g$g else g, 'g')
+    }else{
+      if(!('overlap_g' %in% names(SummarizedExperiment::colData(sbird_sce)))) stop(no_g)
+      g_cell <- per_cell(sbird_sce, 'overlap_g', 'g')
+      # an overlap_g of 1 in every cell is the uncalibrated default of an earlier run, not a fitted g
+      if(all(g_cell[is.finite(g_cell)] == 1)){
+        stop(no_g, ' colData overlap_g holds 1 for every cell: the uncalibrated default of an earlier run.')
+      }
+    }
+    # the block constants come from the cells with deep_fragments (3e5) or more; a higher call limit raises it
+    if(is.null(block_args$deep_fragments) && min_fragments > eval(formals(cell_block_model)$deep_fragments)){
+      message('ploidy_correction: min_fragments (', min_fragments, ') is above the limit of the cells that give ',
+              'the block constants; block_args deep_fragments is set to it')
+      block_args$deep_fragments <- min_fragments
+    }
+    cores <- if(is.null(n_cpu)) max(parallel::detectCores() - 1L, 1L) else n_cpu
+    sbird_sce <- do.call(cell_block_model, c(list(sbird_sce, g = g_cell, expectation = expectation,
+                                                  min_fragments = min_fragments,
+                                                  min_bin_fraction = min_bin_fraction, n_cpu = cores), block_args))
+    return(finish_excess(sbird_sce, g_cell, 'block'))
+  }
+  if(method == 'excess'){
+    if(!is.list(excess_args)) stop('excess_args must be a list of arguments of cell_excess_A')
+    reserved <- c('sbird_sce', 'g', 'group', 'expectation', 'min_fragments', 'min_bin_fraction', 'n_cpu')
+    if(length(excess_args) > 0 && (is.null(names(excess_args)) || any(names(excess_args) %in% c('', reserved)))){
+      stop('excess_args must be named, and must not hold ', paste(reserved, collapse = ', '),
+           ' (these are arguments of ploidy_correction)')
+    }
+    if(length(block_args) > 0){
+      warning('ploidy_correction: block_args are arguments of the default method "block" (cell_block_model) and ',
+              'are ignored by method "excess"; its arguments go in excess_args')
+    }
+    sbird_sce <- keep_hmm_source(sbird_sce)
+    g_cell <- per_cell(sbird_sce, g, 'g')
+    cores <- if(is.null(n_cpu)) max(parallel::detectCores() - 1L, 1L) else n_cpu
+    # (cell_excess_A removes the columns of an earlier run of the block model: they do not describe this estimate)
+    sbird_sce <- do.call(cell_excess_A, c(list(sbird_sce, g = g_cell, group = group, expectation = expectation,
+                                               min_fragments = min_fragments,
+                                               min_bin_fraction = min_bin_fraction, n_cpu = cores), excess_args))
+    return(finish_excess(sbird_sce, g_cell, 'cell'))
   }
   # the method that makes the calls is recorded before the estimate runs: overlap_hmm writes ploidy_source only
   # when the overlap HMM is that method
   S4Vectors::metadata(sbird_sce)$ploidy_method <- method
+  # another estimate takes over the calls: what only a block-model fit wrote goes (1.18.0), so that qc_overall and
+  # the plots do not read it
+  sbird_sce <- block_clear(sbird_sce)
   if(method == 'overlap'){
     sbird_sce <- overlap_hmm(sbird_sce, expectation = expectation, g = g, states = states,
                              min_fragments = min_fragments, min_fragments_pooled = min_fragments_pooled,
@@ -511,7 +591,9 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 #' @param sbird_sce the songbird object; requires the 'segmented' and 'reads' assays and \code{corr.ploidy}
 #' @param n_cpu number of cores for parallel processing; NULL uses all but one
 #' @param anchor "excess", "hmm" or "peak"; NULL follows the method that \code{ploidy_correction} ran last:
-#'   "excess" after \code{method = "excess"}, "hmm" after \code{method = "overlap"}, else an error
+#'   "excess" after the default \code{method = "block"} and after \code{method = "excess"} (the copy numbers of
+#'   \code{cell_block_model} or \code{cell_excess_A}, assay \code{copy_A}), "hmm" after \code{method = "overlap"},
+#'   else an error
 #' @param fallback what a cell without an anchor gets: "none" (the default: no call) or "peak" (the search over
 #'   modal states)
 #'
@@ -543,7 +625,7 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c('none'
   }
   anchor <- match.arg(anchor, c('excess', 'hmm', 'peak'))
   if(anchor == 'excess' && !all(c('copy_A') %in% an)){
-    stop('copyCall(anchor = "excess") needs the assay copy_A (ploidy_correction(method = "excess") or cell_excess_A)')
+    stop('copyCall(anchor = "excess") needs the assay copy_A (ploidy_correction with the default method or method = "excess")')
   }
   if(anchor == 'hmm' && !('hmm_cn' %in% an)){
     stop('copyCall(anchor = "hmm") needs the assay hmm_cn (ploidy_correction(method = "overlap"))')

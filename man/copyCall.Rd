@@ -12,7 +12,9 @@ copyCall(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c("none", "peak"))
 \item{n_cpu}{number of cores for parallel processing; NULL uses all but one}
 
 \item{anchor}{"excess", "hmm" or "peak"; NULL follows the method that \code{ploidy_correction} ran last:
-"excess" after \code{method = "excess"}, "hmm" after \code{method = "overlap"}, else an error}
+"excess" after the default \code{method = "block"} and after \code{method = "excess"} (the copy numbers of
+\code{cell_block_model} or \code{cell_excess_A}, assay \code{copy_A}), "hmm" after \code{method = "overlap"},
+else an error}
 
 \item{fallback}{what a cell without an anchor gets: "none" (the default: no call) or "peak" (the search over
 modal states)}

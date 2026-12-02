@@ -174,7 +174,8 @@ test_that("identify_subclones runs on an object of the default pipeline", {
   SummarizedExperiment::assay(sce, "reads") <- seg * (1 + 0.03 * cos(seq_len(nrow(seg))))
   SummarizedExperiment::assay(sce, "counts") <- SummarizedExperiment::assay(sce, "overlap_C") + 100
   sce$total_reads <- colSums(SummarizedExperiment::assay(sce, "counts"))
-  sce <- copyCall(ploidy_correction(sce, g = 0.97, min_fragments = 1e4, n_cpu = 1), n_cpu = 1)
+  # (1.18.0: the estimator of 1.15.0 to 1.17.0 by name; the default is the block model)
+  sce <- copyCall(ploidy_correction(sce, method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1), n_cpu = 1)
   expect_identical(sce$ploidy_source[14], "too_shallow")
   expect_message(out <- identify_subclones(sce, k = 5, min_size = 2), "1 of 14 cells")
   expect_true(is.na(out$subclone[14]))

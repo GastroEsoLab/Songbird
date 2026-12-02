@@ -160,7 +160,9 @@ split_half <- function(sbird_sce, g = NULL, estimates = c('excess_A', 'hmm_F'), 
       hc <- SummarizedExperiment::colData(H)
       p <- as.numeric(hc$hmm_ploidy)
       Fh <- if('F_cell' %in% names(hc)) as.numeric(hc$F_cell) else rep(NA_real_, n)
-      src <- if('ploidy_source' %in% names(hc)) as.character(hc$ploidy_source) else rep(NA_character_, n)
+      # the source of the HMM run of the half (1.18.0: hmm_source; ploidy_source is that of the estimate that makes
+      # the calls, so after the default ploidy_correction every half read "excess" and gave NA)
+      src <- hmm_src(H)
       # hmm_ploidy and F are the estimates of the half only where the HMM was taken
       p[!(src %in% 'hmm')] <- NA_real_; Fh[!(src %in% 'hmm')] <- NA_real_
       out$hmm <- p; out$F <- Fh; out$source <- src

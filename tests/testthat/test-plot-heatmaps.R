@@ -81,7 +81,7 @@ test_that("plot_cn_heatmaps writes a PDF for the default object and orders by th
 
 test_that("a cell without a call has NA in both depth matrices, also when the object holds HMM states for it", {
   # the default estimate, then overlap_hmm, then copyCall: cell 5 has HMM states but no call
-  ex <- ploidy_correction(default_sce(run = FALSE), g = 0.97, min_fragments = 1e4, n_cpu = 1)
+  ex <- ploidy_correction(default_sce(run = FALSE), method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1)
   b <- suppressMessages(overlap_hmm(ex, g = 0.97, min_fragments = 1e4, min_fragments_pooled = 5e3, n_cpu = 1))
   b <- copyCall(b, n_cpu = 1)
   expect_identical(b$copy_anchor, c(rep("excess", 4), "none"))
@@ -139,7 +139,7 @@ test_that("after copyCall(anchor = 'peak') read depth is scaled by the calls, no
 })
 
 test_that("plot_cn_heatmaps orders by the calling estimate when overlap_hmm ran after the default estimate", {
-  ex <- ploidy_correction(default_sce(run = FALSE), g = 0.97, min_fragments = 1e4, n_cpu = 1)
+  ex <- ploidy_correction(default_sce(run = FALSE), method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1)
   b <- suppressMessages(overlap_hmm(ex, g = 0.97, min_fragments = 1e4, min_fragments_pooled = 5e3, n_cpu = 1))
   expect_identical(plot_ploidy(b)$label, "ploidy")
   expect_equal(base::order(plot_ploidy(b)$ploidy, na.last = TRUE), c(1, 3, 4, 2, 5))

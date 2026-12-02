@@ -103,7 +103,8 @@ test_that("worker failures in forked mode stop count_twins with a clear message"
   expect_error(count_twins(w, n_cpu = 2, chr_cores = 2), "twin counting failed for 2 chromosome\\(s\\): planted failure")
   # a reading worker that dies (killed; only ever inside a forked worker, never this R session)
   ppid <- Sys.getpid()
-  testthat::local_mocked_bindings(twin_keys = function(file, max_length = 2047L) {
+  # (1.18.0: count_twins passes autosomes_only to twin_keys, so the mock takes it too)
+  testthat::local_mocked_bindings(twin_keys = function(file, max_length = 2047L, autosomes_only = FALSE) {
     if (Sys.getpid() != ppid) tools::pskill(Sys.getpid(), tools::SIGKILL)
     stop("not in a worker")
   }, .package = "Songbird")
@@ -138,8 +139,16 @@ test_that("count_twins + fit_chip_contamination recover planted hopping and loca
   sim <- sim_plate_files(W, R, dir, seed = 12)
   wells <- chip_wells(sim$wells$bedpe, experiment = sim$wells$experiment, M = sim$wells$M, s = sim$wells$s)
   wells[, zone := sim$wells$zone]
-  tw <- count_twins(wells, n_cpu = 2, chr_cores = 2)
+  # the synthetic libraries are on chr1, chr2 and chrX (helper-plate.R); from 1.18.0 count_twins keys the autosomes
+  # only by default, so the count over all three chromosomes is asked for: autosomes_only = FALSE
+  tw <- count_twins(wells, n_cpu = 2, chr_cores = 2, autosomes_only = FALSE)
   expect_equal(tw$wells$n, sim$wells$n)
+  expect_false(tw$params$autosomes_only)
+  # the default of 1.18.0 (four wells are enough): chrX gives no key, about 2/3 of the molecules are left
+  tw_auto <- count_twins(wells[1:4], n_cpu = 1, chr_cores = 1)
+  expect_true(tw_auto$params$autosomes_only)
+  expect_true(all(tw_auto$wells$n < sim$wells$n[1:4]))
+  expect_equal(sum(tw_auto$wells$n) / sum(sim$wells$n[1:4]), 2 / 3, tolerance = 0.05)
   fit <- fit_chip_contamination(tw, region = "zone", breaks = c(1, 2, 3, 5))
   expect_true(fit$converged)
   expect_equal(fit$scale, "foreign")

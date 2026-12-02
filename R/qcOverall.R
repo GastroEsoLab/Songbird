@@ -6,7 +6,8 @@
 QC_OVERALL_CHECKS <- c(contam_local = 'fail', contam_noindex = 'fail', above_range = 'fail', hmm_top_state = 'fail',
                        missing_chromosome = 'fail', F_unreliable = 'fail', no_call = 'fail', low_library = 'warn',
                        S_phase = 'warn', hopping_high = 'warn', karyotype = 'warn', depth_vs_hmm = 'warn',
-                       adjacency = 'warn', scale_disagreement = 'warn', off_mode = 'warn', scale_status = 'warn')
+                       adjacency = 'warn', scale_disagreement = 'warn', off_mode = 'warn', scale_status = 'warn',
+                       low_depth = 'warn', overlap_adjacency = 'warn')
 
 # the checks that describe the old estimate (overlap HMM, offset F, and its comparison with the new estimate).
 # They are assessed, and their markers written, only on an object on which the old estimate was run (1.15.0)
@@ -58,7 +59,8 @@ QC_OVERALL_MARKERS <- c(
        adjacency_not_assessed = 'adjacency',
        F_not_assessed = 'F_unreliable',
        scale_not_assessed = 'scale_disagreement',
-       off_mode_not_assessed = 'off_mode'))
+       off_mode_not_assessed = 'off_mode',
+       overlap_adjacency_not_assessed = 'overlap_adjacency'))
 
 #' qc_overall
 #'
@@ -90,7 +92,8 @@ QC_OVERALL_MARKERS <- c(
 #'     fail \cr
 #'   \code{low_library} \tab \code{cell_qc_score}, \code{overlap_qc} \tab \code{low_library} is in
 #'     \code{qc_flags} or \code{qc_shallow} is TRUE; reported once \tab warn \cr
-#'   \code{S_phase} \tab \code{cell_qc_score} \tab \code{S_phase} is in \code{qc_flags} \tab warn \cr
+#'   \code{S_phase} \tab \code{sphase_score}, \code{cell_qc_score} \tab colData \code{s_phase} is TRUE (1.18.0:
+#'     read directly), or \code{S_phase} is in \code{qc_flags} \tab warn \cr
 #'   \code{hopping_high} \tab \code{cell_qc_score} \tab \code{hopping_high} is in \code{qc_flags} \tab warn \cr
 #'   \code{karyotype} \tab \code{overlap_qc} \tab \code{qc_karyotype} is TRUE \tab warn \cr
 #'   \code{depth_vs_hmm} \tab \code{overlap_qc} \tab \code{qc_depth_vs_hmm} is TRUE \tab warn \cr
@@ -103,12 +106,19 @@ QC_OVERALL_MARKERS <- c(
 #'   \code{no_call} \tab \code{copyCall}, \code{ploidy_correction} \tab the cell has no copy call:
 #'     \code{copy_anchor} is "none" (after \code{copyCall}, with any estimate); before \code{copyCall}, on an
 #'     object of the default estimate, \code{ploidy_source} is "too_shallow" or "no_estimate" \tab fail \cr
-#'   \code{scale_status} \tab \code{cell_excess_A}, \code{ploidy_correction} \tab the call of the cell comes from
-#'     the default estimate (\code{ploidy_source} is "excess") and \code{A_status} is "ambiguous",
-#'     "no_low_state", "at_limit" or "off_prior" \tab warn \cr
+#'   \code{scale_status} \tab \code{cell_block_model}, \code{cell_excess_A}, \code{ploidy_correction} \tab the
+#'     call of the cell comes from the default estimate (\code{ploidy_source} is "excess") and \code{A_status} is
+#'     "ambiguous", "no_low_state", "at_limit" or "off_prior" \tab warn \cr
+#'   \code{low_depth} \tab \code{cell_block_model}, \code{ploidy_correction} \tab \code{qc_low_depth} is TRUE: the
+#'     cell is called, with fewer fragments than the cells that gave the block constants (300,000) \tab warn \cr
+#'   \code{overlap_adjacency} \tab \code{overlap_adjacency_qc} \tab \code{qc_overlap_adjacency} is TRUE: more
+#'     than 5\% of the fitted bins lie in segments whose call is at least 1.5 copies above their depth while the
+#'     same-molecule neighbours agree with the depth \tab warn \cr
 #' }
-#' \strong{The two estimates (1.15.0).} The default estimate is \code{cell_excess_A}
-#' (\code{ploidy_correction(method = "excess")}); the old estimate is the overlap HMM with the offset F
+#' \strong{The two estimates (1.15.0).} The default estimate is the scale from the excess of the overlap rate:
+#' the block model from 1.18.0 (\code{cell_block_model}, \code{ploidy_correction(method = "block")}) and
+#' \code{cell_excess_A} before (\code{method = "excess"}); both record \code{ploidy_method} "excess" and write
+#' the same columns. The old estimate is the overlap HMM with the offset F
 #' (\code{ploidy_correction(method = "overlap")}, \code{overlap_hmm}, \code{cell_offset_F}).
 #' Only one of them makes the copy calls of an object: the one that \code{ploidy_correction} ran last. It is
 #' recorded in \code{metadata(sbird_sce)$ploidy_method} ("excess", "overlap" or "window"). On an object without
@@ -145,6 +155,12 @@ QC_OVERALL_MARKERS <- c(
 #'     fired checks; their not-assessed markers are not written. \code{scale_disagreement} keeps its class: it
 #'     compares the two estimates.
 #' }
+#' \code{S_phase} (1.18.0) is assessed in every cell with a value in colData \code{s_phase} (\code{sphase_score}),
+#' also when \code{cell_qc_score} has not run; with \code{cell_qc_score(use_s_phase = FALSE)} it is not assessed.
+#' \code{low_depth} and \code{overlap_adjacency} (1.18.0) are assessed where \code{qc_low_depth} and
+#' \code{qc_overlap_adjacency} are not NA; a cell with NA in \code{qc_overlap_adjacency} (below the depth limit
+#' of \code{overlap_adjacency_qc}) gets the marker \code{overlap_adjacency_not_assessed}. On an object without
+#' these columns the two checks are not assessed and not marked.
 #' \code{off_mode} (1.13.0) is read from \code{qc_off_mode}. It is assessed only on an object on which
 #' \code{ploidy_mode_qc} has run; a cell with NA there gets the marker \code{off_mode_not_assessed}. On an
 #' object without the column the check is not assessed and not marked.
@@ -181,7 +197,7 @@ QC_OVERALL_MARKERS <- c(
 #' }
 #'
 #' \strong{Not assessed.} A check is assessed in a cell when at least one of its sources is present there (column
-#' present and not NA in that cell); a check with two sources (\code{low_library}, \code{above_range}) fires when
+#' present and not NA in that cell); a check with two sources (\code{low_library}, \code{above_range}, and from 1.18.0 \code{S_phase}) fires when
 #' either source fires. Checks that cannot be assessed are not counted, and \code{qc_overall_flags} lists a
 #' marker after the fired checks instead:
 #' \itemize{
@@ -245,7 +261,8 @@ qc_overall <- function(sbird_sce,
                        fail = c('contam_local', 'contam_noindex', 'above_range', 'hmm_top_state',
                                 'missing_chromosome', 'F_unreliable', 'no_call'),
                        warn = c('low_library', 'S_phase', 'hopping_high', 'karyotype', 'depth_vs_hmm',
-                                'adjacency', 'scale_disagreement', 'off_mode', 'scale_status'),
+                                'adjacency', 'scale_disagreement', 'off_mode', 'scale_status', 'low_depth',
+                                'overlap_adjacency'),
                        max_scale_diff = 0.75){
   if(!is.numeric(max_scale_diff) || length(max_scale_diff) != 1 || !is.finite(max_scale_diff) || max_scale_diff <= 0){
     stop('qc_overall: max_scale_diff must be one number > 0')
@@ -359,6 +376,15 @@ qc_overall <- function(sbird_sce,
   # ploidy between the modes of the group (1.13.0; ploidy_mode_qc)
   if('qc_off_mode' %in% names(cd) && !is.logical(cd$qc_off_mode)) stop('qc_overall: colData qc_off_mode must be logical')
   off_mode <- lgl('qc_off_mode')
+  # 1.18.0: the S-phase flag of sphase_score is read directly as well (before: only through cell_qc_score's
+  # qc_flags); a called cell below the depth of the block constants; overlaps against adjacency per segment
+  s_col <- lgl('s_phase')
+  s_direct <- !is.na(s_col) & use_s
+  low_depth <- lgl('qc_low_depth')
+  if('qc_overlap_adjacency' %in% names(cd) && !is.logical(cd$qc_overlap_adjacency)){
+    stop('qc_overall: colData qc_overlap_adjacency must be logical')
+  }
+  ovl_adj <- lgl('qc_overlap_adjacency')
 
   # assessed and fired, per check (columns in the order of QC_OVERALL_CHECKS)
   assessed <- cbind(
@@ -370,14 +396,16 @@ qc_overall <- function(sbird_sce,
     F_unreliable = f_assessed,
     no_call = no_call_assessed,
     low_library = cq_assessed[, 'low_library'] | !is.na(oq[, 'qc_shallow']),
-    S_phase = cq_assessed[, 'S_phase'],
+    S_phase = cq_assessed[, 'S_phase'] | s_direct,
     hopping_high = cq_assessed[, 'hopping_high'],
     karyotype = !is.na(oq[, 'qc_karyotype']),
     depth_vs_hmm = !is.na(oq[, 'qc_depth_vs_hmm']),
     adjacency = !is.na(oq[, 'qc_adjacency']),
     scale_disagreement = scale_assessed,
     off_mode = !is.na(off_mode),
-    scale_status = src %in% 'excess' & !is.na(a_status))
+    scale_status = src %in% 'excess' & !is.na(a_status),
+    low_depth = !is.na(low_depth),
+    overlap_adjacency = !is.na(ovl_adj))
   # the checks of the old estimate are assessed only where it was run (1.15.0)
   if(!old_run) assessed[, QC_OVERALL_OLD_CHECKS] <- FALSE
   fired <- cbind(
@@ -389,14 +417,16 @@ qc_overall <- function(sbird_sce,
     F_unreliable = f_status %in% 'unreliable',
     no_call = no_call_fired,
     low_library = cq_fired[, 'low_library'] | oq[, 'qc_shallow'] %in% TRUE,
-    S_phase = cq_fired[, 'S_phase'],
+    S_phase = cq_fired[, 'S_phase'] | (s_direct & s_col %in% TRUE),
     hopping_high = cq_fired[, 'hopping_high'],
     karyotype = oq[, 'qc_karyotype'] %in% TRUE,
     depth_vs_hmm = oq[, 'qc_depth_vs_hmm'] %in% TRUE,
     adjacency = oq[, 'qc_adjacency'] %in% TRUE,
     scale_disagreement = scale_assessed & abs(scale_diff) > max_scale_diff,
     off_mode = off_mode %in% TRUE,
-    scale_status = a_status %in% QC_OVERALL_A_STATUS)
+    scale_status = a_status %in% QC_OVERALL_A_STATUS,
+    low_depth = low_depth %in% TRUE,
+    overlap_adjacency = ovl_adj %in% TRUE)
   fired <- fired & assessed
   # The checks of the overlap HMM judge a call only when the HMM makes the calls. With another calling estimate
   # they are a second opinion: a fired one is reported as a marker ("<check>_hmm_only"), and none of them is
@@ -426,7 +456,8 @@ qc_overall <- function(sbird_sce,
     adjacency_not_assessed = has_oq,
     F_not_assessed = rep(TRUE, n),
     scale_not_assessed = rep(has_scale, n),
-    off_mode_not_assessed = rep('qc_off_mode' %in% names(cd), n))
+    off_mode_not_assessed = rep('qc_off_mode' %in% names(cd), n),
+    overlap_adjacency_not_assessed = rep('qc_overlap_adjacency' %in% names(cd), n))
   marks <- vapply(names(QC_OVERALL_MARKERS), function(m){
     cov <- intersect(QC_OVERALL_MARKERS[[m]], in_use)
     trigger[, m] & rowSums(open[, cov, drop = FALSE]) > 0

@@ -34,7 +34,8 @@ excess_sce <- function(profiles, A = 0.1, g = 0.97, seed = 1, x_copy = NULL, ind
 # with a gain to 3 and a loss to 1; cell2 4 copies with a region at 2; cell3 as cell1; cell4 3 copies with a
 # region at 2; cell5 as cell1 with 5% of the fragments (below the limit: "too_shallow", no call). An assay
 # 'reads' is added without random numbers (copyCall needs it for bin_noise). run = FALSE returns the object
-# before ploidy_correction.
+# before ploidy_correction. From 1.18.0 the default method of ploidy_correction is the block model, so the
+# estimator of 1.15.0 to 1.17.0 (cell_excess_A) is asked for by name: method = "excess".
 default_profiles <- function() {
   p1 <- rep(2, 1200); p1[301:450] <- 3; p1[901:1000] <- 1
   p2 <- rep(4, 1200); p2[1:200] <- 2
@@ -48,6 +49,6 @@ default_sce <- function(run = TRUE, seed = 1, x_copy = NULL) {
   seg <- SummarizedExperiment::assay(sce, "segmented")
   SummarizedExperiment::assay(sce, "reads") <- seg * (1 + 0.03 * cos(seq_len(nrow(seg))))
   if (!run) return(sce)
-  sce <- ploidy_correction(sce, g = 0.97, min_fragments = 1e4, n_cpu = 1)
+  sce <- ploidy_correction(sce, method = "excess", g = 0.97, min_fragments = 1e4, n_cpu = 1)
   copyCall(sce, n_cpu = 1)
 }

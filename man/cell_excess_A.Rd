@@ -90,8 +90,9 @@ the songbird object with colData \code{A_cell}, \code{A_cell_se}, \code{A_prior}
 Fits the excess of the overlap rate and the depth scale of each cell with the model of the 2026-11 checks,
 \deqn{C = g \, E \, (k - 1 + A) / k}
 for bins with k copies. A is one number per cell: the overlaps that do not come from a second copy, in
-units of 1/k. It replaces the constant offset F of \code{cell_offset_F} for the choice of the scale. From
-1.15.0 it is the default estimate: \code{ploidy_correction(method = "excess")} runs it, and \code{copyCall}
+units of 1/k. It replaces the constant offset F of \code{cell_offset_F} for the choice of the scale. It was
+the default estimate of 1.15.0 to 1.17.0; from 1.18.0 the default is the block model
+(\code{cell_block_model}), and \code{ploidy_correction(method = "excess")} runs this function. \code{copyCall}
 delivers its copy numbers (\code{copy_A}) as the assay \code{copy}. The estimate with F
 (\code{ploidy_correction(method = "overlap")}, \code{overlap_hmm}) is still in the package for comparison.
 }

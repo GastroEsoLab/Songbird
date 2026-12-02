@@ -12,6 +12,67 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.18.0 (branch `overlap_hmm`, 2026-12-01)
+
+The block model becomes the default estimate of the scale and the copy numbers, and `qc_overall` gets flags for S phase, for calls below the depth of the block constants and for a discrepancy between overlaps and same-molecule neighbours (`TODO.md` items B1 to B8; the user: "prepare version 1.18.0 of the package. It should include the new way of estimating the ploidy following best results of testing in stage 3 [and] QC flags of S-phase and the discrepancy between adjacency and overlaps"). **Results change** for every object: `ploidy_correction()` runs another model, calls cells from 100,000 fragments, and `qc_overall()` has three more sources of warnings.
+
+**Decided by the user (2026-12-01 and 2026-12-02):** the block model is the default; cells with at least 100,000 fragments are called, with a warning below 300,000; depth SD 0.15 for the cells with at least 300,000 fragments and 0.25 below (first choice: 0.25 for all cells; changed after the bin-level check under "Real data"); the S-phase flag uses the existing scorer.
+
+## Why
+- The estimate of 1.15.0 to 1.17.0 (`cell_excess_A`) fits one excess A per cell under a prior and has no term for DNA that is not the cell's own. In tumour T1 of chip 139512A the wells hold 0.09 to 0.24 copies of ambient DNA, rising along the dispense order. Read as extra overlaps of the cell, it pushed calls one level too high (14 of 394 main-clone truth cells wrong; 4 with the block model).
+- A prior of A cannot be justified per cell: A (half-site Tn5 insertions) and the ambient DNA are properties of the reagents and of the dispense, shared by the cells of a block. The user's design (2026-11-25): A is measured, the foreign DNA is index hopping (measured) plus ambient DNA (shape measured, amount fitted per block), no priors, nothing carried between samples, no sex chromosome in any estimate.
+- With few overlaps (100,000 fragments) the depth term with SD 0.15 decided the scale: 92% of normal cells then had a depth term that backed the next scale up. SD 0.25 leaves the decision to the overlaps. With many overlaps 0.25 is too weak: the overlaps then move single segments away from their depth.
+
+## New
+- **`cell_block_model()`**: expected overlaps of a segment with k copies μ = g·E·[1 − (1 − A)·k/(k + f)²], f = φ_b·q_avg + P·h/(1 − h)·q_donor.
+  - Pass 1, on the cells with at least `deep_fragments` (3e5) fragments: crossings per fragment ρ_b of each dispense block; the ambient amount φ_b by profile likelihood over `phi_grid` (0 to 0.6), every cell called anew at each value; A_b = the block median of ρ_b·Σ(k·N)/Σ(g·E) over the cells with status "ok" outside S phase. A block with fewer than `min_block_cells` (8) deep cells outside S phase takes the pooled φ_b; with fewer than 8 such cells with status "ok" it takes the pooled A_b.
+  - Pass 2: every cell with at least `min_fragments` (1e5) fragments is called with the fixed A_b, φ_b, its h and g. The scale search, the statuses and the rule for bins outside the fit are those of `cell_excess_A()`.
+  - Depth SD: `depth_sd_deep` = 0.15 for the cells with at least `deep_fragments` (pass 1 and their calls), `depth_sd` = 0.25 for the cells below. This is the combination tested in Stage 3 (arm S2 at full depth, arm S3 at 100,000 fragments).
+  - Outputs under the names of `cell_excess_A()` (`scale_ploidy`, `scale_k`, `scale_rpcn`, `scale_posterior`, `A_states`, `A_min_state`, `A_status`, `A_cell`, assay `copy_A`), so `copyCall()` and the QC and plot functions read them unchanged. `A_status` is "ok", "ambiguous", "no_low_state" or "no_estimate"; `A_cell_se`, `A_prior`, `A_prior_sd` are NA. New colData: `block_id`, `block_A`, `block_phi`, `block_h`, `block_pooled`, `block_deep`, `block_fragments`, `f_ambient`, `f_hopping`, `scale_lead` (log-likelihood lead over the next scale; with `scale_lead_depth`, `scale_lead_overlap`), `overlap_misfit`, `qc_low_depth`. `metadata()$block_model`: the constants per block with bootstrap ranges, the likelihood profiles, one row per fitted segment, the settings.
+  - `A` and `phi_b` can be given as numbers (or vectors named by block); pass 1 is then skipped for that term.
+- **`count_crossings()`**: the measured part of A. Per cell, the overlapping pairs of one molecule (ends crossing by 13 to 250 nt), from the fragment files, against the same offsets between 60 pairs of different cells. colData `cross_pairs`, `cross_fragments`, `cross_share`, `cross_rho`; `metadata()$crossings`. `cell_block_model()` runs it when it has not run and the fragment files are on disk.
+- **`dispense_blocks()`**: blocks of wells in dispense order (8 rows or columns per block; blocks under 30 cells merged; `by` for several dispenses on one chip).
+- **`average_profile()`** and **`hop_donor_profile()`**: the depth profile of a sample's average cell, and the shape of the hopped DNA of each well on a chip with several samples (the samples' profiles mixed by the donors of the well's row and column).
+- **`overlap_adjacency_qc()`**: per fitted segment, the copies by overlaps (A, f and g applied), by same-molecule neighbours (scale = the sample median over deep cells with status "ok") and by depth. A segment is flagged when its call is at least 1.5 copies above its depth while the neighbours agree with the depth (within 0.5); a cell when more than 5% of its fitted bins lie in such segments. colData `qc_overlap_adjacency`, `overlap_adjacency_share`, `overlap_agreement`, `adjacency_agreement`, `adjacency_scale`.
+- `count_twins(autosomes_only = )`; `fit_chip_contamination()$params$autosomes_only`.
+- `plot_cn_qc()` on an object of the block model: the overlap lines are converted to copies with the A and the foreign DNA f of the cell (new arguments `A`, `f` of `cn_profile_data()`), and a subtitle line gives the block, A, the ambient amount, the hopped share, f and the lead of the chosen scale.
+- On an object of the block model, `plot_cn_qc()`, `plot_cn_heatmaps()`, `plot_adjacency_scatter()`, `plot_count_scatter()` and `plot_rate_scatter()` take the adjacency constant μ′ from `overlap_adjacency_qc()` (colData `adjacency_scale`), and `adj_mu` of `adjacency_qc()` only where that is missing. Other objects are drawn as before.
+
+## Changed defaults
+- `ploidy_correction(method = NULL)` is `"block"` (was `"excess"`). It needs g: `ploidy_correction(sce)` without `g` and without colData `overlap_g` is an error (the old default g = 1 is not used by the block model). `min_fragments = NULL` means 1e5 for `"block"` and 3e5 for the other methods. New argument `block_args`.
+- `metadata()$ploidy_method` is "excess" for both models (the family: the scale from the excess of the overlap rate); the new `metadata()$ploidy_model` is "block" or "cell". `ploidy_source` and `copy_anchor` keep their values.
+- `count_twins(autosomes_only = TRUE)`: read pairs on chrX and chrY give no twin key, so the hopped share `contam_hop` uses no sex chromosome. `FALSE` gives the counts of 1.17.0.
+- `qc_overall()`: two more checks in the default `warn` set, `low_depth` and `overlap_adjacency` (with the marker `overlap_adjacency_not_assessed`).
+
+## Changed results
+- `qc_overall()` check `S_phase` also reads colData `s_phase` (`sphase_score()`) directly. Before, it was assessed only through `cell_qc_score()`; an object with `s_phase` and without `qc_flags` now gets the warning. With `cell_qc_score(use_s_phase = FALSE)` it is still not assessed.
+- `cell_excess_A()` and `ploidy_correction(method = "excess", "overlap" or "window")` remove what only a block-model fit wrote (its colData, the columns of `overlap_adjacency_qc()`, `metadata()$block_model`), so that the QC checks and the plots do not read a fit that no longer makes the calls.
+
+## Bug fixes
+- `split_half(estimates = "hmm_F")` gave NA for every cell on an object of the default pipeline (since 1.15.0): the halves read `ploidy_source`, which there is the source of the default estimate, not of the HMM run of the half. They now read the source of the HMM run (`hmm_source`).
+
+## Not changed
+- The models of `cell_excess_A()` and `overlap_hmm()`; `sphase_score()`, `process.batch()`, `copyCall()`. `split_half()` still tests `cell_excess_A()`, not the block model.
+- No doubling logic: nothing clusters cells, tests for a doubled genome or prefers even ploidies.
+
+## Real data (chip 139512A; aggregates)
+- **Port check.** On the Stage 3 objects, with the Stage 3 inputs, depth SD 0.15 and a 300,000 gate, `cell_block_model()` gives the Stage 3 constants (A_b, φ_b and ρ_b within 1e-15) and truth scores (N1 2-copy cells 343 of 345 right, N1 4-copy 29 of 39; T1 main clone 390 of 394, doubled clone 58 of 87). `count_crossings()` reproduces the Stage 3 crossing counts (N1: all 587 cells within 1e-11).
+- **`hop_donor_profile()`** gives the Stage 3 donor shares for all 2,432 wells (within 1e-15).
+- **Depth SD for deep cells (why 0.15 stays).** With 0.25 also for the deep cells the number of truth cells with the right main copy level is the same in every group (the four numbers above), φ_b is 0.003 to 0.008 lower (N1 block b6 stays at 0) and A_b moves by less than 0.001. But single bins change: bins called right, 0.15 against 0.25: T1 main clone 96.9% and 95.2%; T1 doubled clone 61.7% and 58.9%; N1 4-copy 64.1% and 62.7%; N1 2-copy 94.3% and 94.9%. Bins called 1.5 or more copies above their depth: 0.14% and 0.91% (N1), 0.41% and 1.39% (T1).
+- **Full run from the fragment files** (N1 and T1, 1,216 wells each; `2026-12-02_n1_t1_full_run_v.1.18.0`):
+  - g 0.9670 (N1) and 0.9701 (T1); hopped share, median 0.024 and 0.020 (scale "foreign"); ambient amount φ_b 0.00 to 0.04 copies in N1 and 0.09 → 0.24 along the dispense order in T1; A_b 0.033 to 0.055 (N1) and 0.018 to 0.039 (T1). No block needed the pooled constants.
+  - Cells with a call: 820 (N1) and 1,025 (T1), of which 233 and 93 have 100,000 to 300,000 fragments (`low_depth`). Against the 1.15.0 run of 2026-11-21 no call is lost.
+  - Truth set v2b (scoring only): main copy level right in 343 of 345 (N1, 2 copies), 29 of 39 (N1, 4 copies), 390 of 394 (T1 main clone) and 58 of 87 (T1 doubled clone), as in Stage 3; the estimate of 1.17.0 had 3, 9, 14 and 31 wrong.
+  - The cells at 100,000 to 300,000 fragments are weak calls: 47% of them in the normal sample N1 read near 2 or 4 copies (ploidy within 1.8–2.2 or 3.6–4.4, cells outside S phase; 15% in T1, where most are "ambiguous").
+  - `qc_overall`: pass / warn / fail 421 / 332 / 463 (N1) and 621 / 386 / 209 (T1). `S_phase` 42 and 121 cells, `low_depth` 233 and 93, `overlap_adjacency` 1 and 11 (T1 column 305 among them).
+  - The X-Y line of `adjacency_qc()` is not valid on this chip (T1: R² 0.03, no flags; N1: R² 0.42 with an intercept of 0.75 instead of g and a μ′ of 770 against 423, 336 cells warned). The plots of 1.18.0 therefore use the adjacency scale of `overlap_adjacency_qc()` on objects of the block model.
+
+## Tests
+- New, synthetic data only: `tests/testthat/test-block-model.R` with the generator `helper-block.R` (cells drawn from the model in dispense blocks with known A, φ_b, h and g: constants and calls recovered; pooled constants for small blocks and cells without a block; fixed A and φ_b; the two depth SDs; the outputs shared with `cell_excess_A()`; `dispense_blocks()`, `average_profile()`, `hop_donor_profile()`; the wiring of `ploidy_correction()`), `test-crossings.R` (fragment files with planted crossings: pair counting against brute force, the reference, the estimate, sex chromosomes left out, a worker that dies), `test-overlap-adjacency-qc.R` (hand-made segment tables at the limits of the rule; a cell with overlaps inflated in a 1-copy region is flagged) and `test-qc-overall-1180.R` (the three new sources of warnings; objects without them unchanged). 1,658 expectations in the four files.
+- Existing tests: the fixtures that mean the estimate of 1.15.0 to 1.17.0 name it (`method = "excess"`); the twin tests that count chrX ask for `autosomes_only = FALSE`.
+- Whole suite: 39 files, 4,503 expectations, 0 failures, 1 skip (a documented limit: an object without column names must keep the cell order of the fit for `overlap_adjacency_qc()`). `R CMD check`: 0 errors, 0 warnings, 4 notes (the four of earlier versions).
+- Review: three independent reviewers (port fidelity against the Stage 3 scripts, edge cases, wiring), each finding checked by a second reader; 29 confirmed findings, all worked in or listed in `TODO.md` (N7 to N9). The port review found no difference that changes a number.
+
 # Songbird 1.17.0 (branch `overlap_hmm`, 2026-11-23)
 
 The short arms of the acrocentric chromosomes are not analysed by default, and chromosome arms can be made the units of the segmentation and of the excess fit on request (`TODO.md` items P2 and P3; the user: "We should not be analysing single arm chromosomes at all and I think we should also run optimiser per arm not per chromosome"; "short arm of chr21 does the same thing"). **Results change** for every object made with `process.batch`: bins of 13p, 14p, 15p, 21p and 22p get no call.
