@@ -46,7 +46,7 @@ test_that("ploidy_correction gives every cell a ploidy, including cells with a N
   expect_error(ploidy_correction(sce, min_reads = 5e4), "method = \"window\"")
   out <- ploidy_correction(sce, min_reads = 5e4, method = "window")
   # 1.19.0: the window method still clusters with the changepoint method on the segmented depth (the default of
-  # identify_subclones is now the consensus method, which needs copy calls)
+  # identify_subclones is the consensus method in 1.19.0 and the leiden method from 1.20.0; both need copy calls)
   expect_identical(args_seen$method, "changepoint")
   expect_identical(args_seen$assay, "segmented")
   expect_identical(args_seen$column_name, "pc_groups")

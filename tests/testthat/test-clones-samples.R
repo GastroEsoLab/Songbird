@@ -515,7 +515,8 @@ test_that("by = NULL with one value of sample and NA: all cells form one sample 
 })
 
 test_that("identify_subclones passes by to consensus_clones through ...", {
-  res <- cs_run(identify_subclones(cs_base, by = "sample"))
+  # 1.20.0: the default is the leiden method; the consensus method is named
+  res <- cs_run(identify_subclones(cs_base, method = "consensus", by = "sample"))
   expect_length(res$warnings, 0)
   # by was given: no message that colData sample was chosen
   expect_identical(res$messages, cs_base_res$messages)
@@ -523,10 +524,10 @@ test_that("identify_subclones passes by to consensus_clones through ...", {
   expect_identical(cs_md(res$value), cs_md(cs_base_r))
   # another column, and FALSE
   b <- cs_base; b$batch <- b$sample; b$sample <- NULL
-  rb <- suppressMessages(identify_subclones(b, by = "batch"))
+  rb <- suppressMessages(identify_subclones(b, method = "consensus", by = "batch"))
   expect_identical(cs_cd(rb), cs_cd(cs_base_r))
   expect_identical(cs_md(rb)$by, "batch")
-  rf <- suppressMessages(identify_subclones(cs_base, by = FALSE))
+  rf <- suppressMessages(identify_subclones(cs_base, method = "consensus", by = FALSE))
   expect_identical(cs_cd(rf), cs_cd(suppressMessages(consensus_clones(cs_base, by = FALSE))))
   expect_named(cs_md(rf)$samples, "all")
 })

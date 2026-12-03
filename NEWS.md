@@ -12,6 +12,79 @@ There was no changelog before 2026-11-11. The entries up to that date were recon
 - `hmm_experimental` was started from 1.1.0 and does **not** contain the 1.2.0 or 1.3.0 changes. Its entry (1.1.0.9000) is the last one below; its HMM code is not carried into `overlap_hmm`.
 - `symmetrical_upstream` (2026-03-26) is a separate experimental branch.
 
+# Songbird 1.20.0 (branch `overlap_hmm`, 2026-12-02)
+
+Clones are called by Leiden clustering of the profiles with pairwise merging (`TODO.md` items D1 to D6; closes C9). The user:
+"the size of normal cells should not affect the detection abnormal clones with CNA"; after the comparison of six designs, "check
+the weaknesses first, then build 1.20.0". **Results change** for `identify_subclones()` with its defaults, and so for
+`cell_cycle_label()`, which reads the clones. No copy number, ploidy, S-phase flag or QC verdict changes.
+
+## Why
+- In 1.19.0, one clustering over a normal and a tumour sample (`consensus_clones(by = FALSE)`) gave tumour clones that changed
+  with the number of normal cells: with all of N1 added to T1 of chip 139512A, 2 of the 6 tumour clones were found (tumour ARI
+  0.71). The valley rule of the divisive splits counts cells of a third population (normal, garbled, another lineage) as cells
+  between two clones, so a small subclone is split off only in a node without such cells (`stage3_report.md` 15.1–15.3).
+- Of six designs compared with pass marks written before the runs (`stage3_report.md` 15.6), only the prototype c1c passed every
+  mark: N1 one clone (0.985 of its called cells); all six agreed structures of T1; the T1 tumour clones the same with 0 to 100% of
+  N1 added (tumour ARI 0.996–1.000) and with the stroma removed; all 8 criteria of the combined object.
+
+## New
+- **`leiden_clones()`** (`R/leidenClones.R`), the default of `identify_subclones()`. A port of the prototype c1c
+  (`2026-12-02_sphase_subclones/scripts/c1c.R`, as run in the comparison with the core of 1.19.0):
+  - Features: continuous copies (segmented / reads per copy) in 5-Mb windows (10 bins) inside chromosome arms, divided by a
+    robust level of the cell (windows capped at 3 × its median), clipped to [0, 3]: the shape of the profile.
+  - Core cells as in 1.19.0 (called, not low depth, `A_status` "ok", `s_phase` FALSE). Option `s_phase_core = "flat"`: the
+    prototype's rule for S-flagged cells (those as flat as the other eligible cells of the sample join the core). Unlike in
+    the prototype, cells that were not scored (`s_phase` NA) stay out of the core. On N1 and T1 it gives the prototype's core.
+  - Principal components (20), a graph of the 15 nearest neighbours with Jaccard weights, Leiden clustering (modularity,
+    resolution 1).
+  - Pairwise merging, closest pair first: two groups stay apart only if, after the less flat consensus profile is compressed
+    towards 1 by the factor (0.4–1.25) that fits it best to the flatter one (in effect the flatter one is stretched to the
+    other's amplitude: ambient DNA and doublets with a normal cell do not make a clone), a whole arm (≥ 3 windows) or a run of
+    ≥ 6 windows (30 Mb) inside one arm differs by ≥ 0.6 copies. **No valley rule.**
+  - A divisive check of every clone with ≥ 20 core cells (Leiden on its own cells), refinement, a final merge, dissolving of
+    clusters with < 10 core cells.
+  - The other called cells go to the nearest clone (compression-aware distance), or to clone 0 when their median residual
+    exceeds max(0.5 copies, 4 × the cell's own window noise × the clone's level).
+  - Several samples as in 1.19.0: per sample, then matched with the merge rule (complete linkage, at most one clone per sample);
+    `by = FALSE` clusters all cells together, and the tumour clones then do not depend on the number of normal cells.
+  - Outputs: colData `subclone`, `subclone_local`, `subclone_core`, `subclone_nearest`, `subclone_mismatch` (now the median
+    absolute residual in copies to the nearest clone) and the new `subclone_compression` (the factor by which the clone's
+    consensus is compressed to fit the cell: for a cell that fits its clone, below 1 = the cell is flatter than its clone);
+    `metadata()$clones$subclone` (method
+    "leiden", parameters, windows, clones, matching, per-sample consensus profiles in copies, arm consensus, step counts and the
+    splits of the divisive check).
+  - Not in the prototype: a cell without a noise estimate gets the lowest clone-0 threshold. From the review of 1.20.0: `k`
+    must be at least 2; a graph without edges (a sample of 2 core cells) no longer stops the call (every cell is its own group,
+    the merge rule decides); at resolution 1 or below, warnings when a sample has `min_size` (at least 3) to `k` + 2 core cells
+    (10 to 17 at the defaults; the graph is nearly complete and Leiden finds one group) and when 2 × `min_size` ≤ `k` + 2 (the
+    divisive check cannot split clones of that size).
+
+## Changed defaults and behaviour
+- `identify_subclones(sce)` runs `leiden_clones()`. `method = "consensus"` gives the 1.19.0 result unchanged (checked on chip
+  139512A); `method = "changepoint"` the 1.18.0 result.
+  - For the leiden method `k` (nearest neighbours) and `res` (resolution, a number) are passed on, with the defaults 15 and 1
+    when not given; the resolution may also be given as `resolution` (its name in `leiden_clones()`), but not both; `assay` and
+    `min_readCount` are ignored with a warning; other arguments of `leiden_clones()` go in `...`.
+  - An unknown method is an error naming "leiden", "consensus" and "changepoint"; `"inv_manhattan"` still runs "changepoint".
+  - The changepoint method also removes a `_compression` column, and `consensus_clones()` removes a `_compression` column left
+    by an earlier `leiden_clones()` run under the same name.
+- `cell_cycle_label()` is unchanged; it reads the leiden clones like the consensus clones (per sample and clone with `by`).
+
+## Known limits
+- No doublet model: in T1 of chip 139512A, 36 cells with the tumour signature (ploidy about 4) sit in the normal clone.
+- A small clone that holds two groups near the minimum size can stay one clone: T1's chr7-gain clone (31 cells) holds cells of
+  both chr18 lineages; it also holds a few very noisy cells, and between its cells chr18 is a small part of the distance. Two
+  changes were tried and rejected: a per-arm split (it split N1 into 3 clones) and a sparser graph for small groups (it did not
+  split the clone).
+- Chaining: two populations that differ by the merge rule can end up in one clone when a third population lies between them
+  (the closest pair is merged first). A complete-linkage merge was tried and rejected (it split N1 into 7 clones and did not
+  prevent the chaining).
+- Clone 0 holds few cells (the threshold grows with the cell's noise).
+- The parameters were set on chip 139512A.
+- Details and the numbers of the chip: `reviews/package.description.v.1.20.0.md`; the weaknesses check and the port check:
+  work folder `2026-12-02_v1200/`.
+
 # Songbird 1.19.0 (branch `overlap_hmm`, 2026-12-02)
 
 Clones are called from the consensus profiles of the cells, and the cell-cycle label takes "S" from the S-phase scorer only

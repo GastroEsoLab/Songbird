@@ -17,7 +17,9 @@ CC_REFINE_ROUNDS <- 10L
 #' Clones by consensus profiles
 #'
 #' Calls clones (subclones) from the shapes of the copy-number profiles. The default of \code{\link{identify_subclones}}
-#' from 1.19.0 on. It replaces the changepoint method, which kept the changepoints seen in 10-90\% of the cells, measured
+#' in 1.19.0 (\code{method = "consensus"}); from 1.20.0 the default is \code{\link{leiden_clones}}, whose tumour clones
+#' do not depend on the number of normal cells clustered with them (one clustering over several samples here can lose
+#' tumour splits; see \strong{Several samples}). It replaced the changepoint method, which kept the changepoints seen in 10-90\% of the cells, measured
 #' Euclidean distances of raw copy differences and cut the cell graph at the modularity-maximising resolution: on chip
 #' 139512A that split the all-normal sample N1 into 11 clusters, split the main clone of T1 and its stroma, grouped
 #' S-phase cells by their phase and lost a 31-cell subclone with a gain of chr1.
@@ -251,6 +253,11 @@ consensus_clones <- function(sbird_sce, by = NULL, column_name = 'subclone', min
   SummarizedExperiment::colData(sbird_sce)[[paste0(column_name, '_core')]] <- out_core
   SummarizedExperiment::colData(sbird_sce)[[paste0(column_name, '_nearest')]] <- as.integer(out_gnear)
   SummarizedExperiment::colData(sbird_sce)[[paste0(column_name, '_mismatch')]] <- out_mm
+  # 1.20.0: a column _compression of an earlier leiden_clones run under this name describes another clustering
+  if(paste0(column_name, '_compression') %in% names(cd)){
+    message('consensus_clones: colData column ', paste0(column_name, '_compression'), ' of an earlier leiden_clones run is removed')
+    SummarizedExperiment::colData(sbird_sce)[[paste0(column_name, '_compression')]] <- NULL
+  }
   gl <- M$global
   gl$cells <- vapply(gl$clone, function(k) sum(out_clone %in% k), 0L)
   gl$core_cells <- vapply(gl$clone, function(k) sum(out_clone %in% k & out_core %in% TRUE), 0L)

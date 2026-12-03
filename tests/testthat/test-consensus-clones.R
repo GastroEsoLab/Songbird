@@ -497,14 +497,13 @@ test_that("fewer than min_size core cells: a warning and clone 0 for every calle
 })
 
 # ---------- 12. identify_subclones ----------
-test_that("identify_subclones calls consensus_clones by default and passes its arguments on", {
-  d <- suppressMessages(identify_subclones(cc_ex$sce))
-  expect_identical(SummarizedExperiment::colData(d), SummarizedExperiment::colData(cc_main))
-  expect_identical(S4Vectors::metadata(d), S4Vectors::metadata(cc_main))
+test_that("identify_subclones(method = 'consensus') calls consensus_clones and passes its arguments on", {
+  # 1.20.0: the default is the leiden method (test-leiden-clones.R); "consensus" runs the method of 1.19.0
   e <- suppressMessages(identify_subclones(cc_ex$sce, method = "consensus"))
   expect_identical(SummarizedExperiment::colData(e), SummarizedExperiment::colData(cc_main))
+  expect_identical(S4Vectors::metadata(e), S4Vectors::metadata(cc_main))
   # min_size, seed, column_name and ... reach consensus_clones
-  m40 <- suppressMessages(identify_subclones(cc_ex$sce, min_size = 40, seed = 3, column_name = "cl", delta = 0.8))
+  m40 <- suppressMessages(identify_subclones(cc_ex$sce, method = "consensus", min_size = 40, seed = 3, column_name = "cl", delta = 0.8))
   ref <- cc_run(cc_ex$sce, min_size = 40, seed = 3, column_name = "cl", delta = 0.8)
   expect_identical(SummarizedExperiment::colData(m40), SummarizedExperiment::colData(ref))
   prm <- cc_md(m40, "cl")$parameters
@@ -515,14 +514,14 @@ test_that("identify_subclones calls consensus_clones by default and passes its a
 })
 
 test_that("identify_subclones warns about the arguments of the changepoint method and stops on an unknown method", {
-  expect_warning(o <- suppressMessages(identify_subclones(cc_ex$sce, k = 30)),
+  expect_warning(o <- suppressMessages(identify_subclones(cc_ex$sce, method = "consensus", k = 30)),
                  "identify_subclones: k not used by the consensus method")
   expect_identical(SummarizedExperiment::colData(o), SummarizedExperiment::colData(cc_main))
-  w <- testthat::capture_warnings(suppressMessages(identify_subclones(cc_ex$sce, assay = "copy", res = 1, min_readCount = 0)))
+  w <- testthat::capture_warnings(suppressMessages(identify_subclones(cc_ex$sce, method = "consensus", assay = "copy", res = 1, min_readCount = 0)))
   expect_length(w, 1)
   expect_match(w, "assay, res, min_readCount not used by the consensus method")
-  for (m in list("Consensus", c("consensus", "changepoint"), 1)) {
-    expect_error(identify_subclones(cc_ex$sce, method = m), "method must be \"consensus\" \\(default\\) or \"changepoint\"",
+  for (m in list("Consensus", "Leiden", c("consensus", "changepoint"), 1)) {
+    expect_error(identify_subclones(cc_ex$sce, method = m), "method must be \"leiden\" \\(default\\), \"consensus\" or \"changepoint\"",
                  info = deparse(m))
   }
 })
@@ -542,7 +541,7 @@ test_that("the changepoint method removes the columns and metadata of an earlier
   x <- sce; for (nm in cc_cols()[-1]) SummarizedExperiment::colData(x)[[nm]] <- 1L
   S4Vectors::metadata(x)$clones <- list(subclone = list(method = "consensus"), other = list(method = "consensus"))
   msgs <- testthat::capture_messages(o <- suppressWarnings(identify_subclones(x, method = "changepoint", k = 5)))
-  expect_true(any(grepl("consensus-clone columns and metadata of \"subclone\" are removed", msgs)))
+  expect_true(any(grepl("clone columns and metadata of an earlier leiden or consensus run in \"subclone\" are removed", msgs)))
   expect_false(any(cc_cols()[-1] %in% names(SummarizedExperiment::colData(o))))
   expect_null(S4Vectors::metadata(o)$clones$subclone)
   expect_identical(S4Vectors::metadata(o)$clones$other, list(method = "consensus"))   # other clone columns stay
@@ -634,7 +633,7 @@ test_that("identify_subclones(method = 'changepoint') runs the method of 1.18.0"
   expect_identical(st_default, run_state(seed = 1234))
   expect_false(identical(st_default, run_state(seed = 1)))
   # arguments of consensus_clones are an error with this method
-  expect_error(identify_subclones(sce, method = "changepoint", k = 5, delta = 0.8), "arguments in ... are only used by the consensus method")
+  expect_error(identify_subclones(sce, method = "changepoint", k = 5, delta = 0.8), "arguments in ... are only used by the leiden and consensus methods")
   # an existing column: the warning of 1.18.0
   expect_warning(suppressMessages(identify_subclones(out, method = "changepoint", k = 5)), "Column subclone already exists")
 })

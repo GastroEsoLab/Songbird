@@ -22,38 +22,49 @@ identify_subclones(
 
 \item{assay}{changepoint method: the assay to use for clustering}
 
-\item{k}{changepoint method: number of nearest neighbors}
+\item{k}{changepoint method: number of nearest neighbors (default 30); leiden method: number of nearest neighbours
+(default 15 when not given; at least 2)}
 
-\item{res}{changepoint method: Leiden resolution, or 'auto' to choose the resolution that maximises modularity}
+\item{res}{changepoint method: Leiden resolution, or 'auto' to choose the resolution that maximises modularity
+(default); leiden method: the Leiden resolution, a number (default 1 when not given; it may also be given as
+\code{resolution}, the name in \code{leiden_clones}, but not both)}
 
-\item{method}{NULL or "consensus" (default), or "changepoint". "inv_manhattan", the old default of this argument
-when it was not used (1.18.0 and earlier ran the changepoint method whatever was given), runs "changepoint" with a
-warning; other values are an error. On an object without rowData \code{overlap_bin_set} (BAM input only) use
-"changepoint". When "changepoint" overwrites a column of an earlier consensus run, that run's companion columns
-(\code{_local}, \code{_core}, \code{_nearest}, \code{_mismatch}) and metadata are removed.}
+\item{method}{NULL or "leiden" (default), "consensus" or "changepoint". "inv_manhattan", the old default of this
+argument when it was not used (1.18.0 and earlier ran the changepoint method whatever was given), runs
+"changepoint" with a warning; other values are an error. On an object without rowData \code{overlap_bin_set} (BAM
+input only) use "changepoint". When "changepoint" overwrites a column of an earlier leiden or consensus run, that
+run's companion columns (\code{_local}, \code{_core}, \code{_nearest}, \code{_mismatch}, \code{_compression}) and
+metadata are removed.}
 
-\item{min_size}{minimum size of a clone; NULL: 10 core cells (consensus) or 5 cells (changepoint)}
+\item{min_size}{minimum size of a clone; NULL: 10 core cells (leiden, consensus) or 5 cells (changepoint)}
 
-\item{seed}{random seed; NULL: 1 (consensus; the random state is restored afterwards) or 1234 (changepoint; calls
-\code{set.seed})}
+\item{seed}{random seed; NULL: 1 (leiden, consensus; the random state is restored afterwards) or 1234 (changepoint;
+calls \code{set.seed})}
 
 \item{min_readCount}{changepoint method: minimum read count for a cell to be considered, default is 1e5}
 
 \item{column_name}{the column name to store the subclone information in, default is 'subclone'}
 
-\item{...}{consensus method: further arguments of \code{\link{consensus_clones}}}
+\item{...}{leiden or consensus method: further arguments of \code{\link{leiden_clones}} or
+\code{\link{consensus_clones}}}
 }
 \value{
-the songbird object with colData \code{column_name}; see \code{\link{consensus_clones}} for the columns and
-  metadata of the consensus method
+the songbird object with colData \code{column_name}; see \code{\link{leiden_clones}} and
+  \code{\link{consensus_clones}} for the columns and metadata of these methods
 }
 \description{
-Calls the clones of a sample. Two methods:
+Calls the clones of a sample. Three methods:
 \itemize{
-  \item \code{"consensus"} (default from 1.19.0): \code{\link{consensus_clones}}, divisive splitting of the cells by
-    the consensus profiles of their copy numbers; a split needs a clonal difference of at least 0.6 copies over at
-    least 15 Mb. \code{min_size} (default 10), \code{seed} (default 1), \code{column_name} and the arguments in
-    \code{...} go to \code{consensus_clones}; \code{assay}, \code{k}, \code{res} and \code{min_readCount} are not used.
+  \item \code{"leiden"} (default from 1.20.0): \code{\link{leiden_clones}}, Leiden clustering of the shapes of the
+    copy-number profiles, then pairwise merging of the groups until every pair differs by at least 0.6 copies over a
+    whole arm or 30 Mb. \code{min_size} (default 10), \code{seed} (default 1), \code{column_name} and the arguments
+    in \code{...} go to \code{leiden_clones}; so do \code{k} (default 15 for this method) and \code{res} (the
+    resolution, default 1 for this method; a number). \code{assay} and \code{min_readCount} are not used.
+  \item \code{"consensus"} (the default of 1.19.0, unchanged): \code{\link{consensus_clones}}, divisive splitting of
+    the cells by the consensus profiles of their copy numbers; a split needs a clonal difference of at least 0.6
+    copies over at least 15 Mb. \code{min_size} (default 10), \code{seed} (default 1), \code{column_name} and the
+    arguments in \code{...} go to \code{consensus_clones}; \code{assay}, \code{k}, \code{res} and
+    \code{min_readCount} are not used.
   \item \code{"changepoint"} (the method up to 1.18.0, unchanged): changepoints of the assay \code{assay} seen in
     10-90\% of the cells, a k-nearest-neighbour graph on their Euclidean distances and Leiden clustering. Clusters
     with fewer than \code{min_size} (default 5) cells are put in cluster 0. Reads the assay \code{assay} (default
@@ -65,5 +76,5 @@ Calls the clones of a sample. Two methods:
 }
 }
 \seealso{
-\code{\link{consensus_clones}}
+\code{\link{leiden_clones}}, \code{\link{consensus_clones}}
 }

@@ -476,7 +476,8 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
   }
 
   # method = "window": for each subclone average the ploidy_estimate
-  # 1.19.0: the changepoint method (the default of identify_subclones is now the consensus method, which needs copy calls)
+  # 1.19.0: the changepoint method (the default of identify_subclones is the consensus method in 1.19.0 and the leiden
+  # method from 1.20.0; both need copy calls)
   sbird_sce <- identify_subclones(sbird_sce, assay = 'segmented', k = k, method = 'changepoint', column_name = 'pc_groups')
   clonal_membership <- SingleCellExperiment::colData(sbird_sce)[['pc_groups']]
   # cells that the clustering left out (no value in 'segmented') have NA membership: no ploidy

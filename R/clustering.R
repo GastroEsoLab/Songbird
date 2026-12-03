@@ -1,11 +1,17 @@
 #' Identify subclones
 #'
-#' Calls the clones of a sample. Two methods:
+#' Calls the clones of a sample. Three methods:
 #' \itemize{
-#'   \item \code{"consensus"} (default from 1.19.0): \code{\link{consensus_clones}}, divisive splitting of the cells by
-#'     the consensus profiles of their copy numbers; a split needs a clonal difference of at least 0.6 copies over at
-#'     least 15 Mb. \code{min_size} (default 10), \code{seed} (default 1), \code{column_name} and the arguments in
-#'     \code{...} go to \code{consensus_clones}; \code{assay}, \code{k}, \code{res} and \code{min_readCount} are not used.
+#'   \item \code{"leiden"} (default from 1.20.0): \code{\link{leiden_clones}}, Leiden clustering of the shapes of the
+#'     copy-number profiles, then pairwise merging of the groups until every pair differs by at least 0.6 copies over a
+#'     whole arm or 30 Mb. \code{min_size} (default 10), \code{seed} (default 1), \code{column_name} and the arguments
+#'     in \code{...} go to \code{leiden_clones}; so do \code{k} (default 15 for this method) and \code{res} (the
+#'     resolution, default 1 for this method; a number). \code{assay} and \code{min_readCount} are not used.
+#'   \item \code{"consensus"} (the default of 1.19.0, unchanged): \code{\link{consensus_clones}}, divisive splitting of
+#'     the cells by the consensus profiles of their copy numbers; a split needs a clonal difference of at least 0.6
+#'     copies over at least 15 Mb. \code{min_size} (default 10), \code{seed} (default 1), \code{column_name} and the
+#'     arguments in \code{...} go to \code{consensus_clones}; \code{assay}, \code{k}, \code{res} and
+#'     \code{min_readCount} are not used.
 #'   \item \code{"changepoint"} (the method up to 1.18.0, unchanged): changepoints of the assay \code{assay} seen in
 #'     10-90\% of the cells, a k-nearest-neighbour graph on their Euclidean distances and Leiden clustering. Clusters
 #'     with fewer than \code{min_size} (default 5) cells are put in cluster 0. Reads the assay \code{assay} (default
@@ -18,34 +24,56 @@
 #'
 #' @param sbird_sce songbird object
 #' @param assay changepoint method: the assay to use for clustering
-#' @param k changepoint method: number of nearest neighbors
+#' @param k changepoint method: number of nearest neighbors (default 30); leiden method: number of nearest neighbours
+#'   (default 15 when not given; at least 2)
 #' @param res changepoint method: Leiden resolution, or 'auto' to choose the resolution that maximises modularity
-#' @param method NULL or "consensus" (default), or "changepoint". "inv_manhattan", the old default of this argument
-#'   when it was not used (1.18.0 and earlier ran the changepoint method whatever was given), runs "changepoint" with a
-#'   warning; other values are an error. On an object without rowData \code{overlap_bin_set} (BAM input only) use
-#'   "changepoint". When "changepoint" overwrites a column of an earlier consensus run, that run's companion columns
-#'   (\code{_local}, \code{_core}, \code{_nearest}, \code{_mismatch}) and metadata are removed.
-#' @param min_size minimum size of a clone; NULL: 10 core cells (consensus) or 5 cells (changepoint)
-#' @param seed random seed; NULL: 1 (consensus; the random state is restored afterwards) or 1234 (changepoint; calls
-#'   \code{set.seed})
+#'   (default); leiden method: the Leiden resolution, a number (default 1 when not given; it may also be given as
+#'   \code{resolution}, the name in \code{leiden_clones}, but not both)
+#' @param method NULL or "leiden" (default), "consensus" or "changepoint". "inv_manhattan", the old default of this
+#'   argument when it was not used (1.18.0 and earlier ran the changepoint method whatever was given), runs
+#'   "changepoint" with a warning; other values are an error. On an object without rowData \code{overlap_bin_set} (BAM
+#'   input only) use "changepoint". When "changepoint" overwrites a column of an earlier leiden or consensus run, that
+#'   run's companion columns (\code{_local}, \code{_core}, \code{_nearest}, \code{_mismatch}, \code{_compression}) and
+#'   metadata are removed.
+#' @param min_size minimum size of a clone; NULL: 10 core cells (leiden, consensus) or 5 cells (changepoint)
+#' @param seed random seed; NULL: 1 (leiden, consensus; the random state is restored afterwards) or 1234 (changepoint;
+#'   calls \code{set.seed})
 #' @param min_readCount changepoint method: minimum read count for a cell to be considered, default is 1e5
 #' @param column_name the column name to store the subclone information in, default is 'subclone'
-#' @param ... consensus method: further arguments of \code{\link{consensus_clones}}
+#' @param ... leiden or consensus method: further arguments of \code{\link{leiden_clones}} or
+#'   \code{\link{consensus_clones}}
 #'
-#' @return the songbird object with colData \code{column_name}; see \code{\link{consensus_clones}} for the columns and
-#'   metadata of the consensus method
-#' @seealso \code{\link{consensus_clones}}
+#' @return the songbird object with colData \code{column_name}; see \code{\link{leiden_clones}} and
+#'   \code{\link{consensus_clones}} for the columns and metadata of these methods
+#' @seealso \code{\link{leiden_clones}}, \code{\link{consensus_clones}}
 #' @export
 identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', method = NULL, min_size = NULL, seed = NULL, min_readCount = 1e5, column_name = 'subclone', ...){
-  if(is.null(method)) method <- 'consensus'
+  if(is.null(method)) method <- 'leiden'
   # the old default value of the unused argument (1.18.0 and earlier ran the changepoint method whatever was given)
   if(identical(method, 'inv_manhattan')){
     warning('identify_subclones: method = "inv_manhattan" is the old default of an argument that was not used; it runs ',
-            'method = "changepoint" (the method of 1.18.0). The default from 1.19.0 is "consensus".')
+            'method = "changepoint" (the method of 1.18.0). The default from 1.20.0 is "leiden".')
     method <- 'changepoint'
   }
-  if(!(is.character(method) && length(method) == 1 && method %in% c('consensus', 'changepoint'))){
-    stop('identify_subclones: method must be "consensus" (default) or "changepoint"')
+  if(!(is.character(method) && length(method) == 1 && method %in% c('leiden', 'consensus', 'changepoint'))){
+    stop('identify_subclones: method must be "leiden" (default), "consensus" or "changepoint"')
+  }
+  if(method == 'leiden'){
+    unused <- c(assay = !missing(assay), min_readCount = !missing(min_readCount))
+    if(any(unused)) warning('identify_subclones: ', paste(names(unused)[unused], collapse = ', '),
+                            ' not used by the leiden method (only by method = "changepoint")')
+    if(!missing(res) && !(is.numeric(res) && length(res) == 1)) stop('identify_subclones: res must be a number for the leiden method')
+    # review F3 (1.20.0): the resolution may also come as leiden_clones' own argument name, resolution, in ...
+    dots <- list(...)
+    if('resolution' %in% names(dots)){
+      if(!missing(res)) stop('identify_subclones: give the resolution once, as res or as resolution')
+      resolution <- dots$resolution; dots$resolution <- NULL
+    } else resolution <- if(missing(res)) 1 else res
+    # by name and with the object as a symbol, so that messages and tracebacks read leiden_clones(sbird_sce, ...), not the
+    # function body and the whole object (second review check, C5)
+    return(do.call('leiden_clones', c(list(quote(sbird_sce), column_name = column_name, min_size = if(is.null(min_size)) 10 else min_size,
+                                           seed = if(is.null(seed)) 1 else seed, k = if(missing(k)) 15 else k,
+                                           resolution = resolution), dots)))
   }
   if(method == 'consensus'){
     unused <- c(assay = !missing(assay), k = !missing(k), res = !missing(res), min_readCount = !missing(min_readCount))
@@ -54,7 +82,7 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
     return(consensus_clones(sbird_sce, column_name = column_name, min_size = if(is.null(min_size)) 10 else min_size,
                             seed = if(is.null(seed)) 1 else seed, ...))
   }
-  if(length(list(...))) stop('identify_subclones: arguments in ... are only used by the consensus method')
+  if(length(list(...))) stop('identify_subclones: arguments in ... are only used by the leiden and consensus methods')
   if(is.null(min_size)) min_size <- 5
   if(is.null(seed)) seed <- 1234
   set.seed(seed)
@@ -106,12 +134,12 @@ identify_subclones <- function(sbird_sce, assay = 'copy', k = 30, res = 'auto', 
   if(column_name %in% colnames(SummarizedExperiment::colData(sbird_sce))){
     warning(paste0('Column ', column_name, ' already exists in the SingleCellExperiment object. Overwriting.'))
   }
-  # 1.19.0: the companion columns and the metadata of an earlier consensus_clones run under this name describe another
-  # clustering; they are removed
-  comp <- intersect(paste0(column_name, c('_local', '_core', '_nearest', '_mismatch')), names(SummarizedExperiment::colData(sbird_sce)))
+  # 1.19.0: the companion columns and the metadata of an earlier consensus_clones (or, from 1.20.0, leiden_clones) run
+  # under this name describe another clustering; they are removed
+  comp <- intersect(paste0(column_name, c('_local', '_core', '_nearest', '_mismatch', '_compression')), names(SummarizedExperiment::colData(sbird_sce)))
   md <- S4Vectors::metadata(sbird_sce)
   if(length(comp) || !is.null(md$clones[[column_name]])){
-    message('identify_subclones: the consensus-clone columns and metadata of "', column_name, '" are removed (', paste(comp, collapse = ', '), ')')
+    message('identify_subclones: the clone columns and metadata of an earlier leiden or consensus run in "', column_name, '" are removed (', paste(comp, collapse = ', '), ')')
     for(cc in comp) SummarizedExperiment::colData(sbird_sce)[[cc]] <- NULL
     if(!is.null(md$clones[[column_name]])){ md$clones[[column_name]] <- NULL; S4Vectors::metadata(sbird_sce) <- md }
   }

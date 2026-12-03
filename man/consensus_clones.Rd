@@ -86,7 +86,9 @@ the songbird object with colData \code{<column_name>} (integer: clone 1, 2, ... 
 }
 \description{
 Calls clones (subclones) from the shapes of the copy-number profiles. The default of \code{\link{identify_subclones}}
-from 1.19.0 on. It replaces the changepoint method, which kept the changepoints seen in 10-90\% of the cells, measured
+in 1.19.0 (\code{method = "consensus"}); from 1.20.0 the default is \code{\link{leiden_clones}}, whose tumour clones
+do not depend on the number of normal cells clustered with them (one clustering over several samples here can lose
+tumour splits; see \strong{Several samples}). It replaced the changepoint method, which kept the changepoints seen in 10-90\% of the cells, measured
 Euclidean distances of raw copy differences and cut the cell graph at the modularity-maximising resolution: on chip
 139512A that split the all-normal sample N1 into 11 clusters, split the main clone of T1 and its stroma, grouped
 S-phase cells by their phase and lost a 31-cell subclone with a gain of chr1.

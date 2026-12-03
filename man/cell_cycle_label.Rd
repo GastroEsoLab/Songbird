@@ -45,10 +45,11 @@ Labels the cell-cycle phase of each cell. Two methods:
     "G2", above ">G2". The G1 ploidy of a group is taken from its cells outside S phase. "between" marks a cell
     whose ploidy lies between G1 and G2 of its clone that the scorer did not call S: a missed S cell, a subclone
     that was not split off, a doublet or a cell called on a wrong scale. Cells of clone 0 (fit no clone; value 0
-    in \code{subclone}, in a clone column of \code{consensus_clones} (\code{column_name}) or in its \code{_local}
-    column) or without a group get no ratio and no label other than "S". When the clones come from
-    \code{consensus_clones} with several samples (\code{by}), the G1 ploidy is taken per sample and clone, so the
-    labels of a sample do not depend on the other samples in the object. Cells that were not scored
+    in \code{subclone}, in a clone column of \code{\link{leiden_clones}} or \code{consensus_clones}
+    (\code{column_name}) or in its \code{_local} column) or without a group get no ratio and no label other than
+    "S". When the clones come from \code{leiden_clones} or \code{consensus_clones} with several samples (\code{by}),
+    the G1 ploidy is taken per sample and clone, so the labels of a sample do not depend on the other samples in the
+    object. Cells that were not scored
     (\code{s_phase} NA: fewer than about 200,000 fragments, wells with another number of cells than one, failed fits)
     get their ratio label only. A cell without a called ploidy gets NA, also when it is flagged as S phase.
   \item \code{"ploidy"} (the label up to 1.18.0, unchanged): the ratio of the ploidy to the G1 ploidy of the group
