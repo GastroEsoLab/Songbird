@@ -20,5 +20,7 @@ a list with \code{fit} (log-likelihood per value) and \code{states} (copy number
   \code{return_cn}, otherwise the summed log-likelihood
 }
 \description{
-Rounds values to the nearest multiple of \code{rpcn} and scores the fit with a normal log-likelihood.
+\strong{Deprecated} in Songbird 1.21.0; use \code{copyCall()} instead. It still works and gives the same result;
+see \link{Songbird-deprecated}. Rounds values to the nearest multiple of \code{rpcn} and scores the fit with a
+normal log-likelihood.
 }

@@ -108,6 +108,8 @@ the songbird object with colData \code{dna_content} (v = K - N F, with F_cell pe
   \code{F} is the group median of F_cell and \code{F_source} is "cell (colData F_cell)").
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+works and gives the same result; see \link{Songbird-deprecated}.
 Whole-cell copy-number call for flat single cells, with a user-selectable prior on the copy-number lattice
 (1.8.0). \strong{Report-only}: it adds columns but never changes \code{hmm_cn}, \code{corr.ploidy},
 \code{copy} or any other existing column. It uses the overlap model with an offset F of the older overlap HMM

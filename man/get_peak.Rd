@@ -13,6 +13,8 @@ get_peak(vals)
 The final peak - either the density peak or the median
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{copyCall()} instead. It still works and gives the same result;
+see \link{Songbird-deprecated}.
 The most frequent value of a cell's segmented depth: the top of a kernel density (Sheather-Jones bandwidth) of the
 positive, non-NA values. It returns their median instead when there is at most one distinct value, when the top
 lies below 0, or when the density fails. Used by the search over modal states (\code{fitMeans} without an

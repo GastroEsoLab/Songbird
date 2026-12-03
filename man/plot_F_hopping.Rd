@@ -46,6 +46,7 @@ the plotted data, invisibly: a data.frame with one row per cell, in input order,
   are included but not drawn.
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0. It still works and gives the same result; see \link{Songbird-deprecated}.
 Writes a PDF that asks, per condition, whether the per-cell offset F of \code{cell_offset_F} is explained by
 index hopping. Legacy: F belongs to the overlap HMM (\code{ploidy_correction(method = "overlap")}); the default
 block model has no per-cell offset and takes index hopping from \code{add_contamination} directly. Each cell is

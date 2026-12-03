@@ -53,6 +53,8 @@ the songbird object with colData \code{split_fragments_1}, \code{split_fragments
   whose F did not converge.
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0. It still works and gives the same result; see
+\link{Songbird-deprecated}.
 Split-half validation of two older ploidy estimates of a cell. The default estimate since 1.18.0, the block
 model (\code{cell_block_model}, \code{ploidy_correction(method = "block")}), is not split here. The usable
 autosomal bins of each chromosome go alternately into two halves. Each half is fitted on its own, as if it

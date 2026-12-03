@@ -58,7 +58,7 @@ test_that("ploidy_correction gives every cell a ploidy, including cells with a N
 
 test_that("ploidy_correction(method = 'overlap') passes the 1.9.0 arguments to overlap_hmm", {
   got <- NULL
-  local_mocked_bindings(overlap_hmm = function(sbird_sce, ...) {
+  local_mocked_bindings(.overlap_hmm = function(sbird_sce, ...) {
     got <<- list(...)
     sbird_sce$ploidy_source <- c("hmm", "pooled_ratio", "above_range")
     sbird_sce$hmm_ploidy <- c(2.1, 3, 11)

@@ -113,6 +113,8 @@ warn_uncalibrated_F <- function(caller){
 
 #' cell_offset_F
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+#' works and gives the same result; see \link{Songbird-deprecated}.
 #' Estimates each cell's offset F (foreign copies per cell: contamination, index hopping) from the overlap counts
 #' of the bins in its modal HMM state (1.9.0). It works the same way in aneuploid cells: only the bins of the
 #' modal state are used. It belongs to the older overlap HMM estimate (\code{overlap_hmm},
@@ -207,6 +209,25 @@ warn_uncalibrated_F <- function(caller){
 #'   \code{F_max}, \code{min_modal_bins}, \code{min_bin_fraction}, \code{se}).
 #' @export
 cell_offset_F <- function(sbird_sce, g = NULL, cells_per_well = 1, expectation = c('panel', 'mask'),
+                          max_identified_state = 9, F_window = c(-0.1, 0.9), F_max = 0.6, min_modal_bins = 50,
+                          min_bin_fraction = 0.1){
+  songbird_deprecated('cell_offset_F', 'ploidy_correction() (default method "block")')
+  # max_identified_state is passed on only when it was given: .cell_offset_F tests missing(max_identified_state)
+  # (colData hmm_max_identified_state is used when it is missing), and a forwarded argument with a default is
+  # never missing
+  if(missing(max_identified_state)){
+    .cell_offset_F(sbird_sce = sbird_sce, g = g, cells_per_well = cells_per_well, expectation = expectation,
+                   F_window = F_window, F_max = F_max, min_modal_bins = min_modal_bins,
+                   min_bin_fraction = min_bin_fraction)
+  }else{
+    .cell_offset_F(sbird_sce = sbird_sce, g = g, cells_per_well = cells_per_well, expectation = expectation,
+                   max_identified_state = max_identified_state, F_window = F_window, F_max = F_max,
+                   min_modal_bins = min_modal_bins, min_bin_fraction = min_bin_fraction)
+  }
+}
+
+# Internal copy of cell_offset_F() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.cell_offset_F <- function(sbird_sce, g = NULL, cells_per_well = 1, expectation = c('panel', 'mask'),
                           max_identified_state = 9, F_window = c(-0.1, 0.9), F_max = 0.6, min_modal_bins = 50,
                           min_bin_fraction = 0.1){
   expectation <- match.arg(expectation)

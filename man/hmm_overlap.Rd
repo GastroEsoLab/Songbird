@@ -49,6 +49,8 @@ a list: \code{viterbi} (state per input bin, NA for skipped bins), \code{viterbi
   \code{transition} (fitted matrix) and \code{ok} (bins used)
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+works and gives the same result; see \link{Songbird-deprecated}.
 Fits the overlap HMM to one cell; \code{overlap_hmm} runs it on every cell of an object. This belongs to the
 older overlap HMM estimate (\code{ploidy_correction(method = "overlap")}), not to the default block model.
 Emission: \code{C_b ~ Poisson(g * max((k + F - 1)/(k + F), eps) * E_b)} for

@@ -79,6 +79,8 @@ a list: \code{F}, \code{lo}, \code{hi} (95\% interval), \code{method}, \code{ide
   \code{cells} (eligible cell IDs).
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+works and gives the same result; see \link{Songbird-deprecated}.
 Estimates one offset F for a group of cells (a group-level diagnostic since 1.9.0) of the overlap model
 \code{C/E = g (k + N F - 1)/(k + N F)}, used by the older overlap HMM estimate (not by the default block
 model): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with

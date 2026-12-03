@@ -79,6 +79,7 @@ fh_colour_scale <- function(v, name){
 
 #' plot_F_hopping
 #'
+#' \strong{Deprecated} in Songbird 1.21.0. It still works and gives the same result; see \link{Songbird-deprecated}.
 #' Writes a PDF that asks, per condition, whether the per-cell offset F of \code{cell_offset_F} is explained by
 #' index hopping. Legacy: F belongs to the overlap HMM (\code{ploidy_correction(method = "overlap")}); the default
 #' block model has no per-cell offset and takes index hopping from \code{add_contamination} directly. Each cell is
@@ -135,6 +136,15 @@ fh_colour_scale <- function(v, name){
 #'   are included but not drawn.
 #' @export
 plot_F_hopping <- function(sbird_sce, file, group = 'experiment', F_col = 'F_cell', f_col = 'contam_line',
+                           k_col = 'F_modal_state', cells_per_well = 'wc_cells_per_well', F_max = 0.6,
+                           colour_by = 'qc_overall'){
+  songbird_deprecated('plot_F_hopping')
+  .plot_F_hopping(sbird_sce = sbird_sce, file = file, group = group, F_col = F_col, f_col = f_col, k_col = k_col,
+                  cells_per_well = cells_per_well, F_max = F_max, colour_by = colour_by)
+}
+
+# Internal copy of plot_F_hopping() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.plot_F_hopping <- function(sbird_sce, file, group = 'experiment', F_col = 'F_cell', f_col = 'contam_line',
                            k_col = 'F_modal_state', cells_per_well = 'wc_cells_per_well', F_max = 0.6,
                            colour_by = 'qc_overall'){
   if(!is.numeric(F_max) || length(F_max) != 1 || !is.finite(F_max)) stop('plot_F_hopping: F_max must be one finite number')

@@ -57,6 +57,8 @@ a data frame with one row per bin: QDNAseq annotations, the uncorrected counts
   \code{dup_same} and \code{dup_opp}. Fewer than 100 fragments in the length window give NA bins.
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{process.batch()} instead. It still works and gives the same
+result; see \link{Songbird-deprecated}.
 Processes one cell: bins its reads (from the bam file, or from the bedpe fragments when no bam is given),
 estimates its ploidy from the bedpe file (\code{estimate.ploidy}) and segments the binned reads
 (\code{ubh_segment}). It is the worker of \code{process.batch}, which calls it for every cell and combines the

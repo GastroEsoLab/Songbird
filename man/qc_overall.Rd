@@ -9,8 +9,7 @@ qc_overall(
   fail = c("contam_local", "contam_noindex", "above_range", "hmm_top_state",
     "missing_chromosome", "F_unreliable", "no_call"),
   warn = c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm",
-    "adjacency", "scale_disagreement", "off_mode", "scale_status", "low_depth",
-    "overlap_adjacency"),
+    "scale_disagreement", "off_mode", "scale_status", "low_depth", "overlap_adjacency"),
   max_scale_diff = 0.75
 )
 }
@@ -73,7 +72,9 @@ Checks, the colData they are read from, and their default class:
   \code{hopping_high} \tab \code{cell_qc_score} \tab \code{hopping_high} is in \code{qc_flags} \tab warn \cr
   \code{karyotype} \tab \code{overlap_qc} \tab \code{qc_karyotype} is TRUE \tab warn \cr
   \code{depth_vs_hmm} \tab \code{overlap_qc} \tab \code{qc_depth_vs_hmm} is TRUE \tab warn \cr
-  \code{adjacency} \tab \code{overlap_qc} (\code{adjacency_qc}) \tab \code{qc_adjacency} is TRUE \tab warn \cr
+  \code{adjacency} \tab \code{overlap_qc} (\code{adjacency_qc}) \tab \code{qc_adjacency} is TRUE (one
+    overlap-adjacency line per run; superseded by \code{overlap_adjacency}) \tab none (from 1.21.0; give it
+    in \code{warn} to use it) \cr
   \code{scale_disagreement} \tab \code{cell_excess_A}, \code{ploidy_correction} \tab the two estimates of the
     ploidy of the cell, \code{scale_ploidy} and \code{hmm_ploidy}, differ by more than \code{max_scale_diff}
     copies \tab warn \cr
@@ -154,6 +155,12 @@ its ploidy in the HMM run (its source in that run, see above, is "hmm" or absent
 difference is written to colData
 \code{scale_agreement} (NA where the check is not assessed).
 A check that is in neither \code{fail} nor \code{warn} is ignored: it is not counted and not reported.
+\code{adjacency} is in neither default set from 1.21.0: \code{overlap_adjacency} checks the same evidence per
+segment of the cell, against the calls of the default estimate; \code{adjacency} remains available, and
+\code{overlap_qc} still writes \code{qc_adjacency}. The warn set of 1.20.1, which gives its verdicts and flags
+exactly, has \code{"adjacency"} after \code{"depth_vs_hmm"}: \code{warn = c("low_library", "S_phase",
+"hopping_high", "karyotype", "depth_vs_hmm", "adjacency", "scale_disagreement", "off_mode", "scale_status",
+"low_depth", "overlap_adjacency")}.
 
 \strong{Inputs.} All are optional; \code{qc_overall} only reads colData, so run it after the functions whose
 results it should use (\code{ploidy_correction}, \code{overlap_qc}, \code{cell_qc_score}, \code{cell_offset_F};

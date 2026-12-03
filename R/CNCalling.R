@@ -64,7 +64,9 @@ sanitize_ploidy <- function(expected_ploidy){
 
 #' est_cn
 #'
-#' Rounds values to the nearest multiple of \code{rpcn} and scores the fit with a normal log-likelihood.
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{copyCall()} instead. It still works and gives the same result;
+#' see \link{Songbird-deprecated}. Rounds values to the nearest multiple of \code{rpcn} and scores the fit with a
+#' normal log-likelihood.
 #'
 #' @param values numeric vector of segmented read counts to fit
 #' @param rpcn reads per copy number (the value of one copy)
@@ -76,6 +78,12 @@ sanitize_ploidy <- function(expected_ploidy){
 #'
 #' @export
 est_cn <- function(values, rpcn, sigma, return_cn = F){
+  songbird_deprecated('est_cn', 'copyCall()')
+  .est_cn(values = values, rpcn = rpcn, sigma = sigma, return_cn = return_cn)
+}
+
+# Internal copy of est_cn() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.est_cn <- function(values, rpcn, sigma, return_cn = F){
   # Do most of the dnorm calc once
   inv_sig2 <- -0.5/(sigma * sigma)
   const <- -log(sigma) - 0.5*log(2*pi)
@@ -103,12 +111,14 @@ est_cn <- function(values, rpcn, sigma, return_cn = F){
 #' @return negative log likelihood (for minimization by an optimizer)
 #' @noRd
 tune_rpcn <- function(values, null, uniploid, sigma){
-  score <- est_cn(values, uniploid, sigma) - est_cn(null, uniploid, sigma)
+  score <- .est_cn(values, uniploid, sigma) - .est_cn(null, uniploid, sigma)
   return(-score)
 }
 
 #' get_peak
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{copyCall()} instead. It still works and gives the same result;
+#' see \link{Songbird-deprecated}.
 #' The most frequent value of a cell's segmented depth: the top of a kernel density (Sheather-Jones bandwidth) of the
 #' positive, non-NA values. It returns their median instead when there is at most one distinct value, when the top
 #' lies below 0, or when the density fails. Used by the search over modal states (\code{fitMeans} without an
@@ -119,6 +129,12 @@ tune_rpcn <- function(values, null, uniploid, sigma){
 #' @return The final peak - either the density peak or the median
 #' @export
 get_peak <- function(vals){
+  songbird_deprecated('get_peak', 'copyCall()')
+  .get_peak(vals = vals)
+}
+
+# Internal copy of get_peak() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.get_peak <- function(vals){
   vals <- vals[!is.na(vals)]
   vals <- vals[vals > 0]
   if (length(unique(vals)) <= 1) {
@@ -142,6 +158,8 @@ get_peak <- function(vals){
 
 #' fitMeans
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{copyCall()} instead. It still works and gives the same result;
+#' see \link{Songbird-deprecated}.
 #' Copy numbers of one cell from its segmented depth by the search over modal states of Songbird 1.4.0 and earlier
 #' (\code{copyCall(anchor = "peak")} or \code{fallback = "peak"}), or from a given copy-number anchor. Without an
 #' anchor, each candidate modal state around \code{expected_ploidy} (2 to 8 without one; half and twice the expected
@@ -163,6 +181,12 @@ get_peak <- function(vals){
 #' @return The final CN state for each bin (all NA when more than half of \code{means} is NA)
 #' @export
 fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
+  songbird_deprecated('fitMeans', 'copyCall()')
+  .fitMeans(means = means, use = use, sigma = sigma, expected_ploidy = expected_ploidy, cn_anchor = cn_anchor)
+}
+
+# Internal copy of fitMeans() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
   # If more than half the bins are na (ie empty) return NAs
   if(sum(is.na(means))>(length(means)/2)){
     return(rep(NA, length(means)))
@@ -192,10 +216,10 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
   nBins <- length(means)
 
   # Identify largest peak and propose CN state
-  peak <- get_peak(means)
+  peak <- .get_peak(means)
   if(peak < 0){
     means <- abs(means)
-    peak <- get_peak(means)
+    peak <- .get_peak(means)
   }
 
   best_states <- NULL
@@ -230,8 +254,8 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
     uniploid <- best_uniploid$par
 
     # Predict CN States
-    res <- est_cn(means, uniploid, sigma, return_cn = T)
-    null_res <- est_cn(null_means, uniploid, sigma, return_cn = T)
+    res <- .est_cn(means, uniploid, sigma, return_cn = T)
+    null_res <- .est_cn(null_means, uniploid, sigma, return_cn = T)
     # Null term for the mid_means bins: the expected value of the sum over a random subset of that size
     score <- sum(res$fit[mid_means]) - mean(null_res$fit) * sum(mid_means)
 
@@ -502,13 +526,13 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
   # the plots do not read it
   sbird_sce <- block_clear(sbird_sce)
   if(method == 'overlap'){
-    sbird_sce <- overlap_hmm(sbird_sce, expectation = expectation, g = g, states = states,
-                             min_fragments = min_fragments, min_fragments_pooled = min_fragments_pooled,
-                             eps = eps, min_bin_fraction = min_bin_fraction, n_cpu = n_cpu,
-                             max_identified_state = max_identified_state,
-                             min_identified_share = min_identified_share, F = F, cells_per_well = cells_per_well,
-                             F_window = F_window, F_max = F_max, F_passes = F_passes,
-                             min_modal_bins = min_modal_bins)
+    sbird_sce <- .overlap_hmm(sbird_sce, expectation = expectation, g = g, states = states,
+                              min_fragments = min_fragments, min_fragments_pooled = min_fragments_pooled,
+                              eps = eps, min_bin_fraction = min_bin_fraction, n_cpu = n_cpu,
+                              max_identified_state = max_identified_state,
+                              min_identified_share = min_identified_share, F = F, cells_per_well = cells_per_well,
+                              F_window = F_window, F_max = F_max, F_passes = F_passes,
+                              min_modal_bins = min_modal_bins)
     src <- sbird_sce$ploidy_source
     sbird_sce$corr.ploidy <- ifelse(src %in% 'hmm', sbird_sce$hmm_ploidy,
                                     ifelse(src %in% 'pooled_ratio', sbird_sce$pooled_ploidy, NA_real_))
@@ -755,7 +779,7 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c('none'
       a <- hmm_cn[, i]
       a[which(a > max_id[i])] <- NA_real_
     }
-    fitMeans(segmented_matrix[,i], use, sigmas[i], corr_ploidy[i], cn_anchor = a)
+    .fitMeans(segmented_matrix[,i], use, sigmas[i], corr_ploidy[i], cn_anchor = a)
   }, mc.cores = n_cpu)
   cn_matrix <- do.call(cbind, cn_matrix)
   # short arms of the acrocentric chromosomes (annotate_arms): no call under any anchor (1.17.0)

@@ -21,9 +21,10 @@ qo_cd <- function(n) {
 
 QO_FAIL <- c("contam_local", "contam_noindex", "above_range", "hmm_top_state", "missing_chromosome", "F_unreliable",
              "no_call")
-# 1.18.0: two more warn checks in the defaults, low_depth and overlap_adjacency
-QO_WARN <- c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm", "adjacency", "scale_disagreement",
-             "off_mode", "scale_status", "low_depth", "overlap_adjacency")
+# 1.18.0: two more warn checks in the defaults, low_depth and overlap_adjacency; 1.21.0: adjacency out of the defaults
+QO_WARN_120 <- c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm", "adjacency", "scale_disagreement",
+                 "off_mode", "scale_status", "low_depth", "overlap_adjacency")
+QO_WARN <- setdiff(QO_WARN_120, "adjacency")
 QO_OVERLAP <- c("qc_top_state", "qc_karyotype", "qc_missing_chromosome", "qc_depth_vs_hmm", "qc_shallow",
                 "qc_above_range", "qc_adjacency")
 
@@ -187,13 +188,17 @@ test_that("each check is read from its source and gets its default class", {
   cd$qc_depth_vs_hmm[14] <- TRUE
   cd$qc_adjacency[15] <- TRUE
   cd$F_status[16] <- "no_estimate"                      # not assessed, not counted
-  out <- qc_overall(qo_sce(cd))
+  out <- qc_overall(qo_sce(cd), warn = QO_WARN_120)      # 1.21.0: adjacency given explicitly
   expect_equal(out$qc_overall, c("pass", rep("fail", 7), rep("warn", 7), "pass"))
   expect_equal(out$qc_overall_flags,
                c("", "contam_local", "contam_noindex", "above_range", "above_range", "hmm_top_state",
                  "missing_chromosome", "F_unreliable", "low_library", "low_library", "S_phase", "hopping_high",
                  "karyotype", "depth_vs_hmm", "adjacency", "F_not_assessed"))
   expect_equal(out$qc_overall_score, c(0L, rep(1L, 14), 0L))
+  # with the default sets of 1.21.0 the adjacency cell passes; nothing else changes
+  def <- qc_overall(qo_sce(cd))
+  expect_equal(def$qc_overall, replace(out$qc_overall, 15, "pass"))
+  expect_equal(def$qc_overall_flags, replace(out$qc_overall_flags, 15, ""))
 })
 
 test_that("low_library and qc_shallow give one flag, as do qc_above_range and ploidy_source", {
@@ -222,7 +227,7 @@ test_that("a fail check beats any number of warn checks; warn beats pass; nothin
   cd$qc_flags[3] <- "contam_local"; cd$F_status[3] <- "unreliable"
   cd$qc_flags[4] <- "contam_noindex;S_not_assessed"; cd$F_status[4] <- NA
   cd[6, c("qc_flags", "qc_class", QO_OVERLAP, "ploidy_source", "F_status")] <- NA
-  out <- qc_overall(qo_sce(cd))
+  out <- qc_overall(qo_sce(cd), warn = QO_WARN_120)      # 1.21.0: adjacency given explicitly
   expect_equal(out$qc_overall, c("fail", "warn", "fail", "fail", "pass", NA))
   expect_equal(out$qc_overall_score, c(4L, 3L, 2L, 1L, 0L, 0L))
   # fired checks in the order of c(fail, warn), then the markers
@@ -259,13 +264,17 @@ test_that("missing sources give not-assessed markers that are listed last and no
   cd <- qo_cd(2); cd$qc_flags[2] <- NA
   expect_equal(qc_overall(qo_sce(cd))$qc_overall_flags, c("", "cell_qc_not_assessed"))
 
-  # no adjacency assays (column absent), or the adjacency line does not hold (NA)
+  # no adjacency assays (column absent), or the adjacency line does not hold (NA); adjacency given explicitly
   cd <- qo_cd(2); cd$qc_adjacency <- NULL
-  expect_equal(qc_overall(qo_sce(cd))$qc_overall_flags, rep("adjacency_not_assessed", 2))
+  expect_equal(qc_overall(qo_sce(cd), warn = QO_WARN_120)$qc_overall_flags, rep("adjacency_not_assessed", 2))
   cd <- qo_cd(2); cd$qc_adjacency <- c(NA, TRUE)
-  out <- qc_overall(qo_sce(cd))
+  out <- qc_overall(qo_sce(cd), warn = QO_WARN_120)
   expect_equal(out$qc_overall_flags, c("adjacency_not_assessed", "adjacency"))
   expect_equal(out$qc_overall, c("pass", "warn"))
+  # 1.21.0: with the default sets the adjacency check is neither assessed nor marked
+  def <- qc_overall(qo_sce(cd))
+  expect_equal(def$qc_overall_flags, c("", ""))
+  expect_equal(def$qc_overall, c("pass", "pass"))
 
   # single overlap_qc checks missing
   cd <- qo_cd(1); cd$qc_top_state <- NA; cd$qc_karyotype <- NULL; cd$qc_missing_chromosome <- NA
@@ -441,12 +450,12 @@ test_that("qc_overall reads the columns that overlap_qc writes", {
   SummarizedExperiment::assay(sce, "segmented") <- S
   sce <- overlap_qc(sce)
   out <- qc_overall(sce)
-  # no adjacency assays here, so the adjacency check is marked
+  # no adjacency assays here; the adjacency check is not in the default sets (1.21.0), so it is not marked
   expect_equal(out$qc_overall, c(rep("pass", 5), "fail"))
   expect_equal(out$qc_overall_flags,
-               c(rep("cell_qc_not_assessed;adjacency_not_assessed;F_not_assessed", 5),
+               c(rep("cell_qc_not_assessed;F_not_assessed", 5),
                  paste0("missing_chromosome;karyotype;depth_vs_hmm;",
-                        "cell_qc_not_assessed;adjacency_not_assessed;F_not_assessed")))
+                        "cell_qc_not_assessed;F_not_assessed")))
   expect_equal(out$qc_overall_score, c(rep(0L, 5), 3L))
   expect_identical(out$qc_pass, sce$qc_pass)
 })
@@ -643,8 +652,8 @@ test_that("qc_overall reads the columns of the default pipeline and of overlap_q
   SummarizedExperiment::rowData(sce)$overlap_use <- TRUE
   out <- qc_overall(overlap_qc(sce))
   expect_equal(out$qc_overall, c(rep("pass", 4), "fail"))
-  expect_equal(out$qc_overall_flags, c(rep("cell_qc_not_assessed;adjacency_not_assessed", 4),
-                                       "no_call;low_library;cell_qc_not_assessed;adjacency_not_assessed"))
+  expect_equal(out$qc_overall_flags, c(rep("cell_qc_not_assessed", 4),
+                                       "no_call;low_library;cell_qc_not_assessed"))
   expect_identical(out$corr.ploidy, sce$corr.ploidy)
   expect_identical(SummarizedExperiment::assay(out, "copy"), SummarizedExperiment::assay(sce, "copy"))
   # a status other than "ok" warns for a cell with a call

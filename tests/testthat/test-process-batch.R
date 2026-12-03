@@ -1,7 +1,7 @@
 # process.batch(): argument passing and bam/bedpe pairing (process.cell and create_sce are mocked)
 
 mock_cell_and_sce <- function(env = parent.frame()) {
-  local_mocked_bindings(process.cell = function(...) list(...), create_sce = function(res) res,
+  local_mocked_bindings(.process.cell = function(...) list(...), create_sce = function(res) res,
                         add_overlap_expectations = function(res, ...) res,
                         summarise_overlap = function(sbird_sce, ...) sbird_sce,
                         mask_overlap_hotspots = function(sbird_sce, ...) sbird_sce, .env = env)
@@ -35,7 +35,7 @@ test_that("max_length reaches process.cell (TODO 0.4, review I1)", {
 
 test_that("process.batch records its settings in metadata()$songbird and joins well metadata (TODO Q.D3)", {
   # create_sce builds a small SingleCellExperiment named after the bedpe files, so the provenance can be attached
-  local_mocked_bindings(process.cell = function(...) list(...),
+  local_mocked_bindings(.process.cell = function(...) list(...),
                         create_sce = function(res) {
                           ids <- sub("\\.bam\\.bedpe\\.gz$", "", basename(vapply(res, function(x) x$bedpe, "")))
                           SingleCellExperiment::SingleCellExperiment(
@@ -74,12 +74,12 @@ test_that("process.batch records its settings in metadata()$songbird and joins w
   expect_identical(sce$well_row, c(1L, NA, 2L))
   expect_equal(sce$well_total_reads, c(2e6, NA, 4e5))
   # an unusable well_metadata stops before any cell is processed
-  local_mocked_bindings(process.cell = function(...) stop("should not run"))
+  local_mocked_bindings(.process.cell = function(...) stop("should not run"))
   expect_error(process.batch(bedpes = b, n_cpu = 1, well_metadata = data.frame(id = 1)), "cell_id")
 })
 
 test_that("the provenance lists the run's cells, so runs combined with cbind() can be told apart (review F5)", {
-  local_mocked_bindings(process.cell = function(...) list(...),
+  local_mocked_bindings(.process.cell = function(...) list(...),
                         create_sce = function(res) {
                           ids <- sub("\\.bam\\.bedpe\\.gz$", "", basename(vapply(res, function(x) x$bedpe, "")))
                           SingleCellExperiment::SingleCellExperiment(
@@ -116,7 +116,7 @@ test_that("bams and bedpes must pair up by name (TODO 0.8, review M8)", {
 
 test_that("the hotspot mask runs only for hg38 500-kb overlap runs with mask_hotspots = TRUE (1.16.0)", {
   calls <- 0L
-  local_mocked_bindings(process.cell = function(...) list(...),
+  local_mocked_bindings(.process.cell = function(...) list(...),
                         create_sce = function(res) SingleCellExperiment::SingleCellExperiment(assays = list(counts = matrix(1, 2, length(res)))),
                         add_overlap_expectations = function(res, ...) res,
                         summarise_overlap = function(sbird_sce, ...) sbird_sce,
@@ -139,7 +139,7 @@ test_that("the hotspot mask runs only for hg38 500-kb overlap runs with mask_hot
 })
 
 test_that("segment_by_arm and exclude_acro_p reach process.cell and annotate the arms (1.17.0)", {
-  local_mocked_bindings(process.cell = function(...) list(...),
+  local_mocked_bindings(.process.cell = function(...) list(...),
                         create_sce = function(res) {
                           sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = matrix(1, 2, length(res))))
                           SummarizedExperiment::rowData(sce)$chr <- c("21", "21")

@@ -49,6 +49,8 @@ boundaries}
 the songbird object with the columns above in colData
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+works and gives the same result; see \link{Songbird-deprecated}.
 Whole-cell overlap summary over the autosomal HMM bins (\code{overlap_bin_set}), with near-empty bins left out
 as in \code{overlap_hmm} (fewer than \code{min_bin_fraction} x the cell's median fragments per bin):
 \itemize{

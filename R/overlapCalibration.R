@@ -624,7 +624,7 @@ calib_check_expectation <- function(sbird_sce, g, g_exp){
   if(!all(paste0('overlap_E_', c(g_exp, other)) %in% SummarizedExperiment::assayNames(sbird_sce))) return(invisible())
   stored <- as.numeric(SummarizedExperiment::colData(sbird_sce)$wc_r)
   same <- function(e){
-    x <- cell_overlap_summary(sbird_sce, g = g, expectation = e)$wc_r
+    x <- .cell_overlap_summary(sbird_sce, g = g, expectation = e)$wc_r
     ok <- is.finite(x) & is.finite(stored)
     any(ok) && all(abs(x[ok] / stored[ok] - 1) < 1e-9)
   }
@@ -637,6 +637,8 @@ calib_check_expectation <- function(sbird_sce, g, g_exp){
 
 #' fit_offset_F
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+#' works and gives the same result; see \link{Songbird-deprecated}.
 #' Estimates one offset F for a group of cells (a group-level diagnostic since 1.9.0) of the overlap model
 #' \code{C/E = g (k + N F - 1)/(k + N F)}, used by the older overlap HMM estimate (not by the default block
 #' model): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with
@@ -719,6 +721,19 @@ fit_offset_F <- function(sbird_sce, g, method = c('mixture', 'pairs'), cells = N
                          states = c(2, 4, 8), F_grid = seq(-0.4, 1.6, by = 0.01), g_range = 0.05,
                          g_step = 0.005, labels = c('adjacency', 'mixture'), n_pairs = NULL, spacing_tol = 0.1,
                          min_g2 = 10L, B = 1000L, seed = 1L){
+  songbird_deprecated('fit_offset_F', 'ploidy_correction() (default method "block")')
+  .fit_offset_F(sbird_sce = sbird_sce, g = g, method = method, cells = cells, cells_per_well = cells_per_well,
+                min_fragments = min_fragments, flat_min = flat_min, s_phase_col = s_phase_col,
+                exclude_col = exclude_col, states = states, F_grid = F_grid, g_range = g_range, g_step = g_step,
+                labels = labels, n_pairs = n_pairs, spacing_tol = spacing_tol, min_g2 = min_g2, B = B, seed = seed)
+}
+
+# Internal copy of fit_offset_F() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.fit_offset_F <- function(sbird_sce, g, method = c('mixture', 'pairs'), cells = NULL, cells_per_well = 1,
+                         min_fragments = 3e5, flat_min = 0.9, s_phase_col = 's_phase', exclude_col = NULL,
+                         states = c(2, 4, 8), F_grid = seq(-0.4, 1.6, by = 0.01), g_range = 0.05,
+                         g_step = 0.005, labels = c('adjacency', 'mixture'), n_pairs = NULL, spacing_tol = 0.1,
+                         min_g2 = 10L, B = 1000L, seed = 1L){
   method <- match.arg(method)
   labels <- match.arg(labels)
   g_ci <- NULL
@@ -739,7 +754,7 @@ fit_offset_F <- function(sbird_sce, g, method = c('mixture', 'pairs'), cells = N
   calib_check_seed(seed)
   cd <- SummarizedExperiment::colData(sbird_sce)
   if(!all(c('wc_r', 'wc_C', 'flat_share', 'km_label') %in% names(cd))){
-    sbird_sce <- cell_overlap_summary(sbird_sce, g = g, expectation = if(is.null(g_exp)) 'panel' else g_exp)
+    sbird_sce <- .cell_overlap_summary(sbird_sce, g = g, expectation = if(is.null(g_exp)) 'panel' else g_exp)
     cd <- SummarizedExperiment::colData(sbird_sce)
   }else if(!is.null(g_exp)){
     calib_check_expectation(sbird_sce, g, g_exp)

@@ -159,6 +159,8 @@ resolve_ploidy_F <- function(F, groups){
 
 #' ploidy_call
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+#' works and gives the same result; see \link{Songbird-deprecated}.
 #' Whole-cell copy-number call for flat single cells, with a user-selectable prior on the copy-number lattice
 #' (1.8.0). \strong{Report-only}: it adds columns but never changes \code{hmm_cn}, \code{corr.ploidy},
 #' \code{copy} or any other existing column. It uses the overlap model with an offset F of the older overlap HMM
@@ -290,6 +292,34 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
                         above_v = 9, below_v = 1.5, max_F = 1, s_col = 's_phase', qc_col = 'qc_class',
                         sample_gate = TRUE, gate_min_cells = 10L, gate_max_between = 0.2, gate_bw = 0.15,
                         gate_tol = 0.4){
+  songbird_deprecated('ploidy_call', 'ploidy_correction() (default method "block")')
+  # .ploidy_call() tests missing(cells_per_well) (F = "cell": colData F_cells_per_well is then the default), and
+  # missing() does not see through an argument forwarded from a formal with a default, so cells_per_well is
+  # forwarded only when it was given
+  if(missing(cells_per_well)){
+    .ploidy_call(sbird_sce = sbird_sce, ploidy_prior = ploidy_prior, g = g, F = F, sigma = sigma, group = group,
+                 states = states, prior_weight = prior_weight, sigma_floor = sigma_floor, post_min = post_min,
+                 max_z = max_z, min_fragments = min_fragments, flat_min = flat_min, above_rg = above_rg,
+                 above_v = above_v, below_v = below_v, max_F = max_F, s_col = s_col, qc_col = qc_col,
+                 sample_gate = sample_gate, gate_min_cells = gate_min_cells, gate_max_between = gate_max_between,
+                 gate_bw = gate_bw, gate_tol = gate_tol)
+  }else{
+    .ploidy_call(sbird_sce = sbird_sce, ploidy_prior = ploidy_prior, g = g, F = F, sigma = sigma,
+                 cells_per_well = cells_per_well, group = group, states = states, prior_weight = prior_weight,
+                 sigma_floor = sigma_floor, post_min = post_min, max_z = max_z, min_fragments = min_fragments,
+                 flat_min = flat_min, above_rg = above_rg, above_v = above_v, below_v = below_v, max_F = max_F,
+                 s_col = s_col, qc_col = qc_col, sample_gate = sample_gate, gate_min_cells = gate_min_cells,
+                 gate_max_between = gate_max_between, gate_bw = gate_bw, gate_tol = gate_tol)
+  }
+}
+
+# Internal copy of ploidy_call() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = NULL, F = NULL, sigma = NULL,
+                        cells_per_well = 1, group = NULL, states = 1:10, prior_weight = 10, sigma_floor = 0.03,
+                        post_min = 0.9, max_z = 3, min_fragments = 3e5, flat_min = 0.9, above_rg = 0.99,
+                        above_v = 9, below_v = 1.5, max_F = 1, s_col = 's_phase', qc_col = 'qc_class',
+                        sample_gate = TRUE, gate_min_cells = 10L, gate_max_between = 0.2, gate_bw = 0.15,
+                        gate_tol = 0.4){
   ploidy_prior <- match.arg(ploidy_prior)
   n <- ncol(sbird_sce)
   cd <- SummarizedExperiment::colData(sbird_sce)
@@ -384,7 +414,7 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
 
   # whole-cell values: from cell_overlap_summary() when missing (only columns not yet in colData are added)
   if(!all(c('wc_r', 'wc_C', 'flat_share') %in% names(cd))){
-    tmp <- cell_overlap_summary(sbird_sce, g = g_cell, F = ifelse(is.finite(F_cell), F_cell, 0),
+    tmp <- .cell_overlap_summary(sbird_sce, g = g_cell, F = ifelse(is.finite(F_cell), F_cell, 0),
                                 cells_per_well = N, group = group)
     for(nm in setdiff(names(SummarizedExperiment::colData(tmp)), names(cd))){
       sbird_sce[[nm]] <- tmp[[nm]]
@@ -514,7 +544,7 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
     Cg <- stats::median(Cn[reached & grp == b$group & is.finite(Cn)])
     if(!is.finite(Cg)) Cg <- 5e4
     if(!is.finite(b$g) || b$g <= 0 || !is.finite(b$F) || b$F_fallback) return(NULL)
-    rt <- ploidy_reachability(b$g, b$F, c(b$sig_G1, b$sig_G2), ploidy_prior = ploidy_prior,
+    rt <- .ploidy_reachability(b$g, b$F, c(b$sig_G1, b$sig_G2), ploidy_prior = ploidy_prior,
                               prior_weight = prior_weight, sigma_floor = sigma_floor, C = Cg, post_min = post_min,
                               states = states, max_z = max_z, below_v = below_v, above_v = above_v,
                               above_rg = above_rg)
@@ -550,6 +580,8 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
 
 #' ploidy_reachability
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+#' works and gives the same result; see \link{Songbird-deprecated}.
 #' Confident DNA-content bands of the whole-cell call of \code{ploidy_call}: for each v on \code{v_grid}, a single
 #' cell with K = v + F overlap copies (r = g (K - 1)/K, exactly on the model) and \code{C} overlapping pairs gets
 #' the posterior of \code{ploidy_call}; v is in the band of state k when k is the argmax with posterior >=
@@ -583,6 +615,17 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
 #'   Attribute \code{"max_posterior"}: a data.frame with the highest posterior each state reaches on the grid.
 #' @export
 ploidy_reachability <- function(g, F = 0, sigma = c(0.03, 0.03), ploidy_prior = c('248', 'even', 'none'),
+                                prior_weight = 10, sigma_floor = 0.03, C = 5e4, post_min = 0.9, states = 1:10,
+                                v_grid = seq(1, 11, by = 0.01), max_z = 3, below_v = 1.5, above_v = 9,
+                                above_rg = 0.99){
+  songbird_deprecated('ploidy_reachability', 'ploidy_correction() (default method "block")')
+  .ploidy_reachability(g = g, F = F, sigma = sigma, ploidy_prior = ploidy_prior, prior_weight = prior_weight,
+                       sigma_floor = sigma_floor, C = C, post_min = post_min, states = states, v_grid = v_grid,
+                       max_z = max_z, below_v = below_v, above_v = above_v, above_rg = above_rg)
+}
+
+# Internal copy of ploidy_reachability() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.ploidy_reachability <- function(g, F = 0, sigma = c(0.03, 0.03), ploidy_prior = c('248', 'even', 'none'),
                                 prior_weight = 10, sigma_floor = 0.03, C = 5e4, post_min = 0.9, states = 1:10,
                                 v_grid = seq(1, 11, by = 0.01), max_z = 3, below_v = 1.5, above_v = 9,
                                 above_rg = 0.99){

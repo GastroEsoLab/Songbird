@@ -367,8 +367,8 @@ test_that("a cell whose hmm_overlap fails does not affect the other cells, whate
   # c1 shares its core with c3 and c5, which used to fail with it; with 1 core the error used to stop the call
   target <- sum(SummarizedExperiment::assay(s, "overlap_C")[, 1])
   expect_equal(sum(colSums(SummarizedExperiment::assay(s, "overlap_C")) == target), 1L)
-  real <- hmm_overlap
-  testthat::local_mocked_bindings(hmm_overlap = function(C, ...) {
+  real <- .hmm_overlap
+  testthat::local_mocked_bindings(.hmm_overlap = function(C, ...) {
     if (sum(C) == target) stop("synthetic failure") else real(C, ...)
   }, .package = "Songbird")
   for (nc in 1:2) {

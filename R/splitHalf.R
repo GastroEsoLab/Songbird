@@ -17,6 +17,8 @@ split_half_rows <- function(sbird_sce, block = 1L){
 
 #' split_half
 #'
+#' \strong{Deprecated} in Songbird 1.21.0. It still works and gives the same result; see
+#' \link{Songbird-deprecated}.
 #' Split-half validation of two older ploidy estimates of a cell. The default estimate since 1.18.0, the block
 #' model (\code{cell_block_model}, \code{ploidy_correction(method = "block")}), is not split here. The usable
 #' autosomal bins of each chromosome go alternately into two halves. Each half is fitted on its own, as if it
@@ -96,6 +98,14 @@ split_half_rows <- function(sbird_sce, block = 1L){
 #' @export
 split_half <- function(sbird_sce, g = NULL, estimates = c('excess_A', 'hmm_F'), cells_per_well = 1, block = 1L,
                        max_diff = 0.5, n_cpu = 1L, excess_args = list(), hmm_args = list()){
+  songbird_deprecated('split_half')
+  .split_half(sbird_sce = sbird_sce, g = g, estimates = estimates, cells_per_well = cells_per_well, block = block,
+              max_diff = max_diff, n_cpu = n_cpu, excess_args = excess_args, hmm_args = hmm_args)
+}
+
+# Internal copy of split_half() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.split_half <- function(sbird_sce, g = NULL, estimates = c('excess_A', 'hmm_F'), cells_per_well = 1, block = 1L,
+                        max_diff = 0.5, n_cpu = 1L, excess_args = list(), hmm_args = list()){
   estimates <- match.arg(estimates, several.ok = TRUE)
   if(!is.numeric(block) || length(block) != 1 || !is.finite(block) || block < 1 || block != round(block)){
     stop('split_half: block must be one whole number >= 1')
@@ -155,11 +165,11 @@ split_half <- function(sbird_sce, g = NULL, estimates = c('excess_A', 'hmm_F'), 
       out$scale <- as.numeric(E$scale_ploidy); out$A <- as.numeric(E$A_cell); out$A_status <- as.character(E$A_status)
     }
     if('hmm_F' %in% estimates){
-      f <- formals(overlap_hmm)
+      f <- formals(.overlap_hmm)
       a <- utils::modifyList(list(min_fragments = eval(f$min_fragments) / 2,
                                   min_fragments_pooled = eval(f$min_fragments_pooled) / 2,
                                   min_modal_bins = ceiling(eval(f$min_modal_bins) / 2), n_cpu = n_cpu), hmm_args)
-      H <- suppressMessages(do.call(overlap_hmm, c(list(S, g = g, F = 'cell', cells_per_well = cells_per_well), a)))
+      H <- suppressMessages(do.call(.overlap_hmm, c(list(S, g = g, F = 'cell', cells_per_well = cells_per_well), a)))
       hc <- SummarizedExperiment::colData(H)
       p <- as.numeric(hc$hmm_ploidy)
       Fh <- if('F_cell' %in% names(hc)) as.numeric(hc$F_cell) else rep(NA_real_, n)

@@ -10,6 +10,8 @@
 
 #' hmm_overlap
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+#' works and gives the same result; see \link{Songbird-deprecated}.
 #' Fits the overlap HMM to one cell; \code{overlap_hmm} runs it on every cell of an object. This belongs to the
 #' older overlap HMM estimate (\code{ploidy_correction(method = "overlap")}), not to the default block model.
 #' Emission: \code{C_b ~ Poisson(g * max((k + F - 1)/(k + F), eps) * E_b)} for
@@ -41,6 +43,14 @@
 #' @export
 hmm_overlap <- function(C, E, chr, states = 1:12, g = 1, F = 0, p_stay = 0.999, eps = 0.01, max_iter = 20L,
                         prior_strength = 100){
+  songbird_deprecated('hmm_overlap', 'ploidy_correction() (default method "block")')
+  .hmm_overlap(C = C, E = E, chr = chr, states = states, g = g, F = F, p_stay = p_stay, eps = eps,
+               max_iter = max_iter, prior_strength = prior_strength)
+}
+
+# Internal copy of hmm_overlap() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.hmm_overlap <- function(C, E, chr, states = 1:12, g = 1, F = 0, p_stay = 0.999, eps = 0.01, max_iter = 20L,
+                         prior_strength = 100){
   if(!is.numeric(g) || length(g) != 1 || !is.finite(g) || g <= 0){
     stop('hmm_overlap: g must be one finite number > 0')
   }
@@ -191,6 +201,8 @@ few_ids <- function(ids, n = 10){
 
 #' overlap_hmm
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+#' works and gives the same result; see \link{Songbird-deprecated}.
 #' Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},
 #' using the autosomal bins of \code{overlap_bin_set}, and sets each cell's overlap-based ploidy. This is the
 #' older estimate of \code{ploidy_correction(method = "overlap")} (the default of 1.5.0 to 1.14.0). The default
@@ -351,6 +363,19 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
                         min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL,
                         max_identified_state = 9, min_identified_share = 0.5, F = 0, cells_per_well = 1,
                         F_window = c(-0.1, 0.9), F_max = 0.6, F_passes = 3, min_modal_bins = 50){
+  songbird_deprecated('overlap_hmm', 'ploidy_correction() (default method "block")')
+  .overlap_hmm(sbird_sce = sbird_sce, expectation = expectation, g = g, states = states,
+               min_fragments = min_fragments, min_fragments_pooled = min_fragments_pooled, eps = eps,
+               min_bin_fraction = min_bin_fraction, n_cpu = n_cpu, max_identified_state = max_identified_state,
+               min_identified_share = min_identified_share, F = F, cells_per_well = cells_per_well,
+               F_window = F_window, F_max = F_max, F_passes = F_passes, min_modal_bins = min_modal_bins)
+}
+
+# Internal copy of overlap_hmm() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, states = 1:12, min_fragments = 3e5,
+                         min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL,
+                         max_identified_state = 9, min_identified_share = 0.5, F = 0, cells_per_well = 1,
+                         F_window = c(-0.1, 0.9), F_max = 0.6, F_passes = 3, min_modal_bins = 50){
   expectation <- match.arg(expectation)
   if(is.null(n_cpu)){
     n_cpu <- max(1, parallel::detectCores() - 1)
@@ -398,7 +423,7 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
     fits <- parallel::mclapply(cells, function(i){
       e <- E[, i]
       e[!keep_bins[, i]] <- NA_real_                                  # near-empty bins: left to read depth
-      tryCatch(hmm_overlap(C[, i], e, chr[idx], states = states, g = g_cell[i], F = F_well[i], eps = eps),
+      tryCatch(.hmm_overlap(C[, i], e, chr[idx], states = states, g = g_cell[i], F = F_well[i], eps = eps),
                error = function(err) err)
     }, mc.cores = n_cpu)
     # a caught error is a condition, which is also a list; a try-error (a core that died) is not a list

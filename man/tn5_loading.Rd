@@ -20,6 +20,8 @@ the songbird object with colData \code{tn5_capture} (p), \code{tn5_halfsite_rate
   \code{tn5_poorly_loaded}; NA where the duplicate rate or p is missing or not positive
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0. It still works and gives the same result; see
+\link{Songbird-deprecated}.
 Descriptive estimate of the proportion of poorly loaded Tn5 per cell (1.11.0). No other function
 uses its columns.
 }

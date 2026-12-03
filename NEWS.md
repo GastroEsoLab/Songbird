@@ -8,6 +8,35 @@ arguments, changed defaults and results, bug fixes and known limits.
   reconstructed from the git history. 1.12.0 has no commit of its own: it was released together with 1.13.0.
 - `hmm_experimental` (1.1.0.9000, last entry) is a side branch started from 1.1.0; its code is not part of `overlap_hmm`.
 
+# Songbird 1.21.0 (2026-12-03)
+
+Deprecations and one change to the default QC sets. No copy number, ploidy, S-phase flag or clone changes; QC verdicts
+change only where the check `adjacency` fired (see Changed).
+
+## Changed
+- `qc_overall()`: `adjacency` is no longer in the default `warn` set. It judged every cell against one overlap–adjacency
+  line per run, written by `overlap_qc()` through `adjacency_qc()`; `overlap_adjacency` (`overlap_adjacency_qc()`, from
+  1.18.0) checks the same evidence per segment against the calls of the block model. Cells that warned only for
+  `adjacency` now pass (or get NA in the unlikely case that it was their only assessed check), the check and the marker
+  `adjacency_not_assessed` leave `qc_overall_flags`, and `qc_overall_score` drops by one where it fired. Giving
+  `"adjacency"` in `warn` uses it again; the warn set of 1.20.1 (listed on `?qc_overall`, `adjacency` after
+  `depth_vs_hmm`) gives the flags of 1.20.1 exactly. `overlap_qc()` still writes `qc_adjacency`.
+
+## Deprecated
+- Deprecated, with the same arguments and results; each call warns (class `deprecatedWarning`), and
+  `options(songbird.warn_deprecated = FALSE)` silences the warnings. See `help("Songbird-deprecated")` for the
+  replacements:
+  - older estimates and their diagnostics: `overlap_hmm()`, `hmm_overlap()`, `cell_offset_F()`, `fit_offset_F()`,
+    `plot_F_hopping()`, `ploidy_call()`, `ploidy_reachability()`, `cell_overlap_summary()`, `fit_overlap_g()`,
+    `adjacency_qc()`, `split_half()`, `tn5_loading()`;
+  - internal steps that were exported: `fitMeans()`, `get_peak()`, `est_cn()` (steps of `copyCall()`), `process.cell()`
+    (step of `process.batch()`).
+- The package's own code uses internal copies, so `process.batch()`, `ploidy_correction()` (every method), `copyCall()`
+  (every anchor) and `overlap_qc()` give no deprecation warning.
+- Code that catches warnings or turns them into errors (`options(warn = 2)`) also catches the deprecation warning: set
+  the option there. An error inside a deprecated function now shows the call of its internal copy (e.g.
+  `.overlap_hmm(...)`); the message is unchanged.
+
 # Songbird 1.20.1 (2026-12-03)
 
 Housekeeping. No copy number, ploidy, S-phase flag, QC verdict or clone changes.

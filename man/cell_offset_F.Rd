@@ -61,6 +61,8 @@ the songbird object with colData:
   \code{F_max}, \code{min_modal_bins}, \code{min_bin_fraction}, \code{se}).
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+works and gives the same result; see \link{Songbird-deprecated}.
 Estimates each cell's offset F (foreign copies per cell: contamination, index hopping) from the overlap counts
 of the bins in its modal HMM state (1.9.0). It works the same way in aneuploid cells: only the bins of the
 modal state are used. It belongs to the older overlap HMM estimate (\code{overlap_hmm},

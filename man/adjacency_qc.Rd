@@ -38,6 +38,8 @@ the songbird object with colData \code{adj_X} (X), \code{adj_Y} (Y), \code{adj_z
   the line does not hold)
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{overlap_adjacency_qc} instead. It still works and gives the same
+result; see \link{Songbird-deprecated}.
 Checks each cell against the line that links two independent signals:
 \itemize{
   \item X = sum C / sum E, the uncalibrated overlap ratio over the HMM bins. Overlaps come from other copies:

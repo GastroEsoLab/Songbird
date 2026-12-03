@@ -42,6 +42,8 @@ cpw_mismatch <- function(N, F_N){
 
 #' Whole-cell overlap summary
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+#' works and gives the same result; see \link{Songbird-deprecated}.
 #' Whole-cell overlap summary over the autosomal HMM bins (\code{overlap_bin_set}), with near-empty bins left out
 #' as in \code{overlap_hmm} (fewer than \code{min_bin_fraction} x the cell's median fragments per bin):
 #' \itemize{
@@ -82,6 +84,27 @@ cpw_mismatch <- function(N, F_N){
 #' @return the songbird object with the columns above in colData
 #' @export
 cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1, group = NULL,
+                                 expectation = c('panel', 'mask'), min_bin_fraction = 0.1, flat_dev = 0.2,
+                                 min_flat_bins = 100, km_min_fragments = 3e5, km_bw = 0.06,
+                                 km_breaks = c(1.15, 1.40, 1.65, 2.2)){
+  songbird_deprecated('cell_overlap_summary', 'ploidy_correction() (default method "block")')
+  # cells_per_well is passed on only when it was given: .cell_overlap_summary tests missing(cells_per_well)
+  # (with F = "F_cell" it then uses colData F_cells_per_well), and a forwarded argument with a default is never
+  # missing
+  if(missing(cells_per_well)){
+    .cell_overlap_summary(sbird_sce = sbird_sce, g = g, F = F, group = group, expectation = expectation,
+                          min_bin_fraction = min_bin_fraction, flat_dev = flat_dev, min_flat_bins = min_flat_bins,
+                          km_min_fragments = km_min_fragments, km_bw = km_bw, km_breaks = km_breaks)
+  }else{
+    .cell_overlap_summary(sbird_sce = sbird_sce, g = g, F = F, cells_per_well = cells_per_well, group = group,
+                          expectation = expectation, min_bin_fraction = min_bin_fraction, flat_dev = flat_dev,
+                          min_flat_bins = min_flat_bins, km_min_fragments = km_min_fragments, km_bw = km_bw,
+                          km_breaks = km_breaks)
+  }
+}
+
+# Internal copy of cell_overlap_summary() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1, group = NULL,
                                  expectation = c('panel', 'mask'), min_bin_fraction = 0.1, flat_dev = 0.2,
                                  min_flat_bins = 100, km_min_fragments = 3e5, km_bw = 0.06,
                                  km_breaks = c(1.15, 1.40, 1.65, 2.2)){
@@ -237,6 +260,8 @@ depth_dispersion <- function(sbird_sce, unit = c('chromosome', 'segment'), cells
 
 #' Proportion of poorly loaded Tn5 per cell
 #'
+#' \strong{Deprecated} in Songbird 1.21.0. It still works and gives the same result; see
+#' \link{Songbird-deprecated}.
 #' Descriptive estimate of the proportion of poorly loaded Tn5 per cell (1.11.0). No other function
 #' uses its columns.
 #'
@@ -265,6 +290,12 @@ depth_dispersion <- function(sbird_sce, unit = c('chromosome', 'segment'), cells
 #'   \code{tn5_poorly_loaded}; NA where the duplicate rate or p is missing or not positive
 #' @export
 tn5_loading <- function(sbird_sce, capture_penalty = 0.6, min_bin_fraction = 0.1){
+  songbird_deprecated('tn5_loading')
+  .tn5_loading(sbird_sce = sbird_sce, capture_penalty = capture_penalty, min_bin_fraction = min_bin_fraction)
+}
+
+# Internal copy of tn5_loading() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.tn5_loading <- function(sbird_sce, capture_penalty = 0.6, min_bin_fraction = 0.1){
   cd <- SummarizedExperiment::colData(sbird_sce)
   an <- SummarizedExperiment::assayNames(sbird_sce)
   if(!('dup_rate' %in% names(cd))){

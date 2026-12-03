@@ -53,6 +53,8 @@ a data.frame with one row per confident band: \code{state}, \code{v_lo}, \code{v
   Attribute \code{"max_posterior"}: a data.frame with the highest posterior each state reaches on the grid.
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+works and gives the same result; see \link{Songbird-deprecated}.
 Confident DNA-content bands of the whole-cell call of \code{ploidy_call}: for each v on \code{v_grid}, a single
 cell with K = v + F overlap copies (r = g (K - 1)/K, exactly on the model) and \code{C} overlapping pairs gets
 the posterior of \code{ploidy_call}; v is in the band of state k when k is the argmax with posterior >=

@@ -102,6 +102,8 @@ the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA ou
   the other cells are not affected (1.9.0).
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{ploidy_correction} (default method "block") instead. It still
+works and gives the same result; see \link{Songbird-deprecated}.
 Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},
 using the autosomal bins of \code{overlap_bin_set}, and sets each cell's overlap-based ploidy. This is the
 older estimate of \code{ploidy_correction(method = "overlap")} (the default of 1.5.0 to 1.14.0). The default

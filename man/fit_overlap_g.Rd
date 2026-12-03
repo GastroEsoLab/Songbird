@@ -35,6 +35,8 @@ a list: \code{g}, \code{k}, \code{n_cells}, \code{r_median}, \code{r_q10}, \code
   (indices of the cells used). Pass \code{g} to \code{ploidy_correction(g = )}.
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{fit_overlap_g_pairs} instead. It still works and gives the same
+result; see \link{Songbird-deprecated}.
 Fits the calibration factor g of the overlap counts, \code{C = g * (k - 1)/k * E}, on control cells of known
 copy number, from a run of the overlap HMM. For the block model (the default of \code{ploidy_correction} from
 1.18.0) use the g of \code{fit_overlap_g_pairs} instead. The default uses G2 cells of a diploid control

@@ -34,14 +34,16 @@ Q18_FAIL <- c("contam_local", "contam_noindex", "above_range", "hmm_top_state", 
 Q18_WARN_117 <- c("low_library", "S_phase", "hopping_high", "karyotype", "depth_vs_hmm", "adjacency",
                   "scale_disagreement", "off_mode", "scale_status")
 Q18_WARN <- c(Q18_WARN_117, "low_depth", "overlap_adjacency")
+# the default warn set from 1.21.0: adjacency out
+Q21_WARN <- setdiff(Q18_WARN, "adjacency")
 # what an object without cell_qc_score, overlap_qc and cell_offset_F is marked with
 Q18_NONE <- "cell_qc_not_assessed;overlap_qc_not_assessed;F_not_assessed"
 
 test_that("the two new checks are warnings by default, after the checks of 1.17.0 (1.18.0)", {
   f <- formals(qc_overall)
   expect_equal(eval(f$fail), Q18_FAIL)
-  expect_equal(eval(f$warn), Q18_WARN)
-  expect_equal(names(QC_OVERALL_CHECKS), c(Q18_FAIL, Q18_WARN))
+  expect_equal(eval(f$warn), Q21_WARN)
+  expect_equal(names(QC_OVERALL_CHECKS), c(Q18_FAIL, Q18_WARN))    # adjacency stays a known check
   expect_equal(unname(QC_OVERALL_CHECKS[c("low_depth", "overlap_adjacency")]), c("warn", "warn"))
   # one new marker, the last one; low_depth has none
   expect_equal(utils::tail(names(QC_OVERALL_MARKERS), 1), "overlap_adjacency_not_assessed")
@@ -49,7 +51,7 @@ test_that("the two new checks are warnings by default, after the checks of 1.17.
   expect_false("low_depth" %in% unlist(QC_OVERALL_MARKERS))
   # the sets are recorded
   out <- qc_overall(q18_sce(q18_old(2)))
-  expect_equal(S4Vectors::metadata(out)$qc_overall, list(fail = Q18_FAIL, warn = Q18_WARN, max_scale_diff = 0.75))
+  expect_equal(S4Vectors::metadata(out)$qc_overall, list(fail = Q18_FAIL, warn = Q21_WARN, max_scale_diff = 0.75))
 })
 
 # ---- (1) S_phase read directly from colData s_phase
@@ -292,16 +294,16 @@ test_that("fail and warn take the two new names, and an unknown name is still an
   def <- qc_overall(sce)
   expect_equal(def$qc_overall, c("warn", "warn", "pass"))
   expect_equal(def$qc_overall_flags, c("low_depth", "overlap_adjacency", ""))
-  expect_equal(S4Vectors::metadata(def)$qc_overall, list(fail = Q18_FAIL, warn = Q18_WARN, max_scale_diff = 0.75))
+  expect_equal(S4Vectors::metadata(def)$qc_overall, list(fail = Q18_FAIL, warn = Q21_WARN, max_scale_diff = 0.75))
   # low_depth moved to fail: the cell fails; warn is left at its default without the check
   strict <- qc_overall(sce, fail = c(Q18_FAIL, "low_depth"))
   expect_equal(strict$qc_overall, c("fail", "warn", "pass"))
   expect_equal(S4Vectors::metadata(strict)$qc_overall,
-               list(fail = c(Q18_FAIL, "low_depth"), warn = setdiff(Q18_WARN, "low_depth"), max_scale_diff = 0.75))
-  # both moved: the warn set is that of 1.17.0
+               list(fail = c(Q18_FAIL, "low_depth"), warn = setdiff(Q21_WARN, "low_depth"), max_scale_diff = 0.75))
+  # both moved: the warn set is that of 1.17.0 (without adjacency, 1.21.0)
   both <- qc_overall(sce, fail = c(Q18_FAIL, "low_depth", "overlap_adjacency"))
   expect_equal(both$qc_overall, c("fail", "fail", "pass"))
-  expect_equal(S4Vectors::metadata(both)$qc_overall$warn, Q18_WARN_117)
+  expect_equal(S4Vectors::metadata(both)$qc_overall$warn, setdiff(Q18_WARN_117, "adjacency"))
   # both sets given
   two <- qc_overall(sce, fail = c(Q18_FAIL, "overlap_adjacency"), warn = setdiff(Q18_WARN, "overlap_adjacency"))
   expect_equal(two$qc_overall, c("warn", "fail", "pass"))
@@ -330,7 +332,8 @@ test_that("the flags are listed in the order of c(fail, warn), the new checks la
   nw$qc_missing_chromosome <- TRUE; nw$qc_karyotype <- TRUE; nw$qc_adjacency <- TRUE
   nw$copy_anchor <- "none"; nw$qc_off_mode <- TRUE; nw$A_status <- "ambiguous"
   nw$s_phase <- TRUE; nw$qc_low_depth <- TRUE; nw$qc_overlap_adjacency <- TRUE
-  out <- qc_overall(q18_sce(nw))
+  out <- qc_overall(q18_sce(nw), warn = Q18_WARN)          # the set of 1.18.0, with adjacency (1.21.0: not default)
+  expect_equal(qc_overall(q18_sce(nw))$qc_overall_flags, sub("adjacency;off_mode", "off_mode", out$qc_overall_flags))
   expect_equal(out$qc_overall_flags,
                paste0("contam_local;contam_noindex;missing_chromosome;no_call;low_library;S_phase;hopping_high;",
                       "karyotype;adjacency;off_mode;scale_status;low_depth;overlap_adjacency"))
@@ -342,7 +345,7 @@ test_that("the flags are listed in the order of c(fail, warn), the new checks la
   for (v in c("qc_top_state", "qc_karyotype", "qc_missing_chromosome", "qc_depth_vs_hmm", "qc_above_range", "qc_adjacency")) od[[v]] <- TRUE
   od$F_status <- "unreliable"; od$copy_anchor <- "none"; od$hmm_ploidy <- 2; od$scale_ploidy <- 4
   od$qc_off_mode <- TRUE; od$qc_low_depth <- TRUE; od$qc_overlap_adjacency <- TRUE
-  oo <- qc_overall(q18_sce(od))
+  oo <- qc_overall(q18_sce(od), warn = Q18_WARN)
   expect_equal(oo$qc_overall_flags,
                paste0("contam_local;contam_noindex;above_range;hmm_top_state;missing_chromosome;F_unreliable;no_call;",
                       "low_library;S_phase;hopping_high;karyotype;depth_vs_hmm;adjacency;scale_disagreement;off_mode;",
@@ -380,10 +383,15 @@ test_that("an object of the 1.17.0 pipeline (method excess, copyCall) gets the v
   SummarizedExperiment::rowData(sce)$overlap_use <- TRUE
   oq <- qc_overall(overlap_qc(sce))
   expect_equal(oq$qc_overall, c(rep("pass", 4), "fail"))
-  expect_equal(oq$qc_overall_flags, c(rep("cell_qc_not_assessed;adjacency_not_assessed", 4),
-                                      "no_call;low_library;cell_qc_not_assessed;adjacency_not_assessed"))
+  # 1.21.0: adjacency is not in the default sets, so its marker is gone
+  expect_equal(oq$qc_overall_flags, c(rep("cell_qc_not_assessed", 4), "no_call;low_library;cell_qc_not_assessed"))
   expect_false(any(grepl("S_phase|S_not_assessed|low_depth|overlap_adjacency", oq$qc_overall_flags)))
-  expect_identical(q18_three(qc_overall(overlap_qc(sce), fail = Q18_FAIL, warn = Q18_WARN_117)), q18_three(oq))
+  expect_identical(q18_three(qc_overall(overlap_qc(sce), fail = Q18_FAIL, warn = setdiff(Q18_WARN_117, "adjacency"))),
+                   q18_three(oq))
+  # the sets of 1.17.0 still give its flags
+  o117 <- qc_overall(overlap_qc(sce), fail = Q18_FAIL, warn = Q18_WARN_117)
+  expect_equal(o117$qc_overall_flags, c(rep("cell_qc_not_assessed;adjacency_not_assessed", 4),
+                                        "no_call;low_library;cell_qc_not_assessed;adjacency_not_assessed"))
   # the calls are not changed
   expect_identical(oq$corr.ploidy, sce$corr.ploidy)
   expect_identical(SummarizedExperiment::assay(oq, "copy"), SummarizedExperiment::assay(sce, "copy"))

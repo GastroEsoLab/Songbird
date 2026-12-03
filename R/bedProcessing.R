@@ -146,17 +146,17 @@ process.batch <- function(bams = NULL, genome = 'hg38', bedpes = NULL, bin.size 
   chunks <- split(seq_len(n_files), ceiling(seq_len(n_files) / max(1, 2 * n_cpu)))
   for(chunk in chunks){
     out <- parallel::mclapply(chunk, function(i)
-      process.cell(bam = bams[i],
-                   genome = genome,
-                   bedpe = bedpes[i],
-                   bin.size = bin.size,
-                   min_length = min_length,
-                   max_length = max_length,
-                   tag_overlap = tag_overlap,
-                   dup_window = dup_window,
-                   overlap_nse = if(overlap) near_start_exclusion else NULL,
-                   segment_by_arm = segment_by_arm,
-                   exclude_acro_p = exclude_acro_p),
+      .process.cell(bam = bams[i],
+                    genome = genome,
+                    bedpe = bedpes[i],
+                    bin.size = bin.size,
+                    min_length = min_length,
+                    max_length = max_length,
+                    tag_overlap = tag_overlap,
+                    dup_window = dup_window,
+                    overlap_nse = if(overlap) near_start_exclusion else NULL,
+                    segment_by_arm = segment_by_arm,
+                    exclude_acro_p = exclude_acro_p),
       mc.cores = n_cpu)
     for(j in seq_along(chunk)){
       ov <- attr(out[[j]], 'overlap')
@@ -239,6 +239,8 @@ check_bam_bedpe_pairs <- function(bams, bedpes){
 
 #' process.cell
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{process.batch()} instead. It still works and gives the same
+#' result; see \link{Songbird-deprecated}.
 #' Processes one cell: bins its reads (from the bam file, or from the bedpe fragments when no bam is given),
 #' estimates its ploidy from the bedpe file (\code{estimate.ploidy}) and segments the binned reads
 #' (\code{ubh_segment}). It is the worker of \code{process.batch}, which calls it for every cell and combines the
@@ -276,6 +278,15 @@ check_bam_bedpe_pairs <- function(bams, bedpes){
 #' }
 #' @export
 process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0, overlap_nse = NULL,
+                         segment_by_arm = FALSE, exclude_acro_p = FALSE) {
+  songbird_deprecated('process.cell', 'process.batch()')
+  .process.cell(bam = bam, genome = genome, bedpe = bedpe, bin.size = bin.size, min_length = min_length,
+                max_length = max_length, tag_overlap = tag_overlap, dup_window = dup_window, overlap_nse = overlap_nse,
+                segment_by_arm = segment_by_arm, exclude_acro_p = exclude_acro_p)
+}
+
+# Internal copy of process.cell() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.process.cell <- function(bam = NULL, genome, bedpe = NULL, bin.size = 500000, min_length = 50, max_length = NULL, tag_overlap = 10, dup_window = 0, overlap_nse = NULL,
                          segment_by_arm = FALSE, exclude_acro_p = FALSE) {
 
   # Load bin data — from BAM or from QDNAseq annotations

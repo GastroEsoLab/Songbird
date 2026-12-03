@@ -20,6 +20,8 @@ cell_index <- function(sbird_sce, cells){
 
 #' Calibration factor g from control cells of known copy number
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{fit_overlap_g_pairs} instead. It still works and gives the same
+#' result; see \link{Songbird-deprecated}.
 #' Fits the calibration factor g of the overlap counts, \code{C = g * (k - 1)/k * E}, on control cells of known
 #' copy number, from a run of the overlap HMM. For the block model (the default of \code{ploidy_correction} from
 #' 1.18.0) use the g of \code{fit_overlap_g_pairs} instead. The default uses G2 cells of a diploid control
@@ -43,6 +45,14 @@ cell_index <- function(sbird_sce, cells){
 #'   (indices of the cells used). Pass \code{g} to \code{ploidy_correction(g = )}.
 #' @export
 fit_overlap_g <- function(sbird_sce, cells = NULL, k = 4, tol = 0.5, min_frac_modal = 0.9,
+                          expectation = c('panel', 'mask'), min_cells = 5){
+  songbird_deprecated('fit_overlap_g', 'fit_overlap_g_pairs()')
+  .fit_overlap_g(sbird_sce = sbird_sce, cells = cells, k = k, tol = tol, min_frac_modal = min_frac_modal,
+                 expectation = expectation, min_cells = min_cells)
+}
+
+# Internal copy of fit_overlap_g() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.fit_overlap_g <- function(sbird_sce, cells = NULL, k = 4, tol = 0.5, min_frac_modal = 0.9,
                           expectation = c('panel', 'mask'), min_cells = 5){
   expectation <- match.arg(expectation)
   cd <- SummarizedExperiment::colData(sbird_sce)
@@ -261,6 +271,8 @@ ploidy_summary <- function(sbird_sce, by = 'cycle_label'){
 
 #' QC of each cell against the line of overlaps and same-molecule neighbours
 #'
+#' \strong{Deprecated} in Songbird 1.21.0; use \code{overlap_adjacency_qc} instead. It still works and gives the same
+#' result; see \link{Songbird-deprecated}.
 #' Checks each cell against the line that links two independent signals:
 #' \itemize{
 #'   \item X = sum C / sum E, the uncalibrated overlap ratio over the HMM bins. Overlaps come from other copies:
@@ -295,6 +307,14 @@ ploidy_summary <- function(sbird_sce, by = 'cycle_label'){
 #'   the line does not hold)
 #' @export
 adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask'), d_sig_n = 3, d_bg_n = 26,
+                         min_r2 = 0.3, max_z = 3.5, min_cells = 10){
+  songbird_deprecated('adjacency_qc', 'overlap_adjacency_qc()')
+  .adjacency_qc(sbird_sce = sbird_sce, group = group, expectation = expectation, d_sig_n = d_sig_n,
+                d_bg_n = d_bg_n, min_r2 = min_r2, max_z = max_z, min_cells = min_cells)
+}
+
+# Internal copy of adjacency_qc() (1.21.0): the package's own code calls it, so it gives no deprecation warning.
+.adjacency_qc <- function(sbird_sce, group = NULL, expectation = c('panel', 'mask'), d_sig_n = 3, d_bg_n = 26,
                          min_r2 = 0.3, max_z = 3.5, min_cells = 10){
   expectation <- match.arg(expectation)
   needed <- c('overlap_N', 'overlap_C', paste0('overlap_E_', expectation), 'overlap_D_sig', 'overlap_D_bg')
@@ -540,7 +560,7 @@ overlap_qc <- function(sbird_sce, group = NULL, top_state = 12, karyotype_max = 
     if(method %in% 'window') !call_ploidy(sbird_sce)$called else !(src %in% c('hmm', 'above_range'))
   adj_flag <- rep(FALSE, n)
   if(adjacency && all(c('overlap_D_sig', 'overlap_D_bg') %in% SummarizedExperiment::assayNames(sbird_sce))){
-    sbird_sce <- adjacency_qc(sbird_sce, group = group)
+    sbird_sce <- .adjacency_qc(sbird_sce, group = group)
     adj_flag <- sbird_sce$qc_adjacency %in% TRUE
   }
   set <- function(v) v %in% TRUE                           # NA (not assessed) counts as not set

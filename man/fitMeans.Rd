@@ -25,6 +25,8 @@ NA anchor (e.g. HMM bins above the ceiling, masked by \code{copyCall}) set no sc
 The final CN state for each bin (all NA when more than half of \code{means} is NA)
 }
 \description{
+\strong{Deprecated} in Songbird 1.21.0; use \code{copyCall()} instead. It still works and gives the same result;
+see \link{Songbird-deprecated}.
 Copy numbers of one cell from its segmented depth by the search over modal states of Songbird 1.4.0 and earlier
 (\code{copyCall(anchor = "peak")} or \code{fallback = "peak"}), or from a given copy-number anchor. Without an
 anchor, each candidate modal state around \code{expected_ploidy} (2 to 8 without one; half and twice the expected
