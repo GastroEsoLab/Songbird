@@ -2,7 +2,7 @@
 % Please edit documentation in R/overlapQC.R
 \name{cell_cycle_label}
 \alias{cell_cycle_label}
-\title{cell_cycle_label}
+\title{Cell-cycle label of each cell}
 \usage{
 cell_cycle_label(
   sbird_sce,
@@ -31,9 +31,10 @@ FALSE for all cells together}
 \item{method}{"replication" (default) or "ploidy" (the label of 1.18.0)}
 }
 \value{
-the songbird object with colData \code{cycle_base}, \code{cycle_ratio} and \code{cycle_label}, and
-  \code{metadata()$cycle_label} (method, group, by = the sample column when the G1 ploidy was taken per sample, else
-  NA, breaks)
+the songbird object with colData \code{cycle_base} (the G1 ploidy of the cell's group), \code{cycle_ratio}
+  (the cell's ploidy / \code{cycle_base}) and \code{cycle_label} (character: "G1", "S", "between", "G2", ">G2" or
+  NA), and \code{metadata()$cycle_label} (method, group, by = the sample column when the G1 ploidy was taken per
+  sample, else NA, breaks)
 }
 \description{
 Labels the cell-cycle phase of each cell. Two methods:
@@ -55,8 +56,8 @@ Labels the cell-cycle phase of each cell. Two methods:
   \item \code{"ploidy"} (the label up to 1.18.0, unchanged): the ratio of the ploidy to the G1 ploidy of the group
     (by default all cells together), labelled "G1" (< 1.2), "S" (1.2-1.8), "G2" (1.8-2.3) or ">G2" (> 2.3). In a
     tumour with normal cells the G1 ploidy is that of the normal cells, so tumour G1 cells with a ploidy 1.2-1.8
-    times the normal one are labelled S (on chip 139512A: 115 of 373 G1 cells of the main clone of T1 and all 31
-    cells of a subclone with a gain of chr1).
+    times the normal one are labelled S (on the test chip: 115 of 373 G1 cells of the main clone of the tumour
+    sample and all 31 cells of a subclone with a gain of chr1).
 }
 The ploidy of a cell is the ploidy that made its copy calls (1.15.0): colData \code{corr.ploidy} of the cells whose
 \code{ploidy_source} is "excess" (the default estimate), "hmm" (the overlap HMM) or "window"
@@ -66,4 +67,12 @@ group: a peak of their density on the log2 scale (bandwidth \code{bw}) at least 
 highest peak, refined as the median of the cells within 15\% of it; a group needs at least 3 such cells. Cells
 without such a ploidy (for example \code{ploidy_source} "too_shallow" or "no_estimate") get NA. A cell after
 whole-genome doubling reads as "G2" of its clone, unless the clone has no G1 cells. The labels change no copy call.
+}
+\examples{
+\dontrun{
+# after sphase_score(), ploidy_correction(), copyCall() and identify_subclones()
+sbird_sce <- cell_cycle_label(sbird_sce)          # G1 ploidy per clone (colData subclone)
+table(sbird_sce$subclone, sbird_sce$cycle_label, useNA = 'ifany')
+sbird_sce <- cell_cycle_label(sbird_sce, method = 'ploidy')   # the label of 1.18.0
+}
 }

@@ -61,7 +61,7 @@ name in it are not clustered (NA).}
 \item{noise_k}{the clone-0 threshold in multiples of the cell's window noise (in copies)}
 
 \item{s_phase_core}{"exclude" (default: no S-flagged cell in the core) or "flat" (S-flagged cells with a flat
-profile may join the core; the prototype's rule for S-flagged cells, but cells that were not scored stay out)}
+profile may join the core; cells that were not scored stay out)}
 
 \item{rough_q}{with \code{s_phase_core = "flat"}: quantile of the roughness of the eligible cells outside S phase
 below which an S-flagged cell is flat}
@@ -94,10 +94,11 @@ the songbird object with colData \code{<column_name>} (integer: clone 1, 2, ... 
 Calls clones (subclones) from the shapes of the copy-number profiles: a graph of the cells is cut into many small groups
 by Leiden clustering, and groups are merged two at a time until every pair left differs by a clonal copy-number change.
 The default of \code{\link{identify_subclones}} from 1.20.0 on. It replaces \code{\link{consensus_clones}} (1.19.0)
-as the default: on chip 139512A one clustering over a normal and a tumour sample gave tumour clones that changed with
-the number of normal cells in the object (the valley rule of the divisive splits counted the cells of a third
-population as cells between two clones), while this method gave the same tumour clones with 0 to 100\% of the normal
-sample added (adjusted Rand index of the tumour cells at least 0.996; \code{reviews/stage3_report.md} section 15).
+as the default: on the test chip (one normal and one tumour sample) one clustering over both samples with
+\code{consensus_clones} gave tumour clones that changed with the number of normal cells in the object (the valley
+rule of the divisive splits counted the cells of a third population as cells between two clones), while this method
+gave the same tumour clones with 0 to 100\% of the normal sample added (adjusted Rand index of the tumour cells at
+least 0.996).
 }
 \details{
 \strong{Features.} The autosomal fit bins (\code{overlap_bin_set}, not on an excluded arm) in genome order; the
@@ -113,10 +114,9 @@ its windows between neighbours inside one arm, divided by L; its window noise is
 
 \strong{Core cells} shape the clones: called, not \code{qc_low_depth}, \code{A_status} "ok" and \code{s_phase}
 FALSE (NA counts as not FALSE: cells that were not scored stay out). With \code{s_phase_core = "flat"} (not the
-default; the prototype's rule for S-flagged cells, while cells that were not scored stay out, unlike in the
-prototype), a cell flagged as S phase joins the core when its roughness is at most the
-\code{rough_q} quantile of the roughness of the other eligible cells (not low depth, status ok, \code{s_phase}
-FALSE) of its sample. Missing columns: without \code{qc_low_depth} no cell counts as low depth, without
+default), a cell flagged as S phase joins the core when its roughness is at most the \code{rough_q} quantile of the
+roughness of the other eligible cells (not low depth, status ok, \code{s_phase} FALSE) of its sample; cells that
+were not scored still stay out. Missing columns: without \code{qc_low_depth} no cell counts as low depth, without
 \code{A_status} every cell counts as "ok", without \code{s_phase} (\code{\link{sphase_score}} not run) no cell is kept
 out as S phase (with a warning).
 
@@ -160,30 +160,42 @@ gets \code{fit_max}). Core cells keep their clone.
 \code{by}) are called from that sample's cells alone, with the same parameters and seed (the result for a sample
 equals a run on the sample alone); then clones of different samples are matched with the merge rule (two clones
 whose consensus profiles do not differ are the same clone), by complete linkage, at most one clone per sample, the
-closest pairs first. \code{by = FALSE} clusters all cells of the object together, as one sample: on chip 139512A one
+closest pairs first. \code{by = FALSE} clusters all cells of the object together, as one sample: on the test chip one
 clustering over the normal and the tumour sample gave the same tumour clones as the tumour sample alone.
 
 \strong{Limits.} Two populations whose difference covers less than about half of every arm (the arm median does not
-reach \code{delta}) and fewer than \code{run_windows} consecutive windows are one clone. A group with fewer than \code{min_size} core cells is never a clone. A small clone that holds two
-groups near that size can stay one clone: on chip 139512A a 31-cell clone of T1 with a gain of chr7 holds cells of
-both chr18 lineages (15 and 16 cells; 11 and 12 core cells). The clone also holds a few core cells with very noisy
-profiles; in the squared distances between its core cells of different chr18 state chr18 makes up about a tenth, and a
-cell's nearest neighbours share its
-chr18 state no more often than by chance, so the graph does not separate the two halves. \emph{Chaining}: two
-populations that differ by the rule can end up in one clone when a third population lies between them (similar to
-each by the rule): the closest pair is merged first and its consensus then resembles the third population (on
-synthetic data, 40 cells with a 45-Mb gain joined the normal clone when 40 or more cells with a 25-Mb gain at the same
-place were present; a merge that requires every pair of the merged Leiden groups to pass the rule was tried: it did not
-prevent this, and it split N1 of chip 139512A into 7 clones). A group of at most \code{k} + 2 cells gets a (nearly)
-complete neighbour graph and,
-at resolution 1 or below, is one Leiden group: a sample with so few core cells (a warning is given), or, when
-2 x \code{min_size} <= \code{k} + 2 (a warning is given), a clone of 2 x \code{min_size} to \code{k} + 2 core cells in
-the divisive check. There is no doublet model: a cell made of tumour and normal DNA (a
-doublet or a heavily contaminated well) goes to the clone it fits best, often the normal clone or, with a compression
-of at least the lower limit, a tumour clone (on chip 139512A, 36 cells with the tumour signature, ploidy about 4, sit
-in the normal clone of T1); clone 0 holds few cells. A window without data counts as flat (r = 1), so a cell with
-many such windows looks flatter than it is. The parameters were fixed on chip 139512A (N1 as the negative control, T1
-as the positive one).
+reach \code{delta}) and fewer than \code{run_windows} consecutive windows are one clone. A group with fewer than
+\code{min_size} core cells is never a clone. A small clone that holds two groups near that size can stay one clone:
+on the test chip a 31-cell clone of the tumour sample with a gain of chr7 holds cells of both chr18 lineages (15 and
+16 cells; 11 and 12 core cells). The clone also holds a few core cells with very noisy profiles; in the squared
+distances between its core cells of different chr18 state chr18 makes up about a tenth, and a cell's nearest
+neighbours share its chr18 state no more often than by chance, so the graph does not separate the two halves.
+\emph{Chaining}: two populations that differ by the rule can end up in one clone when a third population lies
+between them (similar to each by the rule): the closest pair is merged first and its consensus then resembles the
+third population (on synthetic data, 40 cells with a 45-Mb gain joined the normal clone when 40 or more cells with a
+25-Mb gain at the same place were present; a merge that requires every pair of the merged Leiden groups to pass the
+rule was tried: it did not prevent this, and it split the normal sample of the test chip into 7 clones). A group of
+at most \code{k} + 2 cells gets a (nearly) complete neighbour graph and, at resolution 1 or below, is one Leiden
+group: a sample with so few core cells (a warning is given), or, when 2 x \code{min_size} <= \code{k} + 2 (a warning
+is given), a clone of 2 x \code{min_size} to \code{k} + 2 core cells in the divisive check. There is no doublet
+model: a cell made of tumour and normal DNA (a doublet or a heavily contaminated well) goes to the clone it fits
+best, often the normal clone or, with a compression of at least the lower limit, a tumour clone (on the test chip,
+36 cells with the tumour signature, ploidy about 4, sit in the normal clone of the tumour sample); clone 0 holds few
+cells. A window without data counts as flat (r = 1), so a cell with many such windows looks flatter than it is. The
+parameters were fixed on one chip (the normal sample as the negative control, the tumour sample as the positive
+one).
+}
+\examples{
+\dontrun{
+bedpes <- list.files('individualBams', pattern = 'bedpe', full.names = TRUE)
+sbird_sce <- process.batch(bedpes = bedpes, genome = 'hg38')
+g <- fit_overlap_g_pairs(sbird_sce, n_pairs = 40)$g
+sbird_sce <- sphase_score(sbird_sce, rt)   # rt from bin_rt_track(); S cells stay out of the core
+sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+sbird_sce <- leiden_clones(sbird_sce)           # the same as identify_subclones(sbird_sce)
+table(sbird_sce$subclone, useNA = 'ifany')
+S4Vectors::metadata(sbird_sce)$clones$subclone$clones
+}
 }
 \seealso{
 \code{\link{identify_subclones}}, \code{\link{consensus_clones}}, \code{\link{cell_cycle_label}}

@@ -1,4 +1,4 @@
-# Overlaps against adjacency, per segment (1.18.0; TODO B6): a QC flag for cells with segments whose call is well
+# Overlaps against adjacency, per segment (1.18.0): a QC flag for cells with segments whose call is well
 # above their read depth (the overlaps pulled it up) while the same-molecule neighbours agree with the depth.
 #
 # Three readings of the copy number of a segment:
@@ -10,12 +10,12 @@
 #              N (N - 1) / L is mu' / k, so k = mu' * sum N(N - 1)/L / sum (D_sig - 3/26 D_bg). mu' is taken as
 #              the median over the deep cells with status "ok" (the calibration line of adjacency_qc does not
 #              hold on every chip). Adjacency, like depth, follows copies x fragments per molecule.
-# In the 2026-11 tests (stage3_report 11.4, 11.5) a few cells had regions with a depth of about 1 copy, an
+# In the 2026-11 tests a few cells had regions with a depth of about 1 copy, an
 # adjacency of about 1 copy and overlaps that read 5 copies; the model called them 3. Foreign DNA cannot do
 # that (it would raise the adjacency reading too). The flag marks the segments whose CALL is pulled well above
 # the depth while the adjacency stays with the depth, and the cells with many such bins; no call is changed.
 
-#' overlap_adjacency_qc
+#' Overlaps against same-molecule neighbours, per segment
 #'
 #' Compares, segment by segment, the copies that the overlaps imply with the copies that the read depth and
 #' the same-molecule neighbours (adjacency) imply, after \code{cell_block_model} (\code{ploidy_correction}).
@@ -35,11 +35,11 @@
 #' and the neighbours side with the depth: the pattern of fragments clustered inside the bins, not of extra
 #' copies (foreign DNA would raise the adjacency reading as well). Comparing the overlap copies of single
 #' segments with the adjacency directly would mostly flag noise: at 4 copies the overlap copies of a segment
-#' scatter by about a copy. A cell is flagged
-#' (\code{qc_overlap_adjacency}) when more than \code{max_share} of its fitted bins lie in flagged segments. On
-#' chip 139512A (1.18.0 defaults) 12 of 1,519 assessed cells were flagged: 1 of 587 in the normal sample and 11
-#' of 932 in the tumour sample, one of them among the 839 scored truth cells; 0.06\% and 0.18\% of the fitted
-#' bins lay in flagged segments. The flag changes no call.
+#' scatter by about a copy. A cell is flagged (\code{qc_overlap_adjacency}) when more than \code{max_share} of its
+#' fitted bins lie in flagged segments. On the test chip (one normal and one tumour sample; 1.18.0 defaults) 12 of
+#' 1,519 assessed cells were flagged: 1 of 587 in the normal sample and 11 of 932 in the tumour sample, one of them
+#' among the 839 cells of a scored truth set; 0.06\% and 0.18\% of the fitted bins lay in flagged segments.
+#' The flag changes no call.
 #'
 #' Two more numbers describe how well the segments of a cell support its calls: \code{overlap_agreement} and
 #' \code{adjacency_agreement}, the share of fitted bins whose segment reads within 0.5 copies of its call. In
@@ -71,6 +71,16 @@
 #'   in flagged segments) and \code{qc_overlap_adjacency} (TRUE / FALSE; NA where not assessed); the segment
 #'   table \code{metadata(sbird_sce)$block_model$segments} gets the columns \code{adj} (adjacency copies) and
 #'   \code{flag}; the settings and the scale per group are in \code{metadata(sbird_sce)$overlap_adjacency_qc}.
+#'   \code{qc_overall} reads \code{qc_overlap_adjacency} (check \code{overlap_adjacency}, warn by default).
+#' @examples
+#' \dontrun{
+#' bedpes <- list.files('individualBams', pattern = 'bedpe', full.names = TRUE)
+#' sbird_sce <- process.batch(bedpes = bedpes, genome = 'hg38')   # counts adjacency too
+#' sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = fit_overlap_g_pairs(sbird_sce)$g))
+#' sbird_sce <- overlap_adjacency_qc(sbird_sce)
+#' table(sbird_sce$qc_overlap_adjacency, useNA = 'ifany')
+#' sbird_sce <- qc_overall(sbird_sce)
+#' }
 #' @export
 overlap_adjacency_qc <- function(sbird_sce, group = NULL, s_phase = 's_phase', min_fragments = 3e5, min_excess = 1.5,
                                  max_adjacency_diff = 0.5, max_share = 0.05, min_cells = 10L){

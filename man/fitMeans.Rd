@@ -22,8 +22,14 @@ and the tuning of reads per copy. It needs at least 10 such bins; otherwise the 
 NA anchor (e.g. HMM bins above the ceiling, masked by \code{copyCall}) set no scale but are still called.}
 }
 \value{
-The final CN state for each bin
+The final CN state for each bin (all NA when more than half of \code{means} is NA)
 }
 \description{
-fitMeans
+Copy numbers of one cell from its segmented depth by the search over modal states of Songbird 1.4.0 and earlier
+(\code{copyCall(anchor = "peak")} or \code{fallback = "peak"}), or from a given copy-number anchor. Without an
+anchor, each candidate modal state around \code{expected_ploidy} (2 to 8 without one; half and twice the expected
+ploidy are left out) sets reads per copy from the density peak of the depth (\code{get_peak}), tuned within half a
+copy; the candidate with the best normal log-likelihood against a uniform null, with a penalty for a mean copy
+number away from \code{expected_ploidy}, wins. Not used by the default pipeline (\code{copyCall} after the block
+model takes the copy numbers of \code{cell_block_model} as they are).
 }

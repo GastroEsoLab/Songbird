@@ -16,7 +16,8 @@ plot_adjacency_scatter(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})}
+\item{sbird_sce}{songbird object after \code{ploidy_correction}, \code{copyCall} and
+\code{overlap_adjacency_qc} (block model) or \code{adjacency_qc} (or \code{overlap_qc})}
 
 \item{file}{path of the PDF to write}
 
@@ -26,7 +27,8 @@ plot_adjacency_scatter(
 
 \item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
-\item{expectation}{'panel' (default) or 'mask' expected counts}
+\item{expectation}{'panel' (default) or 'mask' expected counts (assay \code{overlap_E_panel} or
+\code{overlap_E_mask})}
 
 \item{width, height}{page size in inches}
 }
@@ -35,8 +37,10 @@ plot_adjacency_scatter(
 }
 \description{
 Writes a PDF with one page per cell: each dot is a bin (autosomal \code{overlap_bin_set} bins), x = the
-expected count of same-molecule neighbours if the bin had one copy, mu' N(N-1)/L with the run's mu' from
-\code{adjacency_qc}, and y = the observed neighbours above background, D_sig - 3/26 D_bg (\code{count_adjacency}).
+expected count of same-molecule neighbours if the bin had one copy, mu' N(N-1)/L, and y = the observed
+neighbours above background, D_sig - 3/26 D_bg (\code{count_adjacency}). mu' is colData
+\code{adjacency_scale} of \code{overlap_adjacency_qc} with the block model, else \code{adj_mu} of
+\code{adjacency_qc}; a cell without it gets a blank page that says so.
 Neighbours come from the same copy, so the expected count falls as 1/k: the grey dashed lines are y = x/k for
 1-8 copies. Dots are coloured by the bin's HMM state, or by the delivered copy number (assay \code{copy}) when
 the object has no assay \code{hmm_cn} (see \code{plot_overlap_scatter}).
@@ -46,7 +50,13 @@ The same four fits as in \code{plot_overlap_scatter} are drawn (black: least squ
 Poisson; solid: through the origin; dot-dash: free), and the subtitle gives the copies each slope implies
 (1/slope). y is background-subtracted and can be negative, so the Poisson fits are quasi-Poisson: the variance
 of each bin is its fitted mean plus the variance of the background, 3/26 D_bg (1 + 3/26). All fits lean towards
-high-copy bins in cells with several states. mu' comes from the X-Y line of \code{adjacency_qc}; that line's
-intercept was 1.00-1.04 on the 2026-11 data against g = 0.977 from G2 controls, so mu', and with it every k line,
+high-copy bins in cells with several states. The mu' of the X-Y line of \code{adjacency_qc} can be off: in
+tests that line's intercept was 1.00-1.04 against g = 0.977 from G2 controls, so mu', and with it every k line,
 may be off by a few percent.
+}
+\examples{
+\dontrun{
+sbird_sce <- overlap_adjacency_qc(copyCall(ploidy_correction(sbird_sce, g = g)))
+plot_adjacency_scatter(sbird_sce, "adjacency_scatter.pdf", cells = 1:10)
+}
 }

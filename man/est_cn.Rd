@@ -13,7 +13,7 @@ est_cn(values, rpcn, sigma, return_cn = F)
 
 \item{sigma}{estimate of the noise within the bins}
 
-\item{return_cn}{TRUE returns the per-value log-likelihoods and copy numbers; FALSE their sum}
+\item{return_cn}{TRUE returns the per-value log-likelihoods and copy numbers; FALSE (default) their sum}
 }
 \value{
 a list with \code{fit} (log-likelihood per value) and \code{states} (copy numbers) if

@@ -56,13 +56,14 @@ a data.frame with one row per confident band: \code{state}, \code{v_lo}, \code{v
 Confident DNA-content bands of the whole-cell call of \code{ploidy_call}: for each v on \code{v_grid}, a single
 cell with K = v + F overlap copies (r = g (K - 1)/K, exactly on the model) and \code{C} overlapping pairs gets
 the posterior of \code{ploidy_call}; v is in the band of state k when k is the argmax with posterior >=
-\code{post_min} (the posterior band, as in the prototype's reachability run). Bands of non-preferred states
+\code{post_min} (the posterior band). Bands of non-preferred states
 (\code{"non_lattice"} in \code{ploidy_call}) are included and marked \code{preferred = FALSE}. Within each band,
 \code{call_lo}-\code{call_hi} is the part that \code{ploidy_call} actually calls as that state under the
 frozen rule: preferred state, |z| <= \code{max_z}, \code{below_v} <= v < \code{above_v} and r/g <
 \code{above_rg} (NA for non-preferred states and for \code{"none"}, which never call). The sample gate is
-data-dependent and not included. A state without a row is never confident at these settings. At the defaults
-(g 0.965, F 0.17, sigma floored at 0.03, C 5e4, w 10) and \code{"248"}, the posterior band of 2 is v 1.22-2.37
+data-dependent and not included. A state without a row is never confident at these settings. With g = 0.965,
+F = 0.17, \code{"248"} and the other arguments at their defaults (sigma floored at 0.03, C = 5e4, prior
+weight 10), the posterior band of 2 is v 1.22-2.37
 (called 1.80-2.27), of 3 (non_lattice) 2.45-3.09 and of 4 3.42-4.42 (all called), while 6 and 8 have none
 (posterior of 8 at most about 0.79).
 }

@@ -1,11 +1,11 @@
-# Crossings: overlapping fragment pairs that come from ONE molecule (1.18.0; TODO B2).
+# Crossings: overlapping fragment pairs that come from ONE molecule (1.18.0).
 #
 # Two fragments of one DNA molecule cannot overlap when Tn5 cuts both strands at each insertion. A Tn5 that cuts
 # one strand only (a half-site) leaves two fragments of the same molecule whose ends cross by a few to a few
 # hundred nucleotides. These pairs are counted as overlaps (count_fragment_pairs) although they need no second
 # copy: they are the measured part of the term A of the block model (cell_block_model).
 #
-# How they are told from the overlaps of two different copies (stage2_report 11.28, stage3_report 10.3):
+# How they are told from the overlaps of two different copies:
 #   - For an overlapping pair, T is the upstream fragment and R the fragment whose start lies inside T. The
 #     offset d = (untrimmed end of T) - (start of R) runs from 11 to L - 11, L = the untrimmed length of T.
 #   - Pairs of two different molecules have no preferred offset: d is spread evenly over its range (up to the
@@ -16,7 +16,6 @@
 #   - Crossing share s = 1 - sum over the cell's 13-30 pairs of 1 / (e(L) r) / (its pairs at 13-250), on the
 #     same-orientation pairs with an upstream fragment of at least 60 nt (the share does not depend on orientation);
 #     crossings X = s * (ALL pairs of the cell at 13-250, both orientations); rho = X / fragments.
-# Ported from the 2026-11 prototype s1_as2_lib.R / s1b_frag.R (work folder 2026-11-25_block_AB).
 
 CROSS_LMIN <- 60L                   # shortest upstream fragment (untrimmed) that is used
 
@@ -116,28 +115,38 @@ cross_okbins <- function(chr, start, rows_ok, bin_size){
 #' measured on the same offsets between \code{n_ref_pairs} pairs of different cells (stratified by fragment
 #' length), and N the cell's fragments. The share s is measured on the cell's same-orientation pairs with an
 #' upstream fragment of at least 60 nt (the sum and its denominator); the crossings X apply it to ALL pairs of
-#' the cell at 13-250 nt (\eqn{W_{13-250}} in X: both orientations, every length). Only the autosomal bins of the overlap fit
-#' (\code{overlap_bin_set}, without excluded arms) that pass the near-empty mask of the cell are used.
+#' the cell at 13-250 nt (\eqn{W_{13-250}} in X: both orientations, every length). Only the autosomal bins of the
+#' overlap fit (\code{overlap_bin_set}, without excluded arms) that pass the near-empty mask of the cell are used.
 #'
-#' The fragment files are read again (colData \code{bedpe_file}), with the settings of the run
-#' (\code{metadata()$songbird}). The estimate was built and tested with \code{tag_overlap = 10} and
-#' \code{near_start_exclusion = 10}; other settings are an error. Per cell the crossings are few (about 1 per
-#' 1,000 fragments), so \code{cell_block_model} pools them per dispense block.
+#' The fragment files are read again (colData \code{bedpe_file}; they must be on disk), with the settings of the
+#' run (\code{metadata()$songbird}): the object must hold cells of \code{process.batch} runs with the same settings.
+#' The estimate was built and tested with \code{tag_overlap = 10} and \code{near_start_exclusion = 10}; other
+#' settings are an error. Per cell the crossings are few (about 1 per 1,000 fragments), so \code{cell_block_model}
+#' pools them per dispense block. \code{ploidy_correction} counts them itself when colData \code{cross_pairs} is
+#' absent.
 #'
 #' @param sbird_sce songbird object of \code{process.batch} (bedpe input), with colData \code{bedpe_file} and
 #'   \code{overlap_max_length}
-#' @param cells cells to count (logical, indices or column names); NULL = every cell with at least
-#'   \code{min_fragments}
+#' @param cells cells to count (logical, indices or column names); NULL (default) = every cell with a fragment file,
+#'   a length cap and at least \code{min_fragments}. The reference pairs are drawn from all such cells
 #' @param min_fragments cells with fewer fragments in the used bins are not counted and are not reference cells
-#' @param n_ref_pairs number of pairs of different cells for the reference
-#' @param min_bin_fraction near-empty bin threshold (as in \code{cell_excess_A})
+#'   (default 3e5)
+#' @param n_ref_pairs largest number of pairs of different cells for the reference (default 60); the cells are
+#'   paired within quartiles of their length cap, so fewer pairs are drawn when there are few cells
+#' @param min_bin_fraction near-empty bin threshold (default 0.1; as in \code{cell_block_model})
 #' @param seed seed of the draw of the reference pairs (the caller's random number state is restored)
-#' @param n_cpu number of cores
+#' @param n_cpu number of cores (default 4)
 #'
 #' @return the songbird object with colData \code{cross_fragments} (fragments in the used bins),
 #'   \code{cross_pairs} (crossings X; NA for cells that were not counted), \code{cross_share} (s) and
 #'   \code{cross_rho} (X per fragment), and \code{metadata(sbird_sce)$crossings}: the reference table, the number
 #'   of reference pairs and of their pairs at 13-250, and the settings.
+#' @examples
+#' \dontrun{
+#' # sbird_sce from process.batch(bedpes = bedpes, genome = "hg38"), with the bedpe files still on disk
+#' sbird_sce <- count_crossings(sbird_sce, n_cpu = 8)
+#' summary(sbird_sce$cross_rho)
+#' }
 #' @export
 count_crossings <- function(sbird_sce, cells = NULL, min_fragments = 3e5, n_ref_pairs = 60L, min_bin_fraction = 0.1,
                             seed = 20261125L, n_cpu = 4L){

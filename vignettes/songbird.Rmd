@@ -1,0 +1,190 @@
+---
+title: "Running Songbird on a DLP+ chip"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Running Songbird on a DLP+ chip}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+```
+
+Songbird calls absolute integer copy numbers of single cells sequenced with DLP+. It reads one fragment file
+(bedpe) per cell. Read depth gives the relative profile of a cell; the overlaps between the cell's fragments give its
+absolute scale. Fragments of one DNA molecule cannot overlap, so the share of fragment pairs that overlap rises with
+the number of copies: for k copies it is about (k − 1)/k of the rate expected for fragments from different molecules.
+
+This vignette has two parts:
+
+1. the whole pipeline of one chip, from fragment files to clones (code shown, not run: it needs real data);
+2. clones and cell-cycle labels on a small synthetic sample (run when the vignette is built).
+
+# Part 1: one chip, from fragment files to clones
+
+## Inputs
+
+| Input | Required | Used by |
+|---|---|---|
+| one fragment file per cell (`<cell>.bam.bedpe.gz`), cell IDs ending in `-R##-C##` (chip row and column) | yes | everything |
+| DLP hmmcopy metrics (`hmmcopy_metrics.csv.gz`) of every sample on the chip | yes, for index hopping | `read_well_metadata()`, `well_exposure()` |
+| DLP alignment metrics | no | `read_well_metadata()` |
+| a replication-timing track (e.g. 4DN Repli-seq, see `?bin_rt_track`) | no; without it no cell is flagged as S phase | `bin_rt_track()`, `sphase_score()` |
+| genome annotation package (`QDNAseq.hg38`) | yes | `process.batch()` |
+
+The pipeline is validated on hg38 with 500-kb bins. Cells need at least 100,000 fragments for a call, and calls
+below 300,000 fragments carry a `low_depth` warning.
+
+The fragment files come from the merged BAM of the DLP+ pipeline:
+
+```{r}
+library(Songbird)
+split_merged_bam("normal/alignment/all_cells_bulk.bam", outdir = "normal", cores = 8,
+                 metadata_files = c("normal/alignment/alignment_metrics.csv.gz",
+                                    "normal/hmmcopy/hmmcopy_metrics.csv.gz"))
+```
+
+## Stage 1, per sample: counts and the measured terms
+
+```{r}
+bedpes <- list.files("normal/individualBams", pattern = "\\.bedpe(\\.gz)?$", full.names = TRUE)
+sce <- process.batch(bedpes = bedpes, genome = "hg38", n_cpu = 24)
+
+# chip positions and read totals from the DLP metrics
+wm <- read_well_metadata("normal/metadata/alignment_metrics.csv.gz",
+                         "normal/metadata/hmmcopy_metrics.csv.gz", cell_ids = colnames(sce))
+sce <- add_well_metadata(sce, wm)
+
+sce <- dispense_blocks(sce)                          # wells in dispense order, 8 rows per block
+g <- fit_overlap_g_pairs(sce, n_pairs = 40)$g        # calibration factor g, from pairs of different cells
+sce$overlap_g <- g
+sce <- count_crossings(sce, n_cpu = 24)              # same-molecule overlaps (the term A)
+rt <- bin_rt_track(sce, "RT_track.rds", cell_type = "mean")
+sce <- sphase_score(sce, rt, cells_per_well = 1)     # S-phase flag (colData s_phase)
+sce_normal <- sce; bedpes_normal <- bedpes
+# the same lines for the tumour sample (tumour/individualBams, tumour/metadata) give sce_tumour and bedpes_tumour
+```
+
+`process.batch()` bins the fragments (depth corrected for GC and mappability by QDNAseq), segments the depth by
+wavelets, and counts per bin the overlapping fragment pairs (`overlap_C`) and their expectation (`overlap_E_panel`)
+from where the run's other cells have fragment starts. `fit_overlap_g_pairs()` and `count_crossings()` read the
+fragment files again, so they must stay at their paths.
+
+## Stage 2, per chip: index hopping
+
+Index hopping moves library molecules between wells of the same row and column. Songbird counts "twins", identical
+fragments in two wells, over all wells of the chip, and fits the hopped share of each well.
+
+```{r}
+exposure <- well_exposure(read_well_metadata(hmmcopy_metrics = c("normal/metadata/hmmcopy_metrics.csv.gz",
+                                                                 "tumour/metadata/hmmcopy_metrics.csv.gz")))
+wells <- chip_wells(c(bedpes_normal, bedpes_tumour),
+                    experiment = rep(c("normal", "tumour"), c(length(bedpes_normal), length(bedpes_tumour))),
+                    M = exposure)
+fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))
+```
+
+## Stage 3, per sample: scale, copy numbers, QC and clones
+
+```{r}
+sce <- sce_tumour                                    # the same steps for each sample
+sce <- add_contamination(sce, fit)                   # hopped share per well (colData contam_hop)
+profiles <- list(normal = average_profile(sce_normal), tumour = average_profile(sce_tumour))
+dp <- hop_donor_profile(sce, fit, profiles)          # shape of the hopped DNA
+sce <- ploidy_correction(sce, g = unique(sce$overlap_g), block_args = list(donor_profile = dp))   # the block model
+sce <- copyCall(sce)                                 # assay "copy"
+sce <- identify_subclones(sce)                       # colData "subclone" (0 = fits no clone)
+sce <- cell_cycle_label(sce)                         # S from s_phase; G1 / between / G2 / >G2 per clone
+
+# QC: the checks behind the default fail and warn sets of qc_overall()
+sce <- overlap_qc(sce)
+sce <- overlap_adjacency_qc(sce)
+sce <- ploidy_mode_qc(sce)
+sce <- cell_qc_score(sce)
+sce <- qc_overall(sce)                               # one verdict per cell: pass, warn or fail
+table(sce$qc_overall)
+```
+
+`ploidy_correction()` runs the block model (`?cell_block_model`). For a segment with k copies the expected number of
+overlapping pairs is
+
+    mu = g * E * [1 - (1 - A) * k / (k + f)^2],    f = phi_b * q_avg + P * h / (1 - h) * q_donor
+
+with E the expectation for fragments of different molecules, g the calibration factor, A the share of
+same-molecule pairs that overlap anyway (measured from the crossings), phi_b the ambient DNA of the dispense block,
+q_avg the profile of the block's average cell, P the cell's mean copy number, h the hopped share of the well and
+q_donor the profile of the donors. A and phi_b are constants of the dispense block, taken from the cells with at
+least 300,000 fragments; every cell with at least 100,000 fragments is then called with them. Nothing is fitted per
+cell, and nothing is carried from one sample to another.
+
+## The same, with the run driver
+
+`inst/scripts/songbird_chip.R` runs these stages for all samples of a chip from one config file, writes the objects,
+tables and logs, and stops on any missing input:
+
+```{r}
+file.copy(system.file("scripts", "config_template.R", package = "Songbird"), "my_chip.R")
+# fill in my_chip.R, then in a shell:
+#   Rscript "$(Rscript -e 'cat(system.file("scripts", "songbird_chip.R", package = "Songbird"))')" my_chip.R all
+```
+
+# Part 2: clones and cell-cycle labels on a synthetic sample
+
+This part runs. It builds a sample of 190 cells on chromosomes 1 to 6: 60 normal cells, 80 cells of a tumour clone
+with four arm-level changes, 30 cells of a subclone with two more, and 20 tumour cells in G2 (twice the tumour
+profile). Each cell has continuous copies (`segmented`, in reads) and integer calls (`copy`), as `copyCall()` leaves
+them.
+
+```{r synthetic, eval = TRUE}
+library(Songbird)
+set.seed(1)
+arms <- utils::read.delim(system.file("extdata", "arms_hg38.tsv", package = "Songbird"),
+                          comment.char = "#", colClasses = c(chr = "character"))
+bins <- do.call(rbind, lapply(as.character(1:6), function(ch) {
+  len <- arms$chr_end[arms$chr == ch]
+  cen <- (arms$cen_start[arms$chr == ch] + arms$cen_end[arms$chr == ch]) / 2
+  st <- seq(1, len, by = 5e5)
+  en <- pmin(st + 5e5 - 1, len)
+  data.frame(chr = ch, start = st, end = en, arm = paste0(ch, ifelse((st + en) / 2 < cen, "p", "q")))
+}))
+profile <- function(changes) { p <- rep(2, nrow(bins)); p[bins$arm %in% names(changes)] <- changes[bins$arm[bins$arm %in% names(changes)]]; p }
+tumour <- c("1q" = 3, "2p" = 1, "3q" = 3, "5p" = 4)
+groups <- list(normal = list(p = profile(c()), n = 60, mult = 1),
+               tumour = list(p = profile(tumour), n = 80, mult = 1),
+               subclone = list(p = profile(c(tumour, "4q" = 3, "6p" = 1)), n = 30, mult = 1),
+               tumour_G2 = list(p = profile(tumour), n = 20, mult = 2))
+cells <- lapply(groups, function(g) replicate(g$n, pmax(g$p * g$mult + rnorm(nrow(bins), sd = 0.15), 0.05)))
+X <- do.call(cbind, cells)
+colnames(X) <- paste0("cell", seq_len(ncol(X)))
+truth <- rep(names(groups), vapply(groups, `[[`, 0, "n"))
+sce <- SingleCellExperiment::SingleCellExperiment(
+  assays = list(copy = round(X), segmented = X * 50),
+  colData = S4Vectors::DataFrame(truth = truth, copy_anchor = "excess", scale_rpcn = 50, qc_low_depth = FALSE,
+                                 s_phase = FALSE, A_status = "ok", corr.ploidy = colMeans(round(X)),
+                                 ploidy_source = "excess", row.names = colnames(X)))
+SummarizedExperiment::rowData(sce) <- S4Vectors::DataFrame(chr = bins$chr, start = bins$start, end = bins$end,
+                                                           overlap_bin_set = TRUE, arm_excluded = FALSE)
+S4Vectors::metadata(sce)$songbird <- list(genome = "hg38")
+dim(sce)
+```
+
+`identify_subclones()` runs `leiden_clones()`. It compares the shapes of the profiles: copies in 5-Mb windows inside
+arms, divided by a robust level of each cell, so the G2 cells stay with their clone.
+
+```{r clones, eval = TRUE}
+sce <- identify_subclones(sce)
+table(truth = sce$truth, clone = sce$subclone)
+```
+
+`cell_cycle_label()` gives "S" only to cells flagged by `sphase_score()` (none here), and labels the other cells by
+their ploidy relative to the G1 cells of their own clone.
+
+```{r cycle, eval = TRUE}
+sce <- cell_cycle_label(sce)
+table(truth = sce$truth, label = sce$cycle_label)
+```
+
+```{r heatmap, eval = TRUE, fig.width = 7, fig.height = 5}
+plot_heatmap(sce, assay_name = "copy", row_split = sce$subclone)
+```

@@ -1,4 +1,4 @@
-# Per-well metadata from the DLP+ metrics tables (TODO Q.D2, Q.D3; data-handling plan of 2026-11-14): plate
+# Per-well metadata from the DLP+ metrics tables: plate
 # position, sequencing depth, duplicate rate, library size, DLP quality and S-phase call, read from explicit file
 # paths (never searched for), joined into a songbird object by cell ID. Also the provenance helper shared by
 # split_merged_bam() and process.batch().
@@ -100,7 +100,8 @@ read_metrics_files <- function(files, what){
 #' \dontrun{
 #' # the tables copied next to the fragments by split_merged_bam(metadata_files = )
 #' wm <- read_well_metadata("split_out/metadata/alignment_metrics.csv.gz",
-#'                          "split_out/metadata/hmmcopy_metrics.csv.gz", cell_ids = colnames(sbird_sce))
+#'                          "split_out/metadata/hmmcopy_metrics.csv.gz",
+#'                          cell_ids = colnames(sbird_sce))
 #' sbird_sce <- add_well_metadata(sbird_sce, wm)
 #' }
 #' @export
@@ -156,24 +157,31 @@ read_well_metadata <- function(alignment_metrics = NULL, hmmcopy_metrics = NULL,
 
 #' well_exposure
 #'
-#' Sequencing exposure of each well, as used by the plate contamination model (prototype \code{p4_twins.R}):
-#' \code{M} = \code{well_total_reads} / 2, the read pairs sequenced, and \code{s} = min(1, M (1 -
-#' \code{well_duplicate_fraction}) / \code{well_library_size}), the share of the well's library that was sequenced.
-#' As in the prototype, a library size of 0 gives \code{s} = 1 when \code{M} > 0 (the formula's limit).
+#' Sequencing exposure of each well, as used by the plate contamination model (\code{chip_wells(M = )},
+#' \code{fit_chip_contamination}): \code{M} = \code{well_total_reads} / 2, the read pairs sequenced, and \code{s} =
+#' min(1, M (1 - \code{well_duplicate_fraction}) / \code{well_library_size}), the share of the well's library that was
+#' sequenced. A library size of 0 gives \code{s} = 1 when \code{M} > 0 (the formula's limit).
 #'
 #' \code{\link{fit_chip_contamination}} uses its foreign-read scale only when every well in the fit has a finite
 #' \code{M} > 0 and \code{s} > 0; a single fitted well with \code{s} NA switches the whole chip to observed twin
-#' shares. \code{fill = "median"} gives such wells the median \code{s} of \code{wm}, as the prototype did (there over
-#' the chip's wells, so pass one chip's wells).
+#' shares. \code{fill = "median"} gives such wells the median \code{s} of the wells in \code{wm} (so pass the wells
+#' of one chip).
 #'
 #' @param wm per-well metadata from \code{\link{read_well_metadata}} (a data.frame with \code{cell_id})
 #' @param fill \code{"none"} (default): \code{s} is NA where it cannot be computed; \code{"median"}: those wells get
-#'   the median of the other wells' \code{s} (\code{p4_twins.R} L215)
+#'   the median of the other wells' \code{s}
 #'
 #' @return a data.frame with \code{cell_id}, \code{M} and \code{s}. \code{M} is NA where \code{well_total_reads} is
 #'   missing; \code{s} is NA (unless filled) where an input is missing (a column absent or a value NA), where
 #'   \code{M} and the library size are both 0, or where the inputs are invalid (a negative library size, or a
 #'   negative result)
+#' @examples
+#' wm <- data.frame(cell_id = c("c-R1-C1", "c-R1-C2", "c-R2-C1"),
+#'                  well_total_reads = c(2e6, 1e6, 3e6),
+#'                  well_duplicate_fraction = c(0.10, 0.20, 0.15),
+#'                  well_library_size = c(4e6, NA, 2e6))
+#' well_exposure(wm)
+#' well_exposure(wm, fill = "median")
 #' @export
 well_exposure <- function(wm, fill = c('none', 'median')){
   fill <- match.arg(fill)
@@ -183,9 +191,9 @@ well_exposure <- function(wm, fill = c('none', 'median')){
   dup <- col('well_duplicate_fraction')
   lib <- col('well_library_size')
   lib[lib < 0] <- NA                       # not a library size
-  s <- pmin(1, M * (1 - dup) / lib)        # p4_twins.R L214: lib 0 with M > 0 gives min(1, Inf) = 1; 0 / 0 is NaN
+  s <- pmin(1, M * (1 - dup) / lib)        # lib 0 with M > 0 gives min(1, Inf) = 1; 0 / 0 is NaN
   s[!is.finite(s) | s < 0] <- NA
-  if(fill == 'median') s[is.na(s)] <- stats::median(s, na.rm = TRUE)   # p4_twins.R L215
+  if(fill == 'median') s[is.na(s)] <- stats::median(s, na.rm = TRUE)
   data.frame(cell_id = wm$cell_id, M = M, s = s, stringsAsFactors = FALSE)
 }
 
@@ -210,6 +218,13 @@ check_well_metadata <- function(wm){
 #' @param wm per-well metadata, e.g. from \code{\link{read_well_metadata}}: a data.frame with \code{cell_id}
 #'
 #' @return the songbird object with the columns of \code{wm} in colData
+#' @examples
+#' ids <- c("c-R1-C1", "c-R1-C2", "c-R2-C1")
+#' sce <- SingleCellExperiment::SingleCellExperiment(
+#'   assays = list(counts = matrix(0, nrow = 2, ncol = 3, dimnames = list(NULL, ids))))
+#' wm <- data.frame(cell_id = c("c-R1-C1", "c-R2-C1"), well_total_reads = c(2e6, 3e6))
+#' sce <- add_well_metadata(sce, wm)
+#' sce$well_total_reads   # NA for the cell without metadata
 #' @export
 add_well_metadata <- function(sbird_sce, wm){
   wm <- check_well_metadata(wm)

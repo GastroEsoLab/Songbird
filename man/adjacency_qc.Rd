@@ -2,7 +2,7 @@
 % Please edit documentation in R/overlapQC.R
 \name{adjacency_qc}
 \alias{adjacency_qc}
-\title{adjacency_qc}
+\title{QC of each cell against the line of overlaps and same-molecule neighbours}
 \usage{
 adjacency_qc(
   sbird_sce,
@@ -32,11 +32,13 @@ adjacency_qc(
 \item{min_cells}{minimum number of cells per group for a fit}
 }
 \value{
-the songbird object with colData \code{adj_X}, \code{adj_Y}, \code{adj_z}, \code{adj_g},
-  \code{adj_mu}, \code{adj_r2} and \code{qc_adjacency} (TRUE / FALSE, or NA where the line does not hold)
+the songbird object with colData \code{adj_X} (X), \code{adj_Y} (Y), \code{adj_z} (the cell's z; NA in a
+  group without a fit), \code{adj_g} (intercept of the group's line), \code{adj_mu} (mu' = -intercept / slope; NA
+  for a slope >= 0), \code{adj_r2} (R^2 of the group's line) and \code{qc_adjacency} (TRUE / FALSE, or NA where
+  the line does not hold)
 }
 \description{
-Checks each cell against the line that links two independent signals (2026-11 review, P4):
+Checks each cell against the line that links two independent signals:
 \itemize{
   \item X = sum C / sum E, the uncalibrated overlap ratio over the HMM bins. Overlaps come from other copies:
     X = g * (1 - H), where H is the N^2-weighted mean of 1/k;
@@ -49,8 +51,9 @@ The line is fitted on the cells whose ploidy made copy calls (\code{ploidy_sourc
 "excess" or "window"; all cells when the column is absent); every cell with X and Y gets a z. The source of
 a second run of the overlap HMM (\code{hmm_source}) is not read.
 Cells with |z| > \code{max_z} (residual / (1.4826 MAD)) are flagged. Flags are only set when the line holds
-(R^2 >= \code{min_r2}, negative slope); otherwise they are NA and a warning is given. In run 139566A the line
-held in all three samples (R^2 0.93-0.95, HEK included). The intercept is NOT a substitute for
+(R^2 >= \code{min_r2}, negative slope); otherwise they are NA and a warning is given. On one test chip the line
+held in all three samples (R^2 0.93-0.95, HEK cells included); on other chips it need not hold, which is why
+\code{overlap_adjacency_qc} takes its scale from the cells instead. The intercept is NOT a substitute for
 \code{fit_overlap_g}: the overlap rate is about 4\% above (k - 1)/k at 2 copies but about 2\% below it at 4 and
 more, so the line through G1 and G2 cells extrapolates to 1.00-1.04 instead of the 0.977 fitted on G2 cells.
 }

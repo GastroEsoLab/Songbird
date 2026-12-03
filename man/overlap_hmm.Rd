@@ -28,21 +28,22 @@ overlap_hmm(
 \item{sbird_sce}{songbird object with the assays overlap_N, overlap_C and overlap_E_panel / overlap_E_mask,
 and (for the ceiling) segmented}
 
-\item{expectation}{'panel' or 'mask': which expected counts to use}
+\item{expectation}{'panel' (default) or 'mask': which expected counts to use}
 
-\item{g}{calibration factor (1 = uncalibrated): one finite number > 0, or one value per cell}
+\item{g}{calibration factor (default 1 = uncalibrated): one finite number > 0, or one value per cell}
 
-\item{states}{copy-number states}
+\item{states}{copy-number states (default 1-12)}
 
-\item{min_fragments}{minimum number of fragments in the HMM bins for the HMM ploidy to be used}
+\item{min_fragments}{minimum number of fragments in the HMM bins for the HMM ploidy to be used (default 3e5)}
 
-\item{min_fragments_pooled}{minimum number of fragments in the HMM bins for the pooled ratio to be used}
+\item{min_fragments_pooled}{minimum number of fragments in the HMM bins for the pooled ratio to be used
+(default 1e5)}
 
 \item{eps}{emission floor of the 1-copy state (fraction of E), see \code{hmm_overlap}}
 
-\item{min_bin_fraction}{bins with fewer fragments than this fraction of the cell's median per bin are left
-out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0 every state
-fits equally). Their \code{hmm_cn} is NA.}
+\item{min_bin_fraction}{bins with fewer fragments than this fraction (default 0.1) of the cell's median per bin
+are left out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0
+every state fits equally). Their \code{hmm_cn} is NA.}
 
 \item{n_cpu}{number of cores; NULL uses all but one}
 
@@ -50,20 +51,21 @@ fits equally). Their \code{hmm_cn} is NA.}
 tetraploid cell, fits); bins called above it are unidentified. Stored per cell as
 \code{hmm_max_identified_state} for \code{copyCall}.}
 
-\item{min_identified_share}{HMM cells with a smaller share of identified bins are \code{"above_range"}. For a
-uniform genome the share acts as a cutoff on its copies near the ceiling (the 2026-11 prototype at limit 8:
-about 8.5 copies at 0.5 and 8.0 at 0.8).}
+\item{min_identified_share}{HMM cells with a smaller share of identified bins are \code{"above_range"}
+(default 0.5). For a uniform genome the share acts as a cutoff on its copies near the ceiling (in tests at
+a ceiling of 8: about 8.5 copies at 0.5 and 8.0 at 0.8).}
 
-\item{F}{per-cell offset in copies: a number, one value per cell, a colData column name, or "cell" (estimated
-per cell, see above). The HMM uses the well offset \code{cells_per_well * F}. Non-finite values are replaced
-by 0 with a warning.}
+\item{F}{per-cell offset in copies (default 0): a number, one value per cell, a colData column name, or "cell"
+(estimated per cell, see above). The HMM uses the well offset \code{cells_per_well * F}. Non-finite values
+are replaced by 0 with a warning.}
 
 \item{cells_per_well}{cells per well N: a number, one value per cell, or a colData column name. Only used where
 F is not 0.}
 
 \item{F_window, F_max, F_passes, min_modal_bins}{used only with \code{F = "cell"}: the window of the well offset
-in one copy (default [-0.1, 0.9)), the per-cell F above which a cell is unreliable, the maximum number of HMM
-passes in all, and the minimum number of modal-state bins (see \code{cell_offset_F})}
+in one copy (default [-0.1, 0.9)), the per-cell F above which a cell is unreliable (default 0.6), the
+maximum number of HMM passes in all (default 3), and the minimum number of modal-state bins (default 50; see
+\code{cell_offset_F})}
 }
 \value{
 the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins) and
@@ -76,7 +78,8 @@ the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA ou
       (the setting);
     \item \code{hmm_source} (1.15.0): the source of this run per cell, the same values as
       \code{ploidy_source}. \code{ploidy_source} itself is written only when the overlap HMM is the estimate
-      that makes the copy calls; after \code{ploidy_correction(method = "excess")} or \code{"window"} it and
+      that makes the copy calls; after \code{ploidy_correction} with the default method \code{"block"}, or
+      with \code{"excess"} or \code{"window"} (\code{metadata()$ploidy_method} "excess" or "window"), it and
       \code{corr.ploidy} are left as they are (a message says so), and this run is a second opinion;
     \item \code{hmm_frac_modal}, \code{hmm_bins}, \code{overlap_fragments} (fragments in the HMM bins);
     \item \code{pooled_ploidy}: K - N F with K = 1/(1 - r/g) over the HMM's bins, near-empty bins left out (K with
@@ -96,12 +99,14 @@ the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA ou
   earlier \code{hmm_cn}. A colData column given as \code{F} or \code{cells_per_well} is kept (with
   \code{F = "F_cell"}, so is \code{F_cells_per_well}, the N of F_cell).
   A cell whose \code{hmm_overlap} call fails gets NA HMM results, and a warning names it with the first error;
-  the other cells are not affected (1.9.0; before, the error stopped the call with \code{n_cpu = 1}, and spoilt
-  the cells sharing its core otherwise).
+  the other cells are not affected (1.9.0).
 }
 \description{
 Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},
-using the autosomal bins of \code{overlap_bin_set}, and sets each cell's overlap-based ploidy.
+using the autosomal bins of \code{overlap_bin_set}, and sets each cell's overlap-based ploidy. This is the
+older estimate of \code{ploidy_correction(method = "overlap")} (the default of 1.5.0 to 1.14.0). The default
+estimate since 1.18.0 is the block model (\code{cell_block_model}); run on such an object, this function is a
+second opinion (see \code{hmm_source} below).
 }
 \details{
 \strong{Ploidy source.} The cell's ploidy source is set in this order (fragments counted in those bins, r the
@@ -165,7 +170,7 @@ cell whose passes stopped by that rule (or whose next offset would repeat its la
 that ran out of \code{F_passes}; FALSE cells are named in a message. This needs a calibrated g (the cross-cell
 g of \code{fit_overlap_g_pairs}); with g = 1 a warning is given.
 
-\strong{Limits of F = "cell"} (1.9.0 review):
+\strong{Limits of F = "cell"} (1.9.0):
 \itemize{
   \item \emph{Pass 1 at F = 0.} A k-copy bin reads like k + F, and the Poisson boundary between the states k and
     k + 1 lies near k + k/(2k + 1): 2.40 at k = 2 and 3.43 at k = 3. With F >= about 0.4, pass 1 therefore pools

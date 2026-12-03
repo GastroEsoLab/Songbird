@@ -1,10 +1,7 @@
-# Clones by Leiden clustering of profiles with pairwise merging (1.20.0; TODO.md D2). Port of the prototype c1c
-# (/mnt/data00/karol/songbird/2026-12-02_sphase_subclones/scripts/c1c.R), as run in the comparison of clustering designs
-# (arm C1: /mnt/data00/karol/songbird/2026-12-02_c9_combined/arms/arm_c1c.R with the core of 1.19.0;
-# reviews/stage3_report.md section 15). The steps are those of the prototype; the bins and windows come from cc_rows and the
+# Clones by Leiden clustering of profiles with pairwise merging (1.20.0). The bins and windows come from cc_rows and the
 # called cells and reads per copy follow cc_prep (R/clones.R), as in consensus_clones.
 #
-# Internal constants of the method (fixed in the prototype before any scoring):
+# Internal constants of the method (fixed before any scoring):
 LC_CLIP <- 3            # the relative profile is clipped to [0, 3]
 LC_LEVEL_CAP <- 3       # robust level of a cell: its windows capped at 3 x its median window
 LC_FLAT_SS <- 5         # a consensus with sum over windows of (r - 1)^2 below 5 is flat: no compression is fitted to it
@@ -18,10 +15,11 @@ LC_REFINE_ROUNDS <- 5L  # rounds of refinement
 #' Calls clones (subclones) from the shapes of the copy-number profiles: a graph of the cells is cut into many small groups
 #' by Leiden clustering, and groups are merged two at a time until every pair left differs by a clonal copy-number change.
 #' The default of \code{\link{identify_subclones}} from 1.20.0 on. It replaces \code{\link{consensus_clones}} (1.19.0)
-#' as the default: on chip 139512A one clustering over a normal and a tumour sample gave tumour clones that changed with
-#' the number of normal cells in the object (the valley rule of the divisive splits counted the cells of a third
-#' population as cells between two clones), while this method gave the same tumour clones with 0 to 100\% of the normal
-#' sample added (adjusted Rand index of the tumour cells at least 0.996; \code{reviews/stage3_report.md} section 15).
+#' as the default: on the test chip (one normal and one tumour sample) one clustering over both samples with
+#' \code{consensus_clones} gave tumour clones that changed with the number of normal cells in the object (the valley
+#' rule of the divisive splits counted the cells of a third population as cells between two clones), while this method
+#' gave the same tumour clones with 0 to 100\% of the normal sample added (adjusted Rand index of the tumour cells at
+#' least 0.996).
 #'
 #' \strong{Features.} The autosomal fit bins (\code{overlap_bin_set}, not on an excluded arm) in genome order; the
 #' continuous copies x = segmented / (reads per copy), NA where the copy call is NA. The reads per copy are colData
@@ -36,10 +34,9 @@ LC_REFINE_ROUNDS <- 5L  # rounds of refinement
 #'
 #' \strong{Core cells} shape the clones: called, not \code{qc_low_depth}, \code{A_status} "ok" and \code{s_phase}
 #' FALSE (NA counts as not FALSE: cells that were not scored stay out). With \code{s_phase_core = "flat"} (not the
-#' default; the prototype's rule for S-flagged cells, while cells that were not scored stay out, unlike in the
-#' prototype), a cell flagged as S phase joins the core when its roughness is at most the
-#' \code{rough_q} quantile of the roughness of the other eligible cells (not low depth, status ok, \code{s_phase}
-#' FALSE) of its sample. Missing columns: without \code{qc_low_depth} no cell counts as low depth, without
+#' default), a cell flagged as S phase joins the core when its roughness is at most the \code{rough_q} quantile of the
+#' roughness of the other eligible cells (not low depth, status ok, \code{s_phase} FALSE) of its sample; cells that
+#' were not scored still stay out. Missing columns: without \code{qc_low_depth} no cell counts as low depth, without
 #' \code{A_status} every cell counts as "ok", without \code{s_phase} (\code{\link{sphase_score}} not run) no cell is kept
 #' out as S phase (with a warning).
 #'
@@ -83,30 +80,30 @@ LC_REFINE_ROUNDS <- 5L  # rounds of refinement
 #' \code{by}) are called from that sample's cells alone, with the same parameters and seed (the result for a sample
 #' equals a run on the sample alone); then clones of different samples are matched with the merge rule (two clones
 #' whose consensus profiles do not differ are the same clone), by complete linkage, at most one clone per sample, the
-#' closest pairs first. \code{by = FALSE} clusters all cells of the object together, as one sample: on chip 139512A one
+#' closest pairs first. \code{by = FALSE} clusters all cells of the object together, as one sample: on the test chip one
 #' clustering over the normal and the tumour sample gave the same tumour clones as the tumour sample alone.
 #'
 #' \strong{Limits.} Two populations whose difference covers less than about half of every arm (the arm median does not
-#' reach \code{delta}) and fewer than \code{run_windows} consecutive windows are one clone. A group with fewer than \code{min_size} core cells is never a clone. A small clone that holds two
-#' groups near that size can stay one clone: on chip 139512A a 31-cell clone of T1 with a gain of chr7 holds cells of
-#' both chr18 lineages (15 and 16 cells; 11 and 12 core cells). The clone also holds a few core cells with very noisy
-#' profiles; in the squared distances between its core cells of different chr18 state chr18 makes up about a tenth, and a
-#' cell's nearest neighbours share its
-#' chr18 state no more often than by chance, so the graph does not separate the two halves. \emph{Chaining}: two
-#' populations that differ by the rule can end up in one clone when a third population lies between them (similar to
-#' each by the rule): the closest pair is merged first and its consensus then resembles the third population (on
-#' synthetic data, 40 cells with a 45-Mb gain joined the normal clone when 40 or more cells with a 25-Mb gain at the same
-#' place were present; a merge that requires every pair of the merged Leiden groups to pass the rule was tried: it did not
-#' prevent this, and it split N1 of chip 139512A into 7 clones). A group of at most \code{k} + 2 cells gets a (nearly)
-#' complete neighbour graph and,
-#' at resolution 1 or below, is one Leiden group: a sample with so few core cells (a warning is given), or, when
-#' 2 x \code{min_size} <= \code{k} + 2 (a warning is given), a clone of 2 x \code{min_size} to \code{k} + 2 core cells in
-#' the divisive check. There is no doublet model: a cell made of tumour and normal DNA (a
-#' doublet or a heavily contaminated well) goes to the clone it fits best, often the normal clone or, with a compression
-#' of at least the lower limit, a tumour clone (on chip 139512A, 36 cells with the tumour signature, ploidy about 4, sit
-#' in the normal clone of T1); clone 0 holds few cells. A window without data counts as flat (r = 1), so a cell with
-#' many such windows looks flatter than it is. The parameters were fixed on chip 139512A (N1 as the negative control, T1
-#' as the positive one).
+#' reach \code{delta}) and fewer than \code{run_windows} consecutive windows are one clone. A group with fewer than
+#' \code{min_size} core cells is never a clone. A small clone that holds two groups near that size can stay one clone:
+#' on the test chip a 31-cell clone of the tumour sample with a gain of chr7 holds cells of both chr18 lineages (15 and
+#' 16 cells; 11 and 12 core cells). The clone also holds a few core cells with very noisy profiles; in the squared
+#' distances between its core cells of different chr18 state chr18 makes up about a tenth, and a cell's nearest
+#' neighbours share its chr18 state no more often than by chance, so the graph does not separate the two halves.
+#' \emph{Chaining}: two populations that differ by the rule can end up in one clone when a third population lies
+#' between them (similar to each by the rule): the closest pair is merged first and its consensus then resembles the
+#' third population (on synthetic data, 40 cells with a 45-Mb gain joined the normal clone when 40 or more cells with a
+#' 25-Mb gain at the same place were present; a merge that requires every pair of the merged Leiden groups to pass the
+#' rule was tried: it did not prevent this, and it split the normal sample of the test chip into 7 clones). A group of
+#' at most \code{k} + 2 cells gets a (nearly) complete neighbour graph and, at resolution 1 or below, is one Leiden
+#' group: a sample with so few core cells (a warning is given), or, when 2 x \code{min_size} <= \code{k} + 2 (a warning
+#' is given), a clone of 2 x \code{min_size} to \code{k} + 2 core cells in the divisive check. There is no doublet
+#' model: a cell made of tumour and normal DNA (a doublet or a heavily contaminated well) goes to the clone it fits
+#' best, often the normal clone or, with a compression of at least the lower limit, a tumour clone (on the test chip,
+#' 36 cells with the tumour signature, ploidy about 4, sit in the normal clone of the tumour sample); clone 0 holds few
+#' cells. A window without data counts as flat (r = 1), so a cell with many such windows looks flatter than it is. The
+#' parameters were fixed on one chip (the normal sample as the negative control, the tumour sample as the positive
+#' one).
 #'
 #' @param sbird_sce songbird object after \code{copyCall}, made from fragment files (assays \code{copy} and
 #'   \code{segmented}; rowData \code{overlap_bin_set}; colData \code{copy_anchor}; usually \code{qc_low_depth},
@@ -130,7 +127,7 @@ LC_REFINE_ROUNDS <- 5L  # rounds of refinement
 #' @param fit_max lowest clone-0 threshold of the median residual, in copies
 #' @param noise_k the clone-0 threshold in multiples of the cell's window noise (in copies)
 #' @param s_phase_core "exclude" (default: no S-flagged cell in the core) or "flat" (S-flagged cells with a flat
-#'   profile may join the core; the prototype's rule for S-flagged cells, but cells that were not scored stay out)
+#'   profile may join the core; cells that were not scored stay out)
 #' @param rough_q with \code{s_phase_core = "flat"}: quantile of the roughness of the eligible cells outside S phase
 #'   below which an S-flagged cell is flat
 #' @param seed random seed of the Leiden clustering, the same for every sample (a whole number; the random state of the
@@ -156,6 +153,17 @@ LC_REFINE_ROUNDS <- 5L  # rounds of refinement
 #'   divisive check: round, intermediate cluster, core cells, sizes of the parts), \code{unassigned} (cells in clone 0)
 #'   and \code{s_phase_core} (mode, cells flagged, rescued, the roughness cut)
 #' @seealso \code{\link{identify_subclones}}, \code{\link{consensus_clones}}, \code{\link{cell_cycle_label}}
+#' @examples
+#' \dontrun{
+#' bedpes <- list.files('individualBams', pattern = 'bedpe', full.names = TRUE)
+#' sbird_sce <- process.batch(bedpes = bedpes, genome = 'hg38')
+#' g <- fit_overlap_g_pairs(sbird_sce, n_pairs = 40)$g
+#' sbird_sce <- sphase_score(sbird_sce, rt)   # rt from bin_rt_track(); S cells stay out of the core
+#' sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+#' sbird_sce <- leiden_clones(sbird_sce)           # the same as identify_subclones(sbird_sce)
+#' table(sbird_sce$subclone, useNA = 'ifany')
+#' S4Vectors::metadata(sbird_sce)$clones$subclone$clones
+#' }
 #' @export
 leiden_clones <- function(sbird_sce, by = NULL, column_name = 'subclone', min_size = 10, delta = 0.6, window = 10,
                           arm_windows = 3, run_windows = 6, n_pc = 20, k = 15, resolution = 1, compression = c(0.4, 1.25),
@@ -193,7 +201,7 @@ leiden_clones <- function(sbird_sce, by = NULL, column_name = 'subclone', min_si
     if(anyNA(smp)) message('leiden_clones: ', sum(is.na(smp)), ' cell(s) without a value in ', by, ' are not clustered (NA)')
   }
   if(is.null(cd$s_phase)) warning('leiden_clones: no colData s_phase (sphase_score not run); S-phase cells cannot be kept out of the core')
-  # review F2 (1.20.0): a group of at most k + 2 cells gets a (nearly) complete neighbour graph with equal weights, and Leiden
+  # 1.20.0: a group of at most k + 2 cells gets a (nearly) complete neighbour graph with equal weights, and Leiden
   # returns one cluster; the divisive check therefore cannot split clones of 2 x min_size to k + 2 core cells
   if(2 * min_size <= k + 2 && resolution <= 1) warning('leiden_clones: with min_size = ', min_size, ' and k = ', k, ', the divisive check cannot split clones of ',
                                     2 * min_size, ' to ', k + 2, ' core cells (their neighbour graph is nearly complete); use k below 2 x min_size - 2')
@@ -217,7 +225,7 @@ leiden_clones <- function(sbird_sce, by = NULL, column_name = 'subclone', min_si
     }
     sinfo <- list(called = length(D$called), core = sum(D$core),
                   s_phase_core = list(mode = s_phase_core, flagged = D$n_sflag, rescued = D$n_rescued, roughness_cut = D$rough_cut))
-    # review F2 (1.20.0): the graph of max(3, min_size) to k + 2 core cells is (nearly) complete; at resolution <= 1 Leiden finds one group
+    # 1.20.0: the graph of max(3, min_size) to k + 2 core cells is (nearly) complete; at resolution <= 1 Leiden finds one group
     # (2 cells: no edge; every cell is its own group, see lc_cluster)
     if(sum(D$core) >= max(3L, P$min_size) && sum(D$core) <= P$k + 2 && P$res <= 1){
       warning('leiden_clones: ', if(length(samples) > 1) paste0('sample ', s, ': ') else '', sum(D$core), ' core cells for k = ', P$k,
@@ -348,7 +356,7 @@ lc_prep <- function(S, P, rows, cols){
        n_sflag = n_sflag, n_rescued = n_rescued, rough_cut = rough_cut)
 }
 
-# ---------- the steps of the method (prototype c1c) ----------
+# ---------- the steps of the method ----------
 # Leiden clusters of the columns of r (windows x cells)
 lc_cluster <- function(r, P, seed){
   pc <- stats::prcomp(t(r), center = TRUE, scale. = FALSE, rank. = P$npc)$x
@@ -358,7 +366,7 @@ lc_cluster <- function(r, P, seed){
   sh <- Matrix::tcrossprod(A)                         # shared neighbours
   U <- A + Matrix::t(A); U@x[] <- 1; ed <- Matrix::summary(methods::as(Matrix::triu(U, 1), 'TsparseMatrix'))
   s <- sh[cbind(ed$i, ed$j)]; jac <- s / (2 * k - s); keep <- jac > 0
-  # review F1 (1.20.0): without any edge (2 cells: their one edge shares no neighbour) Leiden with modularity stops with an
+  # 1.20.0: without any edge (2 cells: their one edge shares no neighbour) Leiden with modularity stops with an
   # error; every cell is then a group of its own and the merge rule decides
   if(!any(keep)) return(seq_len(n))
   g <- igraph::graph_from_data_frame(data.frame(from = ed$i[keep], to = ed$j[keep], weight = jac[keep]), directed = FALSE,

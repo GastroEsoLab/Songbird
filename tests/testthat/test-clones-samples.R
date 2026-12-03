@@ -554,7 +554,7 @@ test_that("by can name a factor or a numeric column", {
 })
 
 test_that("documented limit: a normal group below min_size in a tumour sample is not a clone there, next to a normal sample", {
-  # The user's case (chip 139512A, N1 + T1), synthetic: T1 holds 8 normal cells (core) and 10 normal S-phase cells (not
+  # The case of a normal and a tumour sample on one chip, synthetic: T1 holds 8 normal cells (core) and 10 normal S-phase cells (not
   # core) next to 80 tumour and 30 subclone cells; N1 holds 60 normal cells. 8 core cells < min_size = 10: the normal cells
   # of T1 form no clone of T1 (each sample is called from its own cells), so they are not matched with the clone of N1;
   # they go to clone 0 or to the nearest tumour clone.

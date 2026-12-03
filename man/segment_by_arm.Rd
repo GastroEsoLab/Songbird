@@ -9,10 +9,11 @@ segment_by_arm(sbird_sce, n_cpu = 1)
 \arguments{
 \item{sbird_sce}{songbird object with assay \code{reads} and rowData \code{arm_unit} (\code{annotate_arms})}
 
-\item{n_cpu}{number of CPUs}
+\item{n_cpu}{number of CPUs (default 1)}
 }
 \value{
-the object with the new \code{segmented}; metadata \code{arms$segment_by_arm} is TRUE
+the object with the new \code{segmented} (NA for a cell with 100 or fewer usable bins); metadata
+  \code{arms$segment_by_arm} is TRUE
 }
 \description{
 Recomputes the assay \code{segmented} from the assay \code{reads} with the arms of \code{annotate_arms} as units:

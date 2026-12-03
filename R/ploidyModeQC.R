@@ -1,4 +1,4 @@
-# A cell whose ploidy lies between the modes of its group (1.13.0; TODO R11).
+# A cell whose ploidy lies between the modes of its group (1.13.0).
 #
 # Why: in a normal sample (2026-11) cells with a ploidy near 3 passed every check. They were not a scale error: the
 # wells held DNA that read about 3 copies, from more than one cause (a part of a second genome, regions with
@@ -44,8 +44,9 @@ ploidy_modes <- function(x, tol, need){
 #' \enumerate{
 #'   \item the cells with a ploidy are taken. With the default \code{ploidy = NULL} (1.15.0) this is the ploidy
 #'     that made the copy calls: colData \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess"
-#'     (the default estimate), "hmm" (the overlap HMM) or "window" (method "window"); on an object without
-#'     \code{corr.ploidy} it is \code{hmm_ploidy}, else \code{scale_ploidy}. \code{ploidy_source} is the source
+#'     (the default block model, or \code{ploidy_correction(method = "excess")}), "hmm" (the overlap HMM) or
+#'     "window" (method "window"); on an object without \code{corr.ploidy} it is \code{hmm_ploidy}, else
+#'     \code{scale_ploidy}. \code{ploidy_source} is the source
 #'     of the estimate that makes the calls, so an overlap HMM that was run as a second opinion is not read.
 #'     With a column name the column is read as it is; for \code{"hmm_ploidy"} only the cells whose source in
 #'     the HMM run is "hmm" are taken. That source is colData \code{hmm_source} (written by every run of
@@ -81,8 +82,8 @@ ploidy_modes <- function(x, tol, need){
 #'     \code{metadata(sbird_sce)$ploidy_mode_qc$covered} gives the covered share of each group, and a message
 #'     names the groups above 0.8.
 #'   \item Two populations nearer than \code{2 * tol} are not separated reliably.
-#'   \item In a diploid sample the flag is close to the label "S" or ">G2" of \code{cell_cycle_label(method = "ploidy")}, which is
-#'     cut from the same ploidy.
+#'   \item In a diploid sample the flag is close to the label "S" or ">G2" of
+#'     \code{cell_cycle_label(method = "ploidy")}, which is cut from the same ploidy.
 #'   \item The result changes with \code{tol} and \code{min_share}. The defaults were chosen on five samples.
 #' }
 #' For these reasons \code{qc_overall} only warns on the flag. Give \code{group} so that a group holds the cells
@@ -94,10 +95,10 @@ ploidy_modes <- function(x, tol, need){
 #' @param ploidy NULL (default: the ploidy that made the copy calls, see Details) or the name of the colData
 #'   column with the ploidy. Before 1.15.0 the default was \code{"hmm_ploidy"}; on an object of the overlap HMM
 #'   the default reads the same numbers. The function writes flags only and changes no ploidy
-#' @param tol relative distance to a mode within which a cell belongs to it
-#' @param min_share,min_cells a mode needs at least this share of the cells of the group with a ploidy, and at
-#'   least this number of cells
-#' @param doubled TRUE: twice the ploidy of a mode is an expected ploidy too (see Details)
+#' @param tol relative distance to a mode within which a cell belongs to it (default 0.12)
+#' @param min_share,min_cells a mode needs at least this share of the cells of the group with a ploidy (default
+#'   0.1), and at least this number of cells (default 10)
+#' @param doubled TRUE (default): twice the ploidy of a mode is an expected ploidy too (see Details)
 #'
 #' @return the songbird object with colData \code{ploidy_mode}, \code{ploidy_mode_dev} and \code{qc_off_mode},
 #'   and \code{metadata(sbird_sce)$ploidy_mode_qc}: the arguments (\code{ploidy} is "call_ploidy" for the

@@ -1,6 +1,5 @@
 # Per-cell QC score of 1.8.0 (module 3): plate contamination (module 1), S phase (module 2) and library size,
-# combined into one class per cell with its reasons. Ported from the preset flags of the 2026-11 plate QC
-# prototype (p6_plate_qc.R L100-106) and the contamination-in-copies conversion of p9_contam_F.R (L18).
+# combined into one class per cell with its reasons, and the contamination converted into copies.
 
 # names of the checks, in the order they are reported, and whether each one fails the cell (else it warns)
 QC_CHECKS <- c(contam_local = TRUE, contam_noindex = TRUE, hopping_high = FALSE, low_library = FALSE,
@@ -24,8 +23,10 @@ fallback_ploidy <- function(sbird_sce){
 #' cell_qc_score
 #'
 #' Combines the per-well contamination shares, the S-phase call and the library size into one QC class per
-#' cell. Five checks, with the preset thresholds of the 2026-11 plate QC (chip 139571A, where they caught 435 of
-#' 500 wells of a flooded positive control; untested on chips with free Tn5 only):
+#' cell. \code{qc_overall} reads its \code{qc_flags}: \code{contam_local} and \code{contam_noindex} are in the
+#' default fail set of \code{qc_overall}; \code{hopping_high}, \code{low_library} and \code{S_phase} warn there.
+#' Five checks, with preset thresholds (on a test chip they caught 435 of 500 wells of a flooded positive
+#' control; they are untested on chips with free Tn5 only):
 #' \tabular{lll}{
 #'   check \tab rule \tab class \cr
 #'   \code{contam_local} \tab \code{contam_local > local_max} and \code{contam_z_local > z_min}: exchange with
@@ -50,40 +51,54 @@ fallback_ploidy <- function(sbird_sce){
 #' \code{qc_contam_copies} is the contamination in copies, k / (1 - f)^2 - k (about 2 f k): the rise in the
 #' cell's overlap copies K caused by a share f of foreign molecules, on the same scale as K and the offset F.
 #' f = \code{contam_total}, or \code{contam_line + contam_noindex} where \code{contam_total} is NA, each part
-#' clipped at 0 (as in the prototype); a negative f counts as 0. Twin shares see only exchange after
+#' clipped at 0; a negative f counts as 0, and f >= 1 gives NA. Twin shares see only exchange after
 #' amplification, so f and these copies are lower bounds.
 #'
 #' \code{qc_pass} (\code{overlap_qc}) and all other existing columns are left unchanged.
 #'
 #' @param sbird_sce songbird object. Uses colData \code{contam_line}, \code{contam_local},
 #'   \code{contam_z_local}, \code{contam_noindex}, \code{contam_z_noindex}, \code{contam_total} and
-#'   \code{contam_n} (chip contamination fit), \code{s_phase} (S-phase scorer), \code{overlap_fragments}
-#'   (\code{ploidy_correction}), and for k \code{wc_K} (\code{cell_overlap_summary}) or the ploidy of the cell
-#'   (\code{corr.ploidy} with \code{ploidy_source}, or \code{hmm_ploidy}; see \code{k}). Missing columns mean
-#'   "not assessed".
+#'   \code{contam_n} (\code{add_contamination}, from \code{fit_chip_contamination}), \code{s_phase}
+#'   (\code{sphase_score}), \code{overlap_fragments} (\code{ploidy_correction}), and for k \code{wc_K}
+#'   (\code{cell_overlap_summary}) or the ploidy of the cell (\code{corr.ploidy} with \code{ploidy_source}, or
+#'   \code{hmm_ploidy}; see \code{k}). Missing columns mean "not assessed".
 #' @param line_max maximum line exchange share (hopping floor + local exchange) of the well's fragments
-#' @param local_max maximum local-exchange share
-#' @param noindex_max maximum no-index (diagonal) exchange share
-#' @param z_min minimum z-score for the local and no-index checks
-#' @param min_fragments minimum number of fragments
-#' @param use_s_phase include the S-phase check
-#' @param k own copy number of each cell for \code{qc_contam_copies}: NULL uses round(\code{wc_K}) where
-#'   \code{wc_K} is finite, NA where it is Inf (above range), and the rounded ploidy of the cell where
+#'   (default 0.03)
+#' @param local_max maximum local-exchange share (default 0.02)
+#' @param noindex_max maximum no-index (diagonal) exchange share (default 0.005)
+#' @param z_min minimum z-score for the local and no-index checks (default 3)
+#' @param min_fragments minimum number of fragments (default 3e5)
+#' @param use_s_phase include the S-phase check (default TRUE)
+#' @param k own copy number of each cell for \code{qc_contam_copies}: NULL (default) uses round(\code{wc_K})
+#'   where \code{wc_K} is finite, NA where it is Inf (above range), and the rounded ploidy of the cell where
 #'   \code{wc_K} is NA or missing. That ploidy is, from 1.15.0, the one that made the copy calls:
-#'   \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window" (the last is
-#'   written by \code{ploidy_correction(method = "window")} from 1.15.0). An object with colData
+#'   \code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess" (the default block model, or
+#'   \code{ploidy_correction(method = "excess")}), "hmm" or "window". An object with colData
 #'   \code{hmm_ploidy} on which the overlap HMM makes the calls, or on which no calling estimate is recorded,
-#'   keeps round(\code{hmm_ploidy}) of every cell, as before; an \code{hmm_ploidy} of a second-opinion run
-#'   (the calls come from "excess" or "window") is not used. An object with \code{corr.ploidy} and neither
-#'   \code{ploidy_source} nor \code{hmm_ploidy} (method "window" before 1.15.0) uses every finite
-#'   \code{corr.ploidy}; 1.14.0 gave NA there. Or a number, one value per cell, or the name of a colData column
-#'   (used as given). A name that is not a colData column is an error.
+#'   keeps round(\code{hmm_ploidy}) of every cell; an \code{hmm_ploidy} of a second-opinion run (the calls come
+#'   from "excess" or "window") is not used. An object with \code{corr.ploidy} and neither
+#'   \code{ploidy_source} nor \code{hmm_ploidy} uses every finite \code{corr.ploidy}. Or a number, one value per
+#'   cell, or the name of a colData column (used as given). A name that is not a colData column is an error.
 #'
 #' @return the songbird object with colData \code{qc_contam_copies}, \code{qc_flags} (the triggered checks,
 #'   then the not-assessed markers, joined by ";"; "" when there are none), \code{qc_score} (number of
 #'   triggered checks; 0 = clean) and \code{qc_class} ("fail" if a fail check is triggered, else "warn" if a
 #'   warn check is, else "pass"; NA when no check could be assessed). The thresholds are recorded in
 #'   \code{metadata(sbird_sce)$cell_qc_score}.
+#' @examples
+#' \dontrun{
+#' # sbird_sce from process.batch(bedpes = bedpes, genome = 'hg38'); chip_bedpes and chip_samples
+#' # cover every well of the chip
+#' wells <- chip_wells(chip_bedpes, experiment = chip_samples)
+#' fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))
+#' sbird_sce <- add_contamination(sbird_sce, fit)
+#' sbird_sce <- sphase_score(sbird_sce, rt)       # rt from bin_rt_track()
+#' g <- fit_overlap_g_pairs(sbird_sce, n_pairs = 40, n_cpu = 8)$g
+#' sbird_sce <- ploidy_correction(sbird_sce, g = g)
+#' sbird_sce <- cell_qc_score(sbird_sce)
+#' table(sbird_sce$qc_class, useNA = 'ifany')
+#' sbird_sce <- qc_overall(sbird_sce)
+#' }
 #' @export
 cell_qc_score <- function(sbird_sce, line_max = 0.03, local_max = 0.02, noindex_max = 0.005, z_min = 3,
                           min_fragments = 3e5, use_s_phase = TRUE, k = NULL){
@@ -130,9 +145,9 @@ cell_qc_score <- function(sbird_sce, line_max = 0.03, local_max = 0.02, noindex_
                 ifelse(rowSums(hits[, !is_fail, drop = FALSE]) > 0, 'warn', 'pass'))
   cls[rowSums(assessed) == 0] <- NA_character_
 
-  # contamination in copies at the cell's own copy number k (p9_contam_F.R: k / (1 - max(f, 0))^2 - k)
-  # fallback where contam_total is NA: each part clipped at 0, as in p9_contam_F.R L21 (Fc_v3_obs); module 1's
-  # contam_line is already >= 0 (contam_hop >= 0, contam_local clipped), contam_noindex is not clipped there
+  # contamination in copies at the cell's own copy number k: k / (1 - max(f, 0))^2 - k
+  # fallback where contam_total is NA: each part clipped at 0; module 1's contam_line is already >= 0
+  # (contam_hop >= 0, contam_local clipped), contam_noindex is not clipped there
   f <- num('contam_total')
   alt <- pmax(line, 0) + pmax(noidx, 0)
   f[is.na(f)] <- alt[is.na(f)]

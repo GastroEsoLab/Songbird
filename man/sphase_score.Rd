@@ -81,9 +81,11 @@ the songbird object with colData \code{s_rt_slope}, \code{s_rt_t}, \code{s_ce_sl
   reference set) and \code{s_uncalibrated} (TRUE unless the well holds exactly one cell); and
   \code{metadata(sbird_sce)$sphase}, a data.frame with one row per group: \code{group}, \code{reference}
   (the reference used: "two_pass", "lowest_mode" or "two_pass_fallback"), \code{ref_k_source} (source of the
-  K-like value: "wc_K", "corr.ploidy", "hmm_ploidy", "scale_ploidy" or "pooled_ratio"), \code{n_cells} (cells in the group), \code{n_scored}
-  (cells with at least \code{min_fragments}), \code{n_ref}, \code{n_null_cells}, \code{t99}, \code{t99_lo},
-  \code{t99_hi}, \code{fp_full} and \code{fp_depth} (false-positive rates of the two rules in null half B),
+  K-like value: "wc_K", "corr.ploidy", "hmm_ploidy", "scale_ploidy" or "pooled_ratio"), \code{n_cells}
+  (cells in the group), \code{n_scored} (cells with at least \code{min_fragments}), \code{n_ref} (cells in
+  the pass-2 reference), \code{n_null_cells} (cells not flagged in pass 1, refitted for the null), \code{t99},
+  \code{t99_lo} and \code{t99_hi} (the threshold and its bootstrap 95\% CI), \code{fp_full} and
+  \code{fp_depth} (false-positive rates of the two rules in null half B),
   \code{ref_tilt} (median \code{s_rt_slope} of the scored cells not flagged by the full rule; with two_pass
   these are mostly the reference's own cells, so it stays near 0 even when S cells tilt the reference and does
   not detect that case), \code{low_mode_tilt} (median \code{s_rt_slope} of the scored cells whose K-like value
@@ -94,9 +96,8 @@ the songbird object with colData \code{s_rt_slope}, \code{s_rt_t}, \code{s_ce_sl
   proxy and GC). The arguments are kept in \code{attr(, "params")} of that data.frame.
 }
 \description{
-Flags cells in S phase from the replication-timing (RT) slope of their read depth (the v3 detector of the
-2026-11 tests). Per group (e.g. one experiment: one chemistry, cell line and chip), on the HMM bins
-(autosomal \code{overlap_bin_set}):
+Flags cells in S phase from the replication-timing (RT) slope of their read depth. Per group (e.g. one
+experiment: one chemistry, cell line and chip), on the HMM bins (autosomal \code{overlap_bin_set}):
 \itemize{
   \item \strong{Mask per cell.} Bins with fragments n >= 0.1 x the cell's median and, if the
     \code{segmented} assay exists, a segmented level within \code{mask_dev} of the cell's median level (this
@@ -111,16 +112,15 @@ Flags cells in S phase from the replication-timing (RT) slope of their read dept
   \item \strong{Reference.} Pass 1: the per-bin median fragment share of all scored cells. Pass 2
     (\code{"two_pass"}): the same without the cells flagged in pass 1 (slope > \code{slope_min} and t >
     \code{t_floor}). \code{"lowest_mode"}: the cells not flagged in pass 1 whose K-like value is within 10\%
-    of the lowest clear peak (\code{lowest_peak}) of the group; K-like is colData \code{wc_K}
-    (\code{cell_overlap_summary}) if present, else the ploidy of the cell, else the uncalibrated pooled ratio
-    1/(1 - sum C / sum E). The ploidy of the cell is, from 1.15.0, the one that made the copy calls
-    (\code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window"); an object
-    with \code{hmm_ploidy} on which the overlap HMM makes the calls, or on which no calling estimate is
-    recorded, keeps \code{hmm_ploidy}, as before. An object with \code{corr.ploidy} and neither
-    \code{ploidy_source} nor \code{hmm_ploidy} (method "window" before 1.15.0) uses every finite
-    \code{corr.ploidy}; 1.14.0 went on to the pooled ratio there. With fewer than 10 such cells it falls back to two_pass with a warning. The
-    all-cell reference tilts when S cells are common (2026-11 test T3); lowest_mode is untested on real data.
-    The metadata column \code{low_mode_tilt} shows that tilt under two_pass (\code{ref_tilt} does not).
+    of the lowest clear peak of the group (a peak of the density of the log2 values at least 0.25 times the
+    highest). K-like is colData \code{wc_K} (\code{cell_overlap_summary}) if present; else the ploidy that
+    made the copy calls (\code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or
+    "window", or \code{hmm_ploidy} when the overlap HMM makes the calls); else the uncalibrated pooled ratio
+    1/(1 - sum C / sum E). In the order of the default pipeline (\code{sphase_score} before
+    \code{ploidy_correction}) no ploidy exists yet, so it is \code{wc_K} or the pooled ratio. With fewer than
+    10 such cells it falls back to two_pass with a warning. The all-cell reference tilts when S cells are
+    common; lowest_mode is untested on real data. The metadata column \code{low_mode_tilt} shows that tilt
+    under two_pass (\code{ref_tilt} does not).
   \item \strong{Null.} Each cell not flagged in pass 1 is refitted \code{n_rot} times with the RT proxy
     shifted circularly by a random number of bins worth at least \code{min_shift_bp}. Rotations of the first
     half (A) set the threshold t99, the \code{t_quantile} quantile of the null t (with an \code{n_boot}
@@ -131,10 +131,26 @@ Flags cells in S phase from the replication-timing (RT) slope of their read dept
     slope > \code{slope_min} and t > t99.
 }
 The calls are calibrated for single-cell wells only: wells with another number of cells
-(\code{s_uncalibrated}) keep their slopes but get NA calls (multi-cell wells were flagged at 20-32\% in the
-2026-11 tests). S is a cell state, not a quality failure. Evidence (2026-11, external RT track): held-out null
-false positives 0.44-0.49\% (full rule); sensitivity against full-depth calls 82/62/50\% at 4e5/2e5/1e5
+(\code{s_uncalibrated}) keep their slopes but get NA calls (multi-cell wells were flagged at 20-32\% in
+tests). S is a cell state, not a quality failure. In tests with an external RT track: held-out null false
+positives 0.44-0.49\% (full rule); sensitivity against full-depth calls 82/62/50\% at 4e5/2e5/1e5
 fragments (\code{s_power}: "ok" >= 4e5, "low" 1e5-4e5). Known limits: a GC tilt confined to some plate rows
 passes the rotation null (PBMC: 3.1\% flags); aneuploid lines get more flags (HEK G1 9/96); late-S cells have
 small slopes and are missed.
+}
+\details{
+In the default pipeline the step is optional and runs before \code{ploidy_correction}. \code{s_phase} is read,
+among others, by the block model (flagged cells are left out of the block constants), by
+\code{overlap_adjacency_qc} (flagged cells are not reference cells), by \code{leiden_clones} (flagged cells are
+kept out of the clone cores), by \code{cell_cycle_label} (method "replication": the only source of the label
+"S"), by \code{cell_qc_score} and by \code{qc_overall} (warning \code{S_phase}).
+}
+\examples{
+\dontrun{
+sbird_sce <- process.batch(bedpes = bedpes, genome = "hg38")
+rt <- bin_rt_track(sbird_sce, readRDS("repliseq_track.rds"), cell_type = "RPE")
+sbird_sce <- sphase_score(sbird_sce, rt, cells_per_well = 1)
+table(sbird_sce$s_phase, useNA = "ifany")
+# then ploidy_correction(sbird_sce, g = g) leaves the flagged cells out of the block constants
+}
 }

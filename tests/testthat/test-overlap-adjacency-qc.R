@@ -894,14 +894,15 @@ test_that("a subset of an object without column names is refused; the whole obje
   expect_identical(which(sub$qc_overlap_adjacency), 1L)
 })
 
-test_that("cells of an object without column names in another order keep their segments (1.18.0)", {
-  skip("documented limit (?overlap_adjacency_qc): an object without column names is matched by position and must keep the cell order of the fit")
+test_that("documented limit: an object without column names is matched to the fit by position", {
+  # ?overlap_adjacency_qc: without column names the segments of the fit are matched to the cells by position, so
+  # the object must keep the cell order of the fit. Reordered, the flag stays at the position of the fit (3), not
+  # with the inflated cell (now at position 12). Give the object column names before cell_block_model.
   u <- oaq_model_sce(bad = 3)
   colnames(u) <- NULL
   fit <- oaq_fit(u, phi_b = 0.1)
-  # the inflated cell is now at position 12. Either the flag follows it, or the call is refused
-  res <- tryCatch(overlap_adjacency_qc(fit[, 14:1], min_fragments = 1e4), error = function(e) NULL)
-  expect_true(is.null(res) || identical(which(res$qc_overlap_adjacency %in% TRUE), 12L))
+  res <- overlap_adjacency_qc(fit[, 14:1], min_fragments = 1e4)
+  expect_identical(which(res$qc_overlap_adjacency %in% TRUE), 3L)
 })
 
 test_that("limit of the check: an inflated region that moves the scale of its cell is not flagged (1.18.0, TODO N9)", {

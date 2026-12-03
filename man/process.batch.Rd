@@ -24,76 +24,110 @@ process.batch(
 )
 }
 \arguments{
-\item{bams}{paths to the per-cell bam files, or NULL}
+\item{bams}{paths to the per-cell bam files, or NULL (the default; bedpe files only)}
 
-\item{genome}{genome assembly: 'hg38', 'hg19', 'hs1' or 'mm10'}
+\item{genome}{genome assembly: 'hg38' (default), 'hg19', 'hs1' or 'mm10'. Its QDNAseq annotation package
+(\code{QDNAseq.hg38}, ...) must be installed}
 
 \item{bedpes}{paths to the per-cell bedpe files (output of \code{bedtools bamtobed -bedpe -mate1},
 optionally gzipped), or NULL. When bams are given too, both lists must be in the same order and the
 names must match: \code{cell.bam} pairs with \code{cell.bam.bedpe.gz}, \code{cell.bam.bedpe},
-\code{cell.bedpe.gz} or \code{cell.bedpe}.}
+\code{cell.bedpe.gz} or \code{cell.bedpe}. Without bams the cell IDs (column names) are the bedpe file names
+without these endings}
 
-\item{bin.size}{bin size in bp; must exist as a QDNAseq annotation}
+\item{bin.size}{bin size in bp (default 500000); must exist as a QDNAseq annotation, and be a multiple of 50 bp
+for overlap counting}
 
-\item{min_length}{minimum fragment length (bp) for ploidy estimation; also the width of the overlap window}
+\item{min_length}{minimum fragment length (bp) for \code{est_ploidy}; also the width of its overlap window
+(default 50)}
 
-\item{max_length}{maximum fragment length (bp) for ploidy estimation; NULL uses each cell's 99th percentile}
+\item{max_length}{maximum fragment length (bp) for \code{est_ploidy} and for the all-pairs overlap counts; NULL
+(default) uses each cell's 99th percentile (colData \code{overlap_max_length})}
 
-\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends}
+\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends (default 10)}
 
 \item{n_cpu}{number of CPUs for parallel processing; NULL uses all but one}
 
 \item{dup_window}{starts (or ends) that differ by at most this many bp count as shared when removing
-artefactual duplicates (\code{filter.bed}); 0 = identical positions only}
+artefactual duplicates (\code{filter.bed}); 0 (default) = identical positions only}
 
-\item{overlap}{if TRUE (and bedpes are given), also count all-pairs overlaps per bin and their expected
+\item{overlap}{if TRUE (default; needs bedpes), also count all-pairs overlaps per bin and their expected
 values from the run's pooled fragment starts (see Details). FALSE reproduces 1.3.1.}
 
 \item{near_start_exclusion}{overlapping fragments that start within this many bp of each other are not
-counted (all-pairs counting only)}
+counted (all-pairs counting only; default 10)}
 
-\item{expectation}{'panel' or 'mask': which expectation gives \code{overlap_ploidy}}
+\item{expectation}{'panel' (default) or 'mask': which expectation gives \code{overlap_ploidy}}
 
 \item{well_metadata}{\code{NULL} or per-well metadata from \code{\link{read_well_metadata}} (a data.frame with
-\code{cell_id}), joined into colData by cell ID at the end (\code{\link{add_well_metadata}})}
+\code{cell_id}), checked before the run and joined into colData by cell ID at the end
+(\code{\link{add_well_metadata}})}
 
-\item{mask_hotspots}{if TRUE (default; GRCh38 500-kb bins only), the bins of \code{\link{overlap_hotspots}} leave
-\code{overlap_bin_set} (see \code{\link{mask_overlap_hotspots}}); their read depth stays. FALSE reproduces 1.15.0.}
+\item{mask_hotspots}{if TRUE (default; applies to hg38 with 500-kb bins and \code{overlap = TRUE} only), the bins
+of \code{\link{overlap_hotspots}} leave \code{overlap_bin_set} (see \code{\link{mask_overlap_hotspots}}); their
+read depth stays. FALSE reproduces 1.15.0.}
 
-\item{segment_by_arm}{if TRUE, each chromosome arm is segmented on its own and is the unit of the segments
-of \code{cell_excess_A}: no segment crosses a centromere or a chromosome end (\code{\link{annotate_arms}}; arm
-tables for hg38 and hg19, whole chromosomes otherwise). FALSE (default): the whole genome is segmented at once
-and the units are whole chromosomes, as in 1.16.0 (per-arm segmentation gave no gain on real cells in 1.17.0
-tests)}
+\item{segment_by_arm}{if TRUE, each chromosome arm is segmented on its own and is the unit of the depth segments
+of \code{cell_block_model} and \code{cell_excess_A}: no segment crosses a centromere or a chromosome end
+(\code{\link{annotate_arms}}; arm tables for hg38 and hg19, whole chromosomes otherwise). FALSE (default): the
+whole genome is segmented at once and the units are whole chromosomes, as in 1.16.0 (per-arm segmentation gave
+no gain on real cells in 1.17.0 tests)}
 
 \item{exclude_acro_p}{if TRUE (default), the short arms of chromosomes 13, 14, 15, 21 and 22 are left out of the
 segmentation and the overlap fit and get no copy number (NA). With both FALSE the result is that of 1.16.0.}
 }
 \value{
-a SingleCellExperiment ("songbird object") with assays counts, reads and segmented, and the
-  per-cell ploidy estimate in \code{est_ploidy}. With \code{overlap = TRUE} also:
+a SingleCellExperiment ("songbird object"), one column per cell and one row per bin, with
+  \itemize{
+    \item assays \code{counts} (uncorrected counts per bin: the QDNAseq read counts with bam files, else the
+      fragments with a length between \code{min_length} and the length cap), \code{reads} (GC- and
+      mappability-corrected depth, scaled to a sum of 10,000 per cell; 0 or NA in the bins that QDNAseq
+      filtered) and \code{segmented} (the segmented \code{reads}; 0 in filtered and excluded bins);
+    \item rowData \code{chr}, \code{start}, \code{end}, \code{bin_name}, \code{overlap_use} (QDNAseq \code{use}),
+      \code{gc}, \code{mappability}, \code{euchromatin}, \code{reads_filtered} (with bedpe files: the bins that
+      QDNAseq filtered; an assay of that name instead when the cells differ), and (\code{segment_by_arm} or \code{exclude_acro_p})
+      \code{arm_unit} and \code{arm_excluded} of \code{\link{annotate_arms}};
+    \item colData \code{bam_file}, \code{bedpe_file}, \code{cell_id}, \code{total_reads} (sum of
+      \code{counts}), \code{state_variance} (root mean square of \code{reads - segmented}), \code{est_ploidy},
+      \code{coverage}, \code{est_genome_size}, and with bedpe files the artefactual duplicates counted before
+      their removal: \code{dup_fragments}, \code{dup_same}, \code{dup_opp} and \code{dup_rate} (\code{(dup_same -
+      dup_opp) / dup_fragments}).
+  }
+  With \code{overlap = TRUE} also:
   \itemize{
     \item assays \code{overlap_N} (references per bin), \code{overlap_C} (all-pairs overlap count),
-      \code{overlap_E_panel} and \code{overlap_E_mask} (expected counts without the factor (k - 1)/k);
-    \item rowData \code{overlap_bin_set}: bins used for the overlap ratio (bases >= 90, mappability >= 50,
-      and QDNAseq use or mappability >= 80), without the hotspot bins when \code{mask_hotspots} applies
-      (rowData \code{overlap_hotspot}, \code{overlap_bin_set_base});
+      \code{overlap_E_panel} and \code{overlap_E_mask} (expected counts without the factor (k - 1)/k),
+      \code{overlap_D_sig} and \code{overlap_D_bg} (same-molecule neighbours, read by \code{adjacency_qc} and
+      the block model);
+    \item rowData \code{overlap_bin_set}: bins used for the overlap fit (bases >= 90, mappability >= 50,
+      and QDNAseq use or mappability >= 80), without the excluded short arms (\code{overlap_bin_set_arms0} keeps
+      the set before that exclusion) and without the hotspot bins when \code{mask_hotspots} applies (rowData
+      \code{overlap_hotspot}, \code{overlap_bin_set_base});
     \item colData \code{overlap_r_panel}, \code{overlap_r_mask} (sum C / sum E over the autosomal bin set),
-      \code{overlap_ploidy} (1/(1 - r), pooled and uncalibrated) and \code{overlap_max_length}.
+      \code{overlap_ploidy} (1/(1 - r), pooled and uncalibrated) and \code{overlap_max_length} (the length cap
+      used).
   }
   The run's settings are recorded in \code{metadata(sbird_sce)$songbird}, a list with \code{version} (Songbird),
   \code{date}, \code{genome}, \code{bin.size}, \code{min_length}, \code{max_length} (as passed; NULL = per-cell
   99th percentile), \code{tag_overlap}, \code{dup_window}, \code{overlap} (TRUE when overlaps were counted),
-  \code{near_start_exclusion}, \code{expectation}, \code{n_bedpe}, \code{bedpe_dirs} (the folders of the bedpe
+  \code{near_start_exclusion}, \code{expectation}, \code{mask_hotspots} (TRUE when the hotspot mask was applied),
+  \code{segment_by_arm}, \code{exclude_acro_p}, \code{n_bedpe}, \code{bedpe_dirs} (the folders of the bedpe
   files), \code{n_bam} and \code{cells} (the cell IDs of this run). After \code{cbind()} of several runs,
   \code{metadata()} holds one \code{songbird} element per run and \code{metadata(sbird_sce)$songbird} returns the
   first only: use \code{metadata(sbird_sce)[names(metadata(sbird_sce)) == "songbird"]}, and \code{cells} to tell
-  the runs apart. With \code{well_metadata}, its columns are in colData.
+  the runs apart. Metadata \code{arms} (when the arms were annotated) and \code{overlap_hotspots} (when the mask
+  ran) record the arm annotation and the hotspot mask.
+  With \code{well_metadata}, its columns are in colData.
 }
 \description{
-Processes every cell of a run with \code{process.cell}: bins the reads (from the bam files, or from the
-QDNAseq bin annotations when only bedpe files are given), estimates each cell's ploidy from its bedpe
-file, segments the binned reads, and collects the cells in one SingleCellExperiment.
+Processes every cell of a run with \code{process.cell} and collects the cells in one SingleCellExperiment, the
+"songbird object" that every later step reads. Per cell it bins the reads (from the bam file with QDNAseq, or
+from the bedpe fragments when no bam files are given), corrects them for GC content and mappability, segments
+them, and estimates the cell's ploidy from its fragments (\code{est_ploidy}, the estimate of 1.4.0 and earlier).
+With \code{overlap = TRUE} (the default, bedpe files needed) it also counts, per bin, the overlapping fragment
+pairs and their expected number, the input of \code{fit_overlap_g_pairs}, \code{count_crossings} and
+\code{ploidy_correction}. The default pipeline from here is \code{ploidy_correction} (the block model), then
+\code{copyCall}.
 }
 \details{
 With \code{overlap = TRUE} the run is read twice. The first pass processes the cells in chunks of
@@ -105,4 +139,17 @@ With \code{overlap = TRUE} the run is read twice. The first pass processes the c
   (genome, protocol, read filters). Each cell's precision is set by its own fragment count. The mask is
   uniform over tiles with starts of other cells. In deep runs it does not follow an uneven start density
   within bins, so the panel is the default.
+}
+\examples{
+\dontrun{
+bedpes <- list.files("individualBams", pattern = "bedpe(\\\\.gz)?$", full.names = TRUE)
+sbird_sce <- process.batch(bedpes = bedpes, genome = "hg38", n_cpu = 8)
+
+# the default pipeline from here
+g <- fit_overlap_g_pairs(sbird_sce)$g
+sbird_sce <- count_crossings(sbird_sce, n_cpu = 8)
+sbird_sce <- dispense_blocks(sbird_sce)
+sbird_sce <- ploidy_correction(sbird_sce, g = g)
+sbird_sce <- copyCall(sbird_sce)
+}
 }

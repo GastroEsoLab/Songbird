@@ -24,20 +24,20 @@ fit_overlap_g_pairs(
 \item{sbird_sce}{songbird object from \code{process.batch(overlap = TRUE)} with colData \code{bedpe_file}
 (the files must still exist at those paths; update the column if they were moved)}
 
-\item{n_pairs}{number of pairs (merges), chosen by the user}
+\item{n_pairs}{number of pairs (merges), chosen by the user (default 12)}
 
 \item{cells}{cells that may be paired (logical, indices or column names); NULL = all}
 
-\item{min_fragments}{minimum number of fragments in the HMM bins for a cell to be paired
-(colData \code{overlap_fragments}, else the sum of \code{overlap_N} over the HMM bins)}
+\item{min_fragments}{minimum number of fragments in the HMM bins for a cell to be paired (default 3e5;
+colData \code{overlap_fragments}, else the sum of \code{overlap_N} over the HMM bins)}
 
-\item{pairing}{'disjoint' (each cell in at most one pair) or 'reuse'}
+\item{pairing}{'disjoint' (default: each cell in at most one pair) or 'reuse'}
 
-\item{B}{number of bootstrap resamples}
+\item{B}{number of bootstrap resamples (default 1000)}
 
-\item{seed}{random seed for the pairs and the bootstrap (the caller's RNG state is restored)}
+\item{seed}{random seed for the pairs and the bootstrap (default 7; the caller's RNG state is restored)}
 
-\item{expectation}{'panel' or 'mask' expected counts}
+\item{expectation}{'panel' (default) or 'mask' expected counts}
 
 \item{tag_overlap, dup_window}{as given to \code{process.batch} (missing or NULL: the recorded value);
 \code{dup_window} is also the tolerance of the joint deduplication of each merge}
@@ -47,7 +47,7 @@ fit_overlap_g_pairs(
 \item{pool_cells}{cells whose fragment starts make up the pool (logical, indices or column names); NULL = all
 cells with a bedpe file, as in \code{process.batch}. Eligible cells outside the pool are not paired.}
 
-\item{n_cpu}{number of cores}
+\item{n_cpu}{number of cores (default 4)}
 }
 \value{
 a list: \code{g}, \code{lo}, \code{hi} (95\% percentile CI), \code{se} (bootstrap SD),
@@ -55,12 +55,16 @@ a list: \code{g}, \code{lo}, \code{hi} (95\% percentile CI), \code{se} (bootstra
   with \code{cell_a}, \code{cell_b}, \code{C_x}, \code{E_x}, \code{g_pair}, \code{frags_a}, \code{frags_b},
   \code{bins}), \code{boot} (bootstrap values) and \code{params} (the arguments and settings used, with
   \code{settings_source} saying where each setting came from, the bin size, the numbers of eligible and
-  pooled cells and of \code{process.batch} runs, and the number of HMM bins). Pass \code{g} (or the whole
-  list) to \code{ploidy_correction(g = )}, \code{cell_overlap_summary(g = )} and \code{fit_offset_F(g = )}.
+  pooled cells and of \code{process.batch} runs, and the number of HMM bins). Pass \code{g} to
+  \code{ploidy_correction(g = )}, \code{cell_overlap_summary(g = )} and the other functions that take g. The
+  whole list is also accepted by \code{ploidy_correction} with the default method "block",
+  \code{cell_block_model}, \code{fit_offset_F}, \code{cell_offset_F}, \code{ploidy_call} and
+  \code{ploidy_reachability}; the other functions need the number \code{$g}.
 }
 \description{
-Fits the calibration factor g of the overlap counts from in-silico merges of pairs of cells (cross-cell g,
-2026-11 review 7m). For each pair, both cells' bedpe files are re-read and their fragments deduplicated
+Fits the calibration factor g of the overlap counts from in-silico merges of pairs of cells (cross-cell g).
+This is the first step of the default pipeline: \code{ploidy_correction} (block model, 1.18.0) needs g.
+For each pair, both cells' bedpe files are re-read and their fragments deduplicated
 together; the overlaps between the two cells are \code{C_x = C(A u B) - C(A) - C(B)}, with expectation
 \code{E_x} from the same start density (\code{cross_cell_CE}). Fragments of two cells are always different
 molecules, so \code{C_x / E_x} is g itself: no copy number, HMM state or cell-cycle label is involved. This
@@ -69,6 +73,10 @@ fitted. g = sum C_x / sum E_x over the pairs (ratio of sums), over the HMM bins 
 three expectations are finite.
 }
 \details{
+Eligible cells are those in \code{cells} with a bedpe file, at least \code{min_fragments} fragments in the
+HMM bins, a \code{ploidy_source} other than "above_range" (set only by an earlier overlap HMM run), and a
+place in the pool (\code{pool_cells}). At least 2 are needed.
+
 The start pool is rebuilt from the bedpe files of all cells (or \code{pool_cells}) with the package's pool
 functions, as \code{process.batch} builds it, so that E matches the object's \code{overlap_E_*}. For this,
 \code{tag_overlap}, \code{dup_window} and \code{near_start_exclusion} must be the values given to
@@ -89,8 +97,17 @@ Pairs are drawn before any parallel work, so a run is reproducible for a given \
     the product of its cells' multiplicities).
 }
 In both, a larger \code{n_pairs} at the same seed keeps the pairs of a smaller one and adds to them.
-On chip 139566A 12 disjoint pairs gave half-widths of 0.1-0.2\%; on 139571A, with a larger spread between
-merges, a half-width of 0.25\% needs about 25-100 pairs. g differs between cell lines (hTERT 0.965 vs HEK
-0.971), so it is fitted per experiment. Runtime: about 3-5 min per experiment at 4-8 cores (the pool needs
+In one test experiment 12 disjoint pairs gave half-widths of 0.1-0.2\%; in another, with a larger spread
+between merges, a half-width of 0.25\% needed about 25-100 pairs. g differs between cell lines (hTERT 0.965 vs
+HEK 0.971), so it is fitted per experiment. Runtime: about 3-5 min per experiment at 4-8 cores (the pool needs
 every cell's bedpe file); memory about 0.5 GB per worker for hg38.
+}
+\examples{
+\dontrun{
+bedpes <- list.files('individualBams', pattern = 'bedpe', full.names = TRUE)
+sbird_sce <- process.batch(bedpes = bedpes, genome = 'hg38')
+gfit <- fit_overlap_g_pairs(sbird_sce, n_pairs = 40, n_cpu = 8)
+c(g = gfit$g, lo = gfit$lo, hi = gfit$hi)
+sbird_sce <- ploidy_correction(sbird_sce, g = gfit$g)
+}
 }

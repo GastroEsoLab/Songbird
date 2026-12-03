@@ -1,11 +1,9 @@
-# Clones by consensus profiles (1.19.0; TODO.md C1, N13). Port of the prototype c2c
-# (/mnt/data00/karol/songbird/2026-12-02_sphase_subclones/scripts/c2c.R, judge report logs/panel_04.md) with the judge's grafts:
-# (a) S-flagged cells whose profile is as flat as G1 cells may join the core, as an option (s_phase_core = "flat"; default
-# "exclude", the prototype); (b) matrixStats is called explicitly (in the prototype, rowMedians(cols =) resolved to the
-# MatrixGenerics generic, which ignores cols). Several samples in one object (user 2026-12-02, after the combined N1+T1 test of
-# stage3_report.md 14): the clones of each sample come from its own cells; clones of different samples are matched afterwards.
+# Clones by consensus profiles (1.19.0). (a) S-flagged cells whose profile is as flat as G1 cells may join the core, as an
+# option (s_phase_core = "flat"; default "exclude"); (b) matrixStats is called with its package name, so that
+# rowMedians(cols =) does not resolve to the MatrixGenerics generic, which ignores cols. Several samples in one object: the
+# clones of each sample come from its own cells; clones of different samples are matched afterwards.
 #
-# Internal constants of the method (fixed in the prototype before any scoring; see the documentation of consensus_clones):
+# Internal constants of the method (fixed before any scoring; see the documentation of consensus_clones):
 # 2-means on PC1..PC6 separately, Ward tree cut at k = 2..10, relative profiles capped at 3 for the PCA, valley band 0.25-0.75,
 # at most 10 refinement rounds.
 CC_N_PC1D <- 6L
@@ -16,13 +14,14 @@ CC_REFINE_ROUNDS <- 10L
 
 #' Clones by consensus profiles
 #'
-#' Calls clones (subclones) from the shapes of the copy-number profiles. The default of \code{\link{identify_subclones}}
-#' in 1.19.0 (\code{method = "consensus"}); from 1.20.0 the default is \code{\link{leiden_clones}}, whose tumour clones
-#' do not depend on the number of normal cells clustered with them (one clustering over several samples here can lose
-#' tumour splits; see \strong{Several samples}). It replaced the changepoint method, which kept the changepoints seen in 10-90\% of the cells, measured
-#' Euclidean distances of raw copy differences and cut the cell graph at the modularity-maximising resolution: on chip
-#' 139512A that split the all-normal sample N1 into 11 clusters, split the main clone of T1 and its stroma, grouped
-#' S-phase cells by their phase and lost a 31-cell subclone with a gain of chr1.
+#' Calls clones (subclones) from the shapes of the copy-number profiles by divisive splitting. The default of
+#' \code{\link{identify_subclones}} in 1.19.0 (now \code{method = "consensus"}); from 1.20.0 the default is
+#' \code{\link{leiden_clones}}, whose tumour clones do not depend on the number of normal cells clustered with them (one
+#' clustering over several samples here can lose tumour splits; see \strong{Several samples}). It replaced the
+#' changepoint method, which kept the changepoints seen in 10-90\% of the cells, measured Euclidean distances of raw
+#' copy differences and cut the cell graph at the modularity-maximising resolution: on the test chip (one normal and one
+#' tumour sample) that split the all-normal sample into 11 clusters, split the main clone of the tumour sample and its
+#' stroma, grouped S-phase cells by their phase and lost a 31-cell subclone with a gain of chr1.
 #'
 #' \strong{Several samples.} The clones of each sample (the groups of colData \code{by}) are called from that sample's
 #' cells alone, with the same parameters and seed: the result for a sample does not depend on the other samples in the
@@ -30,10 +29,10 @@ CC_REFINE_ROUNDS <- 10L
 #' separates clones (below): two clones whose consensus profiles do not differ by at least \code{delta} copies over at
 #' least \code{min_extent} bp are the same clone. Matching is by complete linkage (every pair of clones in a match passes
 #' the rule), at most one clone per sample, closest pairs first (smallest extent, then smallest mean difference). Why:
-#' in one clustering over a normal and a tumour sample of chip 139512A, the about 5\% of normal cells with garbled
+#' in one clustering over the normal and the tumour sample of the test chip, the about 5\% of normal cells with garbled
 #' profiles (arms that fit no clone) entered tumour groups during splitting and blocked real tumour splits, and the
-#' tumour clones changed with the number of normal cells in the object (\code{reviews/stage3_report.md} section 14).
-#' Sample noise differs, and nothing estimated in one sample is used for another.
+#' tumour clones changed with the number of normal cells in the object. Sample noise differs, and nothing estimated
+#' in one sample is used for another.
 #'
 #' \strong{Features.} The autosomal fit bins (\code{overlap_bin_set}, not on an excluded arm) in genome order; the
 #' continuous copies x = segmented / (reads per copy), NA where the copy call is NA. The reads per copy are colData
@@ -50,7 +49,7 @@ CC_REFINE_ROUNDS <- 10L
 #' FALSE (NA counts as not FALSE: cells that were not scored stay out). With \code{s_phase_core = "flat"} (not the
 #' default), a cell flagged as S phase joins the core when its profile is as flat as the profiles of G1 cells: its
 #' roughness (mean absolute difference of r between neighbouring windows of one arm) is at most the \code{rough_q}
-#' quantile of the roughness of the core cells of its sample. On chip 139512A this let 30 of 33 S-flagged cells of the
+#' quantile of the roughness of the core cells of its sample. On the test chip this let 30 of 33 S-flagged cells of the
 #' normal sample into the core: at 3-Mb windows the roughness does not separate S-phase cells, so the default keeps
 #' every S-flagged cell out. Missing columns: without \code{qc_low_depth} no cell counts as low depth, without
 #' \code{A_status} every cell counts as "ok", without \code{s_phase} (\code{\link{sphase_score}} not run) no cell is kept
@@ -73,12 +72,12 @@ CC_REFINE_ROUNDS <- 10L
 #' }
 #' The accepted candidate with the largest extent wins (ties: the more balanced split); both halves are split again
 #' until no candidate is accepted or \code{max_clones} groups exist. For the principal components a window without data
-#' (r NA) is set to 1 (the cell's own level). The split of number s of a sample uses the seed \code{seed} x 1000 + s
-#' (in the integer range).
+#' (r NA) is set to 1 (the cell's own level). The split of number s of a sample (s = 0, 1, ...) uses the seed
+#' \code{seed} x 1000 + s (wrapped into the integer range).
 #'
 #' \strong{Missing data.} A window or arm without data in a cell (all its bins NA) neither agrees nor differs: the
-#' distances and the arm mismatch of that cell are taken over the windows and arms it has (a cell without missing
-#' windows gets the values of the prototype).
+#' distances and the arm mismatch of that cell are taken over the windows and arms it has (for a cell without missing
+#' windows these are the weighted means over all windows and arms).
 #'
 #' \strong{Clean-up.} Core cells move to the nearest consensus (window L1 distance on r after a per-cell level fitted
 #' to each consensus, weighted by window length) for at most 10 rounds; pairs of clones whose consensus profiles fail
@@ -104,7 +103,8 @@ CC_REFINE_ROUNDS <- 10L
 #' rule counts only the cells between the two consensus profiles: a very wide continuum of copies on one arm within one
 #' population (in a synthetic test, 1 to 4 copies across 100 cells) can be cut into a middle group and the two tails.
 #' Doublets and mixtures are not modelled (a mixture can land in a clone when its arms fit); the divisive tree is not a
-#' phylogeny. The parameters were set on chip 139512A (N1 as the negative control, T1 as the positive one).
+#' phylogeny. The parameters were set on one chip (the normal sample as the negative control, the tumour sample as the
+#' positive one).
 #'
 #' @param sbird_sce songbird object after \code{copyCall}, made from fragment files (assays \code{copy} and
 #'   \code{segmented}; rowData \code{overlap_bin_set}; colData \code{copy_anchor}; usually \code{qc_low_depth},
@@ -124,8 +124,8 @@ CC_REFINE_ROUNDS <- 10L
 #' @param tight_max maximum median arm mismatch of the cells of a clone
 #' @param tau minimum clone-0 threshold of the arm mismatch
 #' @param tau_q quantile of the core cells' arm mismatch that sets a clone's own threshold
-#' @param s_phase_core "exclude" (default: no S-flagged cell in the core, as in the prototype c2c) or "flat"
-#'   (S-flagged cells with a flat profile may join the core)
+#' @param s_phase_core "exclude" (default: no S-flagged cell in the core) or "flat" (S-flagged cells with a flat
+#'   profile may join the core)
 #' @param rough_q with \code{s_phase_core = "flat"}: quantile of the roughness of the core cells below which an
 #'   S-flagged cell is flat
 #' @param max_clones maximum number of clones per sample
@@ -146,8 +146,16 @@ CC_REFINE_ROUNDS <- 10L
 #'   consensus copies at the clone's median level), \code{arm_consensus} (arms x local clones, the same per arm),
 #'   \code{splits} (every split tried: size, accepted, candidate, halves, extent in Mb, valley, tightness, arms that
 #'   differ with the sign of half 1 minus half 2), \code{merges}, \code{dissolved}, \code{unassigned} and
-#'   \code{s_phase_core} (cells flagged, rescued, the roughness cut)
-#' @seealso \code{\link{identify_subclones}}, \code{\link{cell_cycle_label}}
+#'   \code{s_phase_core} (mode, cells flagged, rescued, the roughness cut). A colData column
+#'   \code{<column_name>_compression} of an earlier \code{leiden_clones} run under the same name is removed.
+#' @seealso \code{\link{identify_subclones}}, \code{\link{leiden_clones}}, \code{\link{cell_cycle_label}}
+#' @examples
+#' \dontrun{
+#' # after process.batch(bedpes = ...), sphase_score(), ploidy_correction() and copyCall()
+#' sbird_sce <- consensus_clones(sbird_sce, column_name = 'subclone_consensus')
+#' # as identify_subclones(sbird_sce, method = 'consensus', column_name = 'subclone_consensus')
+#' table(sbird_sce$subclone_consensus, useNA = 'ifany')
+#' }
 #' @export
 consensus_clones <- function(sbird_sce, by = NULL, column_name = 'subclone', min_size = 10, delta = 0.6, min_extent = 15e6,
                              run_min = 3, window = 6, valley_max = 0.25, tight_max = 0.1, tau = 0.2, tau_q = 0.95,
@@ -439,7 +447,7 @@ cc_fit_scale <- function(R, ck){
   matrixStats::colMedians(R[ok, , drop = FALSE] / ck[ok], na.rm = TRUE)
 }
 # the weighted share of x (a windows-or-arms x cells matrix of hits or deviations) over the rows where x is finite, per cell:
-# a window or arm without data (NA) neither agrees nor differs. Columns without NA are divided by sum(w), as in the prototype.
+# a window or arm without data (NA) neither agrees nor differs. Columns without NA are divided by sum(w).
 cc_wmean <- function(x, w){
   num <- colSums(x * w, na.rm = TRUE)
   fin <- is.finite(x)
@@ -522,7 +530,7 @@ cc_best_split <- function(cols, D, P, seed){
   c(list(acc = TRUE, v = C[[b$cand]], best = b), cnt)
 }
 # the seed of split number `step`: seed x 1000 + step, in double precision and wrapped into the integer range (seed = 1 gives
-# 1000, 1001, ... as in the prototype; a large seed does not overflow)
+# 1000, 1001, ...; a large seed does not overflow)
 cc_seed <- function(seed, step){
   s <- as.double(seed) * 1000 + step
   if(abs(s) > .Machine$integer.max) s <- s %% .Machine$integer.max

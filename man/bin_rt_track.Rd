@@ -39,6 +39,17 @@ Bins a replication-timing (RT) track onto the bins of a songbird object, as the 
 }
 High values are early replication. Chromosome names are compared without a leading "chr", so "chr1" and "1"
 match. A track with start and end columns is placed at the interval midpoints. No track is bundled with the
-package: the 2026-11 tests used the 4DN Repli-seq loess track (50 kb windows at a 5 kb step) with the column of
-the matching cell line (hTERT: RPE, HEK: HEK293, PBMC: GM12878; mixes: the mean of both lines).
+package. The tests of the scorer used the 4DN Repli-seq loess track (50 kb windows at a 5 kb step) with the
+column of the matching cell line (hTERT: RPE, HEK: HEK293, PBMC: GM12878; mixes: the mean of both lines).
+The result is the \code{rt} input of \code{sphase_score}, an optional step of the default pipeline (before
+\code{ploidy_correction}, which leaves the flagged cells out of the block constants).
+}
+\examples{
+\dontrun{
+bedpes <- list.files("individualBams", pattern = "bedpe", full.names = TRUE)
+sbird_sce <- process.batch(bedpes = bedpes, genome = "hg38")
+track <- readRDS("repliseq_track.rds")   # chr, pos and one column per cell type, e.g. rt.RPE
+rt <- bin_rt_track(sbird_sce, track, cell_type = "RPE")
+SummarizedExperiment::rowData(sbird_sce)$rt_proxy <- rt
+}
 }

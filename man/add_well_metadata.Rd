@@ -20,3 +20,11 @@ columns of \code{wm} except \code{cell_id} are added; colData columns of the sam
 message). Cells absent from \code{wm} get NA; rows of \code{wm} for other cells are ignored.
 \code{process.batch(well_metadata = )} calls this at the end of a run.
 }
+\examples{
+ids <- c("c-R1-C1", "c-R1-C2", "c-R2-C1")
+sce <- SingleCellExperiment::SingleCellExperiment(
+  assays = list(counts = matrix(0, nrow = 2, ncol = 3, dimnames = list(NULL, ids))))
+wm <- data.frame(cell_id = c("c-R1-C1", "c-R2-C1"), well_total_reads = c(2e6, 3e6))
+sce <- add_well_metadata(sce, wm)
+sce$well_total_reads   # NA for the cell without metadata
+}

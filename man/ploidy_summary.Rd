@@ -2,7 +2,7 @@
 % Please edit documentation in R/overlapQC.R
 \name{ploidy_summary}
 \alias{ploidy_summary}
-\title{ploidy_summary}
+\title{Ploidy per group of cells}
 \usage{
 ploidy_summary(sbird_sce, by = "cycle_label")
 }

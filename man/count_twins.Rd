@@ -2,7 +2,7 @@
 % Please edit documentation in R/chipContamination.R
 \name{count_twins}
 \alias{count_twins}
-\title{count_twins}
+\title{Exact-fragment twins between the wells of a chip}
 \usage{
 count_twins(
   wells,
@@ -48,7 +48,7 @@ Counts exact-fragment twins between every pair of wells of a chip. Each well's r
 with both mates on the same chromosome (1-22; also X and Y with \code{autosomes_only = FALSE}) and on opposite
 strands are keyed; the fragment runs from the
 smaller start to the larger end of the two mates, with 0 < length <= \code{max_length}. Keys found in more than
-\code{cap} wells (pile-ups) are left out of \code{T} (they doubled the chance twins on chip 139571A) but are
+\code{cap} wells (pile-ups) are left out of \code{T} (on one test chip they doubled the chance twins) but are
 kept in \code{T_all}. The bedpe files are read as they are (already deduplicated within the well by the
 preprocessing); \code{load.preprocess.bed} filters are not applied. Missing and empty files (also an empty
 \code{.gz}) give n = 0; a malformed file (a line with the wrong number of fields, or a position that is not a
@@ -57,6 +57,14 @@ number) stops the run rather than being read in part.
 \details{
 Files are read in parallel (\code{n_cpu} workers) and twins are counted per chromosome (\code{chr_cores} workers
 at a time) with a sparse matrix product. Memory: all keys are held as doubles (8 bytes per fragment, about 16 GB
-for 2 G fragments) plus the workers' tables; chip 139571A (1,622 wells, 2.03 G fragments) took 18 min. The run
+for 2 G fragments) plus the workers' tables; a chip of 1,622 wells and 2.03 G fragments took 18 min. The run
 stops if a worker fails or if the per-chromosome key counts do not add up to the total.
+}
+\examples{
+\dontrun{
+wells <- chip_wells(chip_bedpes, experiment = chip_samples, M = exposure)   # all wells
+twins <- count_twins(wells, n_cpu = 16)
+twins                                       # a short summary, no per-well values
+fit <- fit_chip_contamination(twins)
+}
 }

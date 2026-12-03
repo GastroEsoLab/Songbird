@@ -2,7 +2,7 @@
 % Please edit documentation in R/qcOverall.R
 \name{qc_overall}
 \alias{qc_overall}
-\title{qc_overall}
+\title{One QC verdict per cell}
 \usage{
 qc_overall(
   sbird_sce,
@@ -30,16 +30,18 @@ more than this number of copies}
 \value{
 the songbird object with colData \code{qc_overall} ("fail", "warn" or "pass"; NA when no check could be
   assessed), \code{qc_overall_flags} (the fired checks, in the order of \code{c(fail, warn)}, then the
-  \code{_hmm_only} markers, then the not-assessed markers, joined by ";"; "" when there are none) and \code{qc_overall_score} (integer, the number
-  of fired checks; markers are not counted) and, when \code{scale_ploidy} and \code{hmm_ploidy} are both
-  present, \code{scale_agreement} (\code{scale_ploidy - hmm_ploidy}, in copies). The fail and warn sets and
-  \code{max_scale_diff} are recorded in \code{metadata(sbird_sce)$qc_overall}. \code{qc_class}, \code{qc_pass} and all other existing columns are
-  left unchanged.
+  \code{_hmm_only} markers, then the not-assessed markers, joined by ";"; "" when there are none) and
+  \code{qc_overall_score} (integer, the number of fired checks; markers are not counted) and, when
+  \code{scale_ploidy} and \code{hmm_ploidy} are both present, \code{scale_agreement} (\code{scale_ploidy -
+  hmm_ploidy}, in copies; removed otherwise). The fail and warn sets and \code{max_scale_diff} are recorded in
+  \code{metadata(sbird_sce)$qc_overall}. \code{qc_class}, \code{qc_pass} and all other existing columns are left
+  unchanged.
 }
 \description{
 One QC verdict per cell. Combines the well checks of \code{cell_qc_score} (is the well clean?), the readout
-checks of \code{overlap_qc} (is the cell's copy-number readout consistent?) and the offset status of
-\code{cell_offset_F} (is the cell's offset F usable?) with a written precedence:
+checks of \code{overlap_qc} (is the cell's copy-number readout consistent?), the offset status of
+\code{cell_offset_F} (is the cell's offset F usable?) and the checks of the default pipeline (\code{copyCall},
+the block model, \code{sphase_score}, \code{overlap_adjacency_qc}) with a written precedence:
 \enumerate{
   \item "fail" if any check of \code{fail} fires;
   \item else "warn" if any check of \code{warn} fires;
@@ -56,7 +58,7 @@ Checks, the colData they are read from, and their default class:
   \code{contam_local} \tab \code{cell_qc_score} \tab \code{contam_local} is in \code{qc_flags} (exchange with
     nearby wells of the same row or column) \tab fail \cr
   \code{contam_noindex} \tab \code{cell_qc_score} \tab \code{contam_noindex} is in \code{qc_flags} (exchange
-    with diagonal neighbours) \tab fail \cr
+    with diagonal and ring-2 neighbours, which share no index) \tab fail \cr
   \code{above_range} \tab \code{overlap_qc}, \code{ploidy_correction} \tab \code{qc_above_range} is TRUE or
     the source of the cell in the run of the overlap HMM is "above_range" \tab fail \cr
   \code{hmm_top_state} \tab \code{overlap_qc} \tab \code{qc_top_state} is TRUE (more than half of the HMM
@@ -171,9 +173,9 @@ their order among themselves does not matter):
 }
 
 \strong{Not assessed.} A check is assessed in a cell when at least one of its sources is present there (column
-present and not NA in that cell); a check with two sources (\code{low_library}, \code{above_range}, and from 1.18.0 \code{S_phase}) fires when
-either source fires. Checks that cannot be assessed are not counted, and \code{qc_overall_flags} lists a
-marker after the fired checks instead:
+present and not NA in that cell); a check with two sources (\code{low_library}, \code{above_range}, and from
+1.18.0 \code{S_phase}) fires when either source fires. Checks that cannot be assessed are not counted, and
+\code{qc_overall_flags} lists a marker after the fired checks instead:
 \itemize{
   \item \code{cell_qc_not_assessed}: \code{qc_flags} is absent or NA (\code{cell_qc_score} has not run);
   \item the markers of \code{cell_qc_score} (\code{contamination_not_assessed}, \code{contam_local_not_assessed},
@@ -212,5 +214,17 @@ With \code{cell_qc_score(use_s_phase = FALSE)} (recorded in its metadata) S phas
     reason the check only warns by default.
   \item \code{S_phase} is a cell state, not a quality defect: an S-phase cell has a replicating genome, so its
     depth profile and overlap ploidy sit between G1 and G2. It only warns by default.
+}
+}
+\examples{
+\dontrun{
+# after ploidy_correction(), copyCall() and overlap_adjacency_qc(); sphase_score(), overlap_qc()
+# and cell_qc_score() (after add_contamination()) add their checks when they have run
+sbird_sce <- qc_overall(sbird_sce)
+table(sbird_sce$qc_overall, useNA = 'ifany')
+table(unlist(strsplit(sbird_sce$qc_overall_flags, ';')))   # how often each check or marker
+# karyotype outliers fail instead of warn; above_range, hmm_top_state, F_unreliable unused
+sbird_sce <- qc_overall(sbird_sce, fail = c('contam_local', 'contam_noindex', 'missing_chromosome',
+                                            'no_call', 'karyotype'))
 }
 }

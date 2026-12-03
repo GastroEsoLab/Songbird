@@ -15,19 +15,22 @@ average_profile(
 \arguments{
 \item{sbird_sce}{songbird object with the assays \code{reads} and \code{overlap_N}}
 
-\item{cells}{cells to average (logical, indices or column names); NULL = all cells that pass the other two
-conditions}
+\item{cells}{cells to average (logical, indices or column names); NULL (default) = all cells that pass the other
+two conditions}
 
-\item{min_fragments}{cells with fewer fragments in the bins of the fit are left out}
+\item{min_fragments}{cells with fewer fragments in the bins of the fit are left out (default 3e5)}
 
-\item{s_phase}{name of a logical colData column (\code{sphase_score}) or a logical per cell: flagged cells are
-left out. An absent default column leaves out no cell; another name that is not a colData column is an error}
+\item{s_phase}{name of a logical colData column (default \code{s_phase}, \code{sphase_score}) or a logical per
+cell: flagged cells are left out. An absent default column leaves out no cell; another name that is not a
+colData column is an error}
 
-\item{min_bin_fraction}{near-empty bin threshold of the fragment count}
+\item{min_bin_fraction}{near-empty bin threshold of the fragment count (default 0.1): a bin counts towards a
+cell's fragments when it holds at least this fraction of the cell's median fragments per non-empty bin}
 }
 \value{
 a numeric vector with one value per row (bin) of the object: the relative depth of the average cell;
-  1 for bins outside the overlap fit (sex chromosomes, masked bins) and when fewer than 3 cells qualify
+  1 for bins outside the overlap fit (sex chromosomes, masked bins, excluded arms) and for every bin when fewer
+  than 3 cells qualify
 }
 \description{
 The depth profile of the average cell of a sample: per bin, the mean corrected read depth (assay
@@ -35,4 +38,10 @@ The depth profile of the average cell of a sample: per bin, the mean corrected r
 over these bins. It is the shape that DNA from the sample's other cells has in a well: the ambient DNA of a
 block (\code{cell_block_model} makes it per block) and the hopped DNA of a donor sample
 (\code{hop_donor_profile}).
+}
+\examples{
+\dontrun{
+# one profile per sample of the chip, named as the experiments of chip_wells()
+profiles <- list(normal = average_profile(sce_normal), tumour = average_profile(sce_tumour))
+}
 }

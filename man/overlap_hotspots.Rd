@@ -7,7 +7,7 @@
 overlap_hotspots(genome = "hg38")
 }
 \arguments{
-\item{genome}{only "hg38" (QDNAseq 500-kb bins) is available}
+\item{genome}{only "hg38" (QDNAseq 500-kb bins; the default) is available}
 }
 \value{
 data.frame with \code{chr}, \code{start}, \code{end}, \code{direction} ("excess"; "deficit" is possible but
@@ -21,13 +21,20 @@ bin's copy number allows (chr18:0-0.5 Mb has about 50 times the normal overlaps 
 five normal samples tested). Left in the overlap fit, one such bin can call a whole arm one copy too high.
 }
 \details{
-The list was built once from normal G1 cells of five samples (N1, hTERT-1 to -4; 2026-11-23). A bin is listed when its
-pooled overlap rate departs by more than 30% from the rate expected at its segment's copy level in 3 or more samples and
-in 2/3 or more of the samples where it could be tested (expected count >= 100). It is never built from the cells or the
-sample under analysis, so a focal amplification or ecDNA of a tumour cannot enter it. Column \code{prior} names the
-prior track that covers each bin: "blacklist" (ENCODE blacklist share >= 10%, QDNAseq.hg38), "segdup" (UCSC
-segmental duplications cover >= 10% of the bin) or "cen/acro" (centromere or acrocentric short arm). Every listed bin
-is covered by one; for a few the cover is small (segmental duplications on 12-20% of the bin).
+The list was built once (2026-11) from normal G1 cells of five samples (four of them hTERT samples). A bin is listed
+when its pooled overlap rate departs by more than 30\% from the rate expected at its segment's copy level in 3 or
+more samples and in 2/3 or more of the samples where it could be tested (expected count >= 100). It is never built
+from the cells or the sample under analysis, so a focal amplification or ecDNA of a tumour cannot enter it. Column
+\code{prior} names the prior track that covers each bin: "blacklist" (ENCODE blacklist share >= 10\%, QDNAseq.hg38),
+"segdup" (UCSC segmental duplications cover >= 10\% of the bin) or "cen/acro" (centromere or acrocentric short arm).
+Every listed bin is covered by one; for a few the cover is small (segmental duplications on 12-20\% of the bin).
+
+\code{process.batch} applies the list itself (\code{mask_hotspots = TRUE}, hg38 with 500-kb bins).
+}
+\examples{
+hs <- overlap_hotspots()
+nrow(hs)
+table(hs$prior)
 }
 \seealso{
 \code{\link{mask_overlap_hotspots}}

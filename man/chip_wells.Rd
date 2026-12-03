@@ -2,7 +2,7 @@
 % Please edit documentation in R/chipContamination.R
 \name{chip_wells}
 \alias{chip_wells}
-\title{chip_wells}
+\title{Wells table of a chip}
 \usage{
 chip_wells(
   bedpes,
@@ -46,4 +46,13 @@ a data.table with \code{cell_id}, \code{experiment}, \code{bedpe}, \code{row}, \
 The wells table of a chip for \code{count_twins}: one row per bedpe file, with the plate position read from the
 cell ID (\code{well_position}). All wells of the chip should be given together (all experiments), because
 twins are counted between every pair of wells.
+}
+\examples{
+\dontrun{
+# every well of the chip, from all its experiments (samples); one experiment name per file
+exposure <- well_exposure(read_well_metadata(hmmcopy_metrics = chip_hmmcopy_metrics))
+wells <- chip_wells(chip_bedpes, experiment = chip_samples, M = exposure)
+fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))
+sbird_sce <- add_contamination(sbird_sce, fit)   # colData contam_hop, used by the block model
+}
 }

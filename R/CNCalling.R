@@ -6,7 +6,7 @@
 #' @param return_counts boolean to return total reads
 #'
 #' @return a matrix of reads or counts
-#'
+#' @noRd
 reads_to_matrix <- function(data, column, return_counts = FALSE) {
   all_bins <- c()
   total_reads <- c()
@@ -36,7 +36,7 @@ reads_to_matrix <- function(data, column, return_counts = FALSE) {
 #' @param expected_ploidy noisy estimator of true cell ploidy
 #'
 #' @return a vector of possible modal ploidy for the cell
-#'
+#' @noRd
 sanitize_ploidy <- function(expected_ploidy){
   # If using the overlap calling pipeline
   if(!is.na(expected_ploidy)){
@@ -69,7 +69,7 @@ sanitize_ploidy <- function(expected_ploidy){
 #' @param values numeric vector of segmented read counts to fit
 #' @param rpcn reads per copy number (the value of one copy)
 #' @param sigma estimate of the noise within the bins
-#' @param return_cn TRUE returns the per-value log-likelihoods and copy numbers; FALSE their sum
+#' @param return_cn TRUE returns the per-value log-likelihoods and copy numbers; FALSE (default) their sum
 #'
 #' @return a list with \code{fit} (log-likelihood per value) and \code{states} (copy numbers) if
 #'   \code{return_cn}, otherwise the summed log-likelihood
@@ -101,13 +101,18 @@ est_cn <- function(values, rpcn, sigma, return_cn = F){
 #' @param sigma estimate of the noise within the bins
 #'
 #' @return negative log likelihood (for minimization by an optimizer)
-#'
+#' @noRd
 tune_rpcn <- function(values, null, uniploid, sigma){
   score <- est_cn(values, uniploid, sigma) - est_cn(null, uniploid, sigma)
   return(-score)
 }
 
 #' get_peak
+#'
+#' The most frequent value of a cell's segmented depth: the top of a kernel density (Sheather-Jones bandwidth) of the
+#' positive, non-NA values. It returns their median instead when there is at most one distinct value, when the top
+#' lies below 0, or when the density fails. Used by the search over modal states (\code{fitMeans} without an
+#' anchor).
 #'
 #' @param vals numeric vector of segmented read counts to pick a peak from
 #'
@@ -137,6 +142,14 @@ get_peak <- function(vals){
 
 #' fitMeans
 #'
+#' Copy numbers of one cell from its segmented depth by the search over modal states of Songbird 1.4.0 and earlier
+#' (\code{copyCall(anchor = "peak")} or \code{fallback = "peak"}), or from a given copy-number anchor. Without an
+#' anchor, each candidate modal state around \code{expected_ploidy} (2 to 8 without one; half and twice the expected
+#' ploidy are left out) sets reads per copy from the density peak of the depth (\code{get_peak}), tuned within half a
+#' copy; the candidate with the best normal log-likelihood against a uniform null, with a penalty for a mean copy
+#' number away from \code{expected_ploidy}, wins. Not used by the default pipeline (\code{copyCall} after the block
+#' model takes the copy numbers of \code{cell_block_model} as they are).
+#'
 #' @param means numeric vector of segmented read counts to fit
 #' @param use logical vector indicating which bins are good to use
 #' @param sigma estimate of the noise within the bins - calculated by the residual of the reads - segmented state
@@ -147,7 +160,7 @@ get_peak <- function(vals){
 #'   and the tuning of reads per copy. It needs at least 10 such bins; otherwise the search is used. Bins with an
 #'   NA anchor (e.g. HMM bins above the ceiling, masked by \code{copyCall}) set no scale but are still called.
 #'
-#' @return The final CN state for each bin
+#' @return The final CN state for each bin (all NA when more than half of \code{means} is NA)
 #' @export
 fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
   # If more than half the bins are na (ie empty) return NAs
@@ -255,7 +268,9 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' \code{qc_low_depth}. The calibration factor g must be given (\code{fit_overlap_g_pairs}) or be in colData
 #' \code{overlap_g}: the default \code{g = 1} is not used. Optional inputs, each with a message when absent: the
 #' dispense blocks (one block), the hopped share \code{contam_hop} (0), the S-phase flag \code{s_phase} (no cell
-#' left out of the block constants). Further arguments of \code{cell_block_model} go in \code{block_args}. The
+#' left out of the block constants). Without colData \code{cross_pairs} the crossings are counted here
+#' (\code{count_crossings}), which needs the fragment files on disk. Further arguments of \code{cell_block_model} go
+#' in \code{block_args}. The
 #' outputs carry the same names as those of \code{method = "excess"}: \code{ploidy_source} is "excess" for a
 #' called cell, \code{metadata(sbird_sce)$ploidy_method} is "excess" (the family: the scale from the excess of
 #' the overlap rate), and \code{metadata(sbird_sce)$ploidy_model} says which model ran, "block" or "cell".
@@ -299,33 +314,36 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' \code{method = "window"} (1.4.0 and earlier; this is the only place in the package that changes a ploidy by a
 #' test for a doubled genome; \code{ploidy_source} is "window" for every cell, and \code{copyCall} then needs
 #' \code{anchor = "peak"}): clusters cells on their segmented profiles
-#' (\code{identify_subclones}, stored as \code{pc_groups}) and gives each cell the mean \code{est_ploidy} of the
+#' (\code{identify_subclones(method = "changepoint")}, stored as \code{pc_groups}) and gives each cell the mean
+#' \code{est_ploidy} of the
 #' good cells in its cluster (finite estimate between 0 and 10, more than \code{min_reads} reads; at least 11
 #' needed). Within a cluster, \code{detect_wgd} can split off a group at about twice the ploidy; each group then
 #' gets its own mean. Cells without a finite estimate get the mean of the lower group.
 #'
 #' @param sbird_sce the songbird object from \code{process.batch}
-#' @param min_reads ("window") minimum number of reads for a cell's estimate to be used
-#' @param k ("window") number of nearest neighbours for the clustering
+#' @param min_reads ("window") minimum number of reads (colData \code{total_reads}) for a cell's estimate to be
+#'   used (default 100000)
+#' @param k ("window") number of nearest neighbours for the clustering (default 45)
 #' @param callWGD ("window") if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still
-#'   used)
+#'   used; default TRUE)
 #' @param method "block", "excess", "overlap" or "window"; NULL is "block", and an error when the object has no
 #'   overlap counts
-#' @param expectation ("block", "excess", "overlap") 'panel' or 'mask' expected counts
+#' @param expectation ("block", "excess", "overlap") 'panel' (default) or 'mask' expected counts
 #' @param g ("block", "excess", "overlap") calibration factor: one finite number > 0, or one value per cell;
 #'   "block" also takes the list of \code{fit_overlap_g_pairs}. The default 1 (uncalibrated) is used by "excess"
 #'   and "overlap" only: "block" needs a g, given here or in colData \code{overlap_g}
-#' @param states ("overlap") copy-number states of the HMM
+#' @param states ("overlap") copy-number states of the HMM (default 1:12)
 #' @param min_fragments ("block", "excess") cells with fewer fragments in the bins of the fit get no estimate;
-#'   ("overlap") cells with fewer fragments in the HMM bins use the pooled ratio. NULL: 1e5 for "block", 3e5 for
-#'   the other methods
-#' @param min_fragments_pooled ("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)
-#' @param eps ("overlap") emission floor of the HMM's 1-copy state
+#'   ("overlap") cells with fewer fragments in the HMM bins use the pooled ratio. NULL (default): 1e5 for "block",
+#'   3e5 for the other methods. With "block", a value above the \code{deep_fragments} of \code{cell_block_model}
+#'   (3e5) raises \code{deep_fragments} to it, with a message, unless \code{block_args} sets it
+#' @param min_fragments_pooled ("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA; default 1e5)
+#' @param eps ("overlap") emission floor of the HMM's 1-copy state (default 0.01)
 #' @param min_bin_fraction ("block", "excess", "overlap") bins with fewer fragments than this fraction of the cell's
-#'   median are left out
+#'   median are left out (default 0.1)
 #' @param n_cpu ("block", "excess", "overlap") number of cores; NULL uses all but one
-#' @param group ("excess") NULL (one group) or the name of a colData column, for example the sample: the prior
-#'   of A is made per group, see \code{cell_excess_A}
+#' @param group ("excess") NULL (default; one group) or the name of a colData column, for example the sample: the
+#'   prior of A is made per group, see \code{cell_excess_A}. Ignored by "block", with a warning
 #' @param excess_args ("excess") named list of further arguments of \code{cell_excess_A} (for example
 #'   \code{list(prior_covariates = "contam_line")}); not the arguments that \code{ploidy_correction} sets
 #' @param block_args ("block") named list of further arguments of \code{cell_block_model} (for example
@@ -334,20 +352,43 @@ fitMeans <- function(means, use, sigma, expected_ploidy = NA, cn_anchor = NULL){
 #' @param max_identified_state ("overlap") highest HMM state the overlaps identify (default 9); bins called above
 #'   it take their copy number from read depth, see \code{overlap_hmm}
 #' @param min_identified_share ("overlap") HMM cells with a smaller share of identified bins are "above_range"
+#'   (default 0.5)
 #' @param F ("overlap") per-cell offset in copies: a number, one value per cell, a colData column name, or "cell"
-#'   (estimated per cell from the HMM's modal state); 0 = none. See \code{overlap_hmm}
-#' @param cells_per_well ("overlap") cells per well N: a number, one value per cell, or a colData column name;
-#'   the HMM uses the well offset N F
+#'   (estimated per cell from the HMM's modal state); 0 (default) = none. See \code{overlap_hmm}
+#' @param cells_per_well ("overlap") cells per well N: a number (default 1), one value per cell, or a colData column
+#'   name; the HMM uses the well offset N F
 #' @param F_window,F_max,F_passes,min_modal_bins ("overlap", \code{F = "cell"} only) see \code{overlap_hmm}
 #'
-#' @return the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "block" and "excess" add
-#'   \code{ploidy_source}, \code{overlap_g}, \code{overlap_fragments} and the outputs of \code{cell_block_model}
-#'   or \code{cell_excess_A} (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn}, \code{A_cell},
-#'   \code{A_status}, ..., assay \code{copy_A}; "block" also \code{block_A}, \code{block_phi}, \code{block_h},
-#'   \code{scale_lead}, \code{qc_low_depth}, ... and \code{metadata()$block_model}); "window" adds \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
-#'   \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
-#'   the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
-#'   \code{F_converged}; without it, per-cell F columns of an earlier run are removed)
+#' @return the songbird object with \code{corr.ploidy} and \code{wgd} in colData, and
+#'   \code{metadata(sbird_sce)$ploidy_method} ("excess" after "block" and "excess", else the method's name).
+#'   \itemize{
+#'     \item "block" and "excess" add \code{ploidy_source} ("excess", "too_shallow" or "no_estimate"),
+#'       \code{overlap_g} (the g used), \code{overlap_fragments} (fragments in the bins of the fit) and the outputs
+#'       of \code{cell_block_model} or \code{cell_excess_A} (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn},
+#'       \code{scale_posterior}, \code{A_cell}, \code{A_status}, ..., assay \code{copy_A}), and
+#'       \code{metadata(sbird_sce)$ploidy_model} ("block" or "cell"). "block" also adds \code{block_id},
+#'       \code{block_A}, \code{block_phi}, \code{block_h}, \code{f_ambient}, \code{f_hopping}, \code{scale_lead},
+#'       \code{qc_low_depth}, ... and \code{metadata(sbird_sce)$block_model}, and the crossings
+#'       (\code{cross_pairs}, ...) when it counted them.
+#'     \item "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
+#'       \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
+#'       the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
+#'       \code{F_converged}; without it, per-cell F columns of an earlier run are removed).
+#'     \item "window" adds \code{pc_groups} and sets \code{ploidy_source} to "window".
+#'   }
+#'   "overlap" and "window" remove the colData and metadata that only a block-model fit writes.
+#' @examples
+#' \dontrun{
+#' # sbird_sce from process.batch(bedpes = bedpes, genome = "hg38")
+#' g <- fit_overlap_g_pairs(sbird_sce)$g
+#' sbird_sce <- count_crossings(sbird_sce, n_cpu = 8)   # optional: counted here when absent
+#' sbird_sce <- dispense_blocks(sbird_sce)              # optional: one block without it
+#' sbird_sce <- ploidy_correction(sbird_sce, g = g)     # the block model
+#' sbird_sce <- copyCall(sbird_sce)
+#'
+#' # an argument of cell_block_model
+#' sbird_sce <- ploidy_correction(sbird_sce, g = g, block_args = list(depth_sd = 0.2))
+#' }
 #' @export
 ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = TRUE, method = NULL,
                               expectation = 'panel', g = 1, states = 1:12, min_fragments = NULL,
@@ -524,6 +565,7 @@ ploidy_correction <- function(sbird_sce, min_reads = 100000, k = 45, callWGD = T
 #'
 #' @return a logical vector along \code{all_ploidies}; never NA (cells without a finite estimate are FALSE).
 #'   Only one whole-genome doubling is detected.
+#' @noRd
 detect_wgd <- function(high_qPloidies, all_ploidies){
   wgd_cells <- rep(FALSE, length(all_ploidies))
   high_qPloidies <- high_qPloidies[is.finite(high_qPloidies)]
@@ -554,12 +596,14 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 #' Writes the copy number of every bin of every cell (assay \code{copy}), from the estimate that
 #' \code{ploidy_correction} ran.
 #'
-#' With \code{anchor = "excess"} (the default after \code{ploidy_correction(method = "excess")}, also when that
-#' run gave no cell an estimate), the copy numbers of a cell with an estimate (\code{ploidy_source == "excess"})
-#' are the copy numbers of \code{cell_excess_A}, assay \code{copy_A}, unchanged: in a fitted autosomal segment
-#' the copy number that its depth and its overlaps support together, in every other bin (short segments, masked
-#' bins, chrX, chrY) \code{round(segmented / scale_rpcn)}. No search and no rounding to a preferred ploidy
-#' follows.
+#' With \code{anchor = "excess"} (the default after \code{ploidy_correction} with the default method "block" or
+#' with \code{method = "excess"}, also when that run gave no cell an estimate), the copy numbers of a cell with an
+#' estimate (\code{ploidy_source == "excess"}) are the copy numbers of \code{cell_block_model} or
+#' \code{cell_excess_A}, assay \code{copy_A}, unchanged: in a fitted autosomal segment the copy number that its depth
+#' and its overlaps support together; in a bin outside the fit that lies in the same run of constant segmented depth
+#' as a fitted segment (a masked or near-empty bin, for example) the copy number of that segment; in every other bin
+#' (short segments, chrX, chrY) \code{round(segmented / scale_rpcn)}. No search and no rounding to a preferred
+#' ploidy follows.
 #'
 #' A cell without an anchor gets no call: its copy numbers are NA and \code{copy_anchor} is "none". With the
 #' anchor "excess" these are the cells with \code{ploidy_source} "too_shallow" or "no_estimate"; with the anchor
@@ -599,8 +643,17 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 #' @param fallback what a cell without an anchor gets: "none" (the default: no call) or "peak" (the search over
 #'   modal states)
 #'
-#' @return the songbird object with the assay 'copy', the per-cell noise estimate \code{bin_noise} and the
-#'   source of the copy numbers of each cell, \code{copy_anchor} ("excess", "hmm", "peak" or "none")
+#' @return the songbird object with the assay 'copy' (NA for cells without a call and, under every anchor, on the
+#'   excluded short arms of \code{annotate_arms}), the per-cell noise estimate \code{bin_noise} (root of the summed
+#'   squares of \code{segmented - reads}) and the source of the copy numbers of each cell, \code{copy_anchor}
+#'   ("excess", "hmm", "peak" or "none")
+#' @examples
+#' \dontrun{
+#' # after the default ploidy_correction(sbird_sce, g = g): the copy numbers of the block model
+#' sbird_sce <- copyCall(sbird_sce)
+#' table(sbird_sce$copy_anchor)
+#' cn <- SummarizedExperiment::assay(sbird_sce, "copy")
+#' }
 #' @export
 copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c('none', 'peak')){
   fallback <- match.arg(fallback)
@@ -670,7 +723,7 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c('none'
   reads_matrix <- SummarizedExperiment::assay(sbird_sce, 'reads')
 
   use <- TRUE
-  # drop = FALSE: a one-cell object stays a matrix (1.9.0 review E9)
+  # drop = FALSE: a one-cell object stays a matrix (1.9.0)
   var_matrix <- segmented_matrix[use, , drop = FALSE] - reads_matrix[use, , drop = FALSE]
   sigmas <- apply(var_matrix, 2, function(x) sqrt(sum(x^2, na.rm = T)))
   sigmas[is.na(sigmas)] <- min(sigmas[sigmas > 0], na.rm = T)
@@ -720,6 +773,7 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c('none'
 #' @param res a list of results from cell processing
 #'
 #' @return the initial songbird object
+#' @noRd
 create_sce <- function(res){
   assay_cols <- c('uncorrected.reads', 'reads', 'ubh_tx')
   counts <- reads_to_matrix(res, assay_cols[1])
@@ -759,7 +813,7 @@ create_sce <- function(res){
   }
   sbird_sce$est_genome_size <- avail_coverage
 
-  # Artefactual duplicates counted before filter.bed (1.11.0, TODO R8); NA for cells without the counts
+  # Artefactual duplicates counted before filter.bed (1.11.0); NA for cells without the counts
   cell_value <- function(x, col) if(col %in% names(x) && any(!is.na(x[[col]]))) x[[col]][!is.na(x[[col]])][1] else NA_real_
   if(any(vapply(res, function(x) 'dup_same' %in% names(x), logical(1)))){
     sbird_sce$dup_fragments <- vapply(res, cell_value, numeric(1), col = 'dup_fragments')
@@ -802,57 +856,6 @@ create_sce <- function(res){
   return(sbird_sce)
 }
 
-#' create_sce_from_res
-#'
-#' @param res a list of results similar to the cell processing results
-#' @param n_cpu number of cores to use for parallel processing, default is all but one core
-#'
-#' @return songbird object with the reads, counts, and segmented data
-create_sce_from_res <- function(res, n_cpu=NULL){
-  if(is.null(n_cpu)){
-    n_cpu <- parallel::detectCores() - 1
-  }
-
-  reads <- reads_to_matrix(res, 'reads')
-  counts <- reads_to_matrix(res, 'uncorrected.reads')
-  segmented <- pbmcapply::pbmclapply(res, function(x) ubh_segment(x$reads), mc.cores = n_cpu)
-  segmented <- do.call(rbind, segmented)
-
-  sbird_sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = t(counts), reads = t(reads), segmented = t(segmented)))
-  # 1.17.0: the bins that QDNAseq filtered (left out of the segmentation; their reads are stored as 0), so that
-  # segment_by_arm() can segment again: rowData when every cell has the same flags, else an assay
-  if(all(vapply(res, function(x) 'reads_filtered' %in% names(x), logical(1)))){
-    flt <- t(reads_to_matrix(res, 'reads_filtered')) %in% TRUE
-    dim(flt) <- dim(t(reads))
-    if(all(flt == flt[, 1])){
-      SummarizedExperiment::rowData(sbird_sce)$reads_filtered <- flt[, 1]
-    }else{
-      SummarizedExperiment::assay(sbird_sce, 'reads_filtered', withDimnames = FALSE) <- flt
-    }
-  }
-
-  # Per cell file information
-  sbird_sce$bam_file <- NA
-  sbird_sce$bedpe_file <- NA
-  sbird_sce$cell_id <- sapply(res, function(x) unique(x$cell_id))
-  sbird_sce$total_reads <- apply(counts, 1, function(x) sum(x, na.rm = T))
-
-  # Cell information derived from just the high quality regions
-  sbird_sce$est_ploidy <- NULL
-  sbird_sce$coverage <- NULL
-  sbird_sce$est_genome_size <- NULL
-
-  # Bin information
-  SummarizedExperiment::rowData(sbird_sce)$chr <- res[[1]]$chromosome
-  SummarizedExperiment::rowData(sbird_sce)$start <- res[[1]]$start
-  SummarizedExperiment::rowData(sbird_sce)$end <- res[[1]]$end
-  SummarizedExperiment::rowData(sbird_sce)$bin_name <- paste0(res[[1]]$chromosome, ':', res[[1]]$start, '-', res[[1]]$end)
-  SummarizedExperiment::rowData(sbird_sce)$overlap_use <- res[[1]]$use
-  SummarizedExperiment::rowData(sbird_sce)$gc <- res[[1]]$gc
-  SummarizedExperiment::rowData(sbird_sce)$mappability <- res[[1]]$mappability
-  return(sbird_sce)
-}
-
 
 # Which estimate makes the copy calls of an object (1.15.0): "excess", "overlap" or "window", as recorded by
 # ploidy_correction in metadata ploidy_method. Objects without the record (1.14.0 and earlier, overlap_hmm called
@@ -882,10 +885,10 @@ hmm_src <- function(sbird_sce){
 }
 
 # The ploidy that made the copy calls of each cell (1.15.0): colData corr.ploidy for the cells whose
-# ploidy_source is "excess" (cell_excess_A), "hmm" (overlap HMM) or "window", NA for the other cells. Objects without
-# corr.ploidy (built by hand, or from an old version) use hmm_ploidy, else scale_ploidy; objects without
-# ploidy_source count every finite value. Readers of "the ploidy of the cell" (labels, QC, plots) use this, so
-# that they follow the estimate that ploidy_correction ran.
+# ploidy_source is "excess" (cell_block_model or cell_excess_A), "hmm" (overlap HMM) or "window", NA for the other
+# cells. Objects without corr.ploidy (built by hand, or from an old version) use hmm_ploidy, else scale_ploidy;
+# objects without ploidy_source count every finite value. Readers of "the ploidy of the cell" (labels, QC, plots)
+# use this, so that they follow the estimate that ploidy_correction ran.
 call_ploidy <- function(sbird_sce){
   cd <- SummarizedExperiment::colData(sbird_sce)
   n <- ncol(sbird_sce)

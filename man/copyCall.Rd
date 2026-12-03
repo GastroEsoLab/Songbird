@@ -20,20 +20,24 @@ else an error}
 modal states)}
 }
 \value{
-the songbird object with the assay 'copy', the per-cell noise estimate \code{bin_noise} and the
-  source of the copy numbers of each cell, \code{copy_anchor} ("excess", "hmm", "peak" or "none")
+the songbird object with the assay 'copy' (NA for cells without a call and, under every anchor, on the
+  excluded short arms of \code{annotate_arms}), the per-cell noise estimate \code{bin_noise} (root of the summed
+  squares of \code{segmented - reads}) and the source of the copy numbers of each cell, \code{copy_anchor}
+  ("excess", "hmm", "peak" or "none")
 }
 \description{
 Writes the copy number of every bin of every cell (assay \code{copy}), from the estimate that
 \code{ploidy_correction} ran.
 }
 \details{
-With \code{anchor = "excess"} (the default after \code{ploidy_correction(method = "excess")}, also when that
-run gave no cell an estimate), the copy numbers of a cell with an estimate (\code{ploidy_source == "excess"})
-are the copy numbers of \code{cell_excess_A}, assay \code{copy_A}, unchanged: in a fitted autosomal segment
-the copy number that its depth and its overlaps support together, in every other bin (short segments, masked
-bins, chrX, chrY) \code{round(segmented / scale_rpcn)}. No search and no rounding to a preferred ploidy
-follows.
+With \code{anchor = "excess"} (the default after \code{ploidy_correction} with the default method "block" or
+with \code{method = "excess"}, also when that run gave no cell an estimate), the copy numbers of a cell with an
+estimate (\code{ploidy_source == "excess"}) are the copy numbers of \code{cell_block_model} or
+\code{cell_excess_A}, assay \code{copy_A}, unchanged: in a fitted autosomal segment the copy number that its depth
+and its overlaps support together; in a bin outside the fit that lies in the same run of constant segmented depth
+as a fitted segment (a masked or near-empty bin, for example) the copy number of that segment; in every other bin
+(short segments, chrX, chrY) \code{round(segmented / scale_rpcn)}. No search and no rounding to a preferred
+ploidy follows.
 
 A cell without an anchor gets no call: its copy numbers are NA and \code{copy_anchor} is "none". With the
 anchor "excess" these are the cells with \code{ploidy_source} "too_shallow" or "no_estimate"; with the anchor
@@ -63,4 +67,12 @@ The HMM anchor assumes that read depth is proportional to the well's own copies.
 (\code{ploidy_correction(F = )}), foreign DNA also adds read depth, so reads per copy is inflated and the copy
 numbers are pulled toward the modal state (e.g. in a diploid with 0.45 foreign copies, 5 copies read as 4 and
 10-12 copies about one copy low; see \code{overlap_hmm}, "Read depth with a well offset").
+}
+\examples{
+\dontrun{
+# after the default ploidy_correction(sbird_sce, g = g): the copy numbers of the block model
+sbird_sce <- copyCall(sbird_sce)
+table(sbird_sce$copy_anchor)
+cn <- SummarizedExperiment::assay(sbird_sce, "copy")
+}
 }

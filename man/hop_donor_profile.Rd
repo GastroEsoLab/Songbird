@@ -17,7 +17,8 @@ one value per row of \code{sbird_sce}}
 }
 \value{
 a matrix with one row per bin and one column per cell of \code{sbird_sce}, for
-  \code{cell_block_model(donor_profile = )}; the donor shares per cell are in \code{attr(, "shares")}
+  \code{cell_block_model(donor_profile = )}; the donor shares per cell (cells x experiments) are in
+  \code{attr(, "shares")}
 }
 \description{
 The shape of the hopped DNA of each well. Index hopping moves library molecules between wells that share an
@@ -28,5 +29,14 @@ number profile. For each well, the donors' share per sample is
                 {h_{row} \sum_{row\ mates} x + h_{col} \sum_{column\ mates} x}}
 with the receiving rates \code{h_row}, \code{h_col} and the exposures \code{x} of
 \code{fit_chip_contamination}; the profile of the well is the mix of the samples' average profiles with these
-shares. Wells outside the fit, and wells without hopping, take the median shares of the object's cells.
+shares. Wells outside the fit, wells without hopping and cells absent from the fit's wells take the median shares
+of the object's cells (when no cell has donors: the cells' own experiments, else equal shares).
+}
+\examples{
+\dontrun{
+# a chip with a normal and a tumour sample; fit = fit_chip_contamination() over all its wells
+profiles <- list(normal = average_profile(sce_normal), tumour = average_profile(sce_tumour))
+dp <- hop_donor_profile(sce_tumour, fit, profiles)
+sce_tumour <- ploidy_correction(sce_tumour, g = g, block_args = list(donor_profile = dp))
+}
 }

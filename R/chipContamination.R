@@ -1,12 +1,11 @@
-# Contamination scorer for a DLP+ chip from exact-fragment twins (1.8.0, QC module 1). A library molecule of well b
+# Contamination scorer for a DLP+ chip from exact-fragment twins (1.8.0). A library molecule of well b
 # that ends up in the reads of well a (index hopping, or exchange between nearby wells) carries the same fragment
 # (chromosome, both outer ends, read-1 strand) as b's own read of that molecule, if b sequenced it: a "twin".
 # Twins are counted for all pairs of wells of a chip, chance coincidences are measured on pairs that share neither
 # row nor column index, and the excess on shared rows and columns is split by a plate model into a hopping floor
-# and a distance kernel. Ported from the 2026-11 prototypes p4_twins.R (read_keys, count_twins, analyse),
-# p5_plate_lib.R (build_pairs, pair_type) and p6_plate_lib.R (fit_plate_v3, plate_components_v3).
+# and a distance kernel.
 
-#' chip_wells
+#' Wells table of a chip
 #'
 #' The wells table of a chip for \code{count_twins}: one row per bedpe file, with the plate position read from the
 #' cell ID (\code{well_position}). All wells of the chip should be given together (all experiments), because
@@ -31,6 +30,14 @@
 #' @return a data.table with \code{cell_id}, \code{experiment}, \code{bedpe}, \code{row}, \code{column},
 #'   \code{control}, \code{M} and \code{s} (NA where not given). Extra columns (e.g. a region label for
 #'   \code{fit_chip_contamination(region = )}) can be added before \code{count_twins}.
+#' @examples
+#' \dontrun{
+#' # every well of the chip, from all its experiments (samples); one experiment name per file
+#' exposure <- well_exposure(read_well_metadata(hmmcopy_metrics = chip_hmmcopy_metrics))
+#' wells <- chip_wells(chip_bedpes, experiment = chip_samples, M = exposure)
+#' fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))
+#' sbird_sce <- add_contamination(sbird_sce, fit)   # colData contam_hop, used by the block model
+#' }
 #' @export
 chip_wells <- function(bedpes, experiment = NULL, cell_ids = NULL, control = NULL, M = NULL, s = NULL,
                        pattern = '-R([0-9]+)-C([0-9]+)'){
@@ -159,14 +166,14 @@ twin_chr <- function(keys, ci, cap){
   list(all = tm(d), cap = tm(d[nw <= cap]), mult = mult, nkeys = nkeys)
 }
 
-#' count_twins
+#' Exact-fragment twins between the wells of a chip
 #'
 #' Counts exact-fragment twins between every pair of wells of a chip. Each well's read pairs become exact keys
 #' (chromosome, fragment start, fragment length, read-1 strand); a key found in two wells is a twin. Only read pairs
 #' with both mates on the same chromosome (1-22; also X and Y with \code{autosomes_only = FALSE}) and on opposite
 #' strands are keyed; the fragment runs from the
 #' smaller start to the larger end of the two mates, with 0 < length <= \code{max_length}. Keys found in more than
-#' \code{cap} wells (pile-ups) are left out of \code{T} (they doubled the chance twins on chip 139571A) but are
+#' \code{cap} wells (pile-ups) are left out of \code{T} (on one test chip they doubled the chance twins) but are
 #' kept in \code{T_all}. The bedpe files are read as they are (already deduplicated within the well by the
 #' preprocessing); \code{load.preprocess.bed} filters are not applied. Missing and empty files (also an empty
 #' \code{.gz}) give n = 0; a malformed file (a line with the wrong number of fields, or a position that is not a
@@ -174,7 +181,7 @@ twin_chr <- function(keys, ci, cap){
 #'
 #' Files are read in parallel (\code{n_cpu} workers) and twins are counted per chromosome (\code{chr_cores} workers
 #' at a time) with a sparse matrix product. Memory: all keys are held as doubles (8 bytes per fragment, about 16 GB
-#' for 2 G fragments) plus the workers' tables; chip 139571A (1,622 wells, 2.03 G fragments) took 18 min. The run
+#' for 2 G fragments) plus the workers' tables; a chip of 1,622 wells and 2.03 G fragments took 18 min. The run
 #' stops if a worker fails or if the per-chromosome key counts do not add up to the total.
 #'
 #' @param wells wells table from \code{chip_wells} (needs \code{cell_id} and \code{bedpe}), or a vector of bedpe
@@ -197,6 +204,13 @@ twin_chr <- function(keys, ci, cap){
 #'   \item \code{multiplicity}: data.table of \code{wells_per_key} and \code{keys} (keys shared by 2 or more wells);
 #'   \item \code{params}: cap, max_length, total keys, shared keys, number of wells, \code{autosomes_only} and
 #'     run time.
+#' }
+#' @examples
+#' \dontrun{
+#' wells <- chip_wells(chip_bedpes, experiment = chip_samples, M = exposure)   # all wells
+#' twins <- count_twins(wells, n_cpu = 16)
+#' twins                                       # a short summary, no per-well values
+#' fit <- fit_chip_contamination(twins)
 #' }
 #' @export
 count_twins <- function(wells, cap = 6L, max_length = 2047L, n_cpu = 4L, chr_cores = 2L, autosomes_only = TRUE){
@@ -266,7 +280,7 @@ count_twins <- function(wells, cap = 6L, max_length = 2047L, n_cpu = 4L, chr_cor
             class = 'songbird_twins')
 }
 
-#' print.songbird_twins
+#' Print a twin count
 #'
 #' Prints a short summary of a twin count (no per-well values).
 #'
@@ -323,11 +337,10 @@ chip_pair_region <- function(W, a, b, region){
   r
 }
 
-#' fit_chip_contamination
+#' Contamination of each well from the twins of a chip
 #'
 #' Splits the twins of a chip (\code{count_twins}) into chance, index hopping and exchange between nearby wells,
-#' and gives each well the share of its fragments that are other wells' molecules (plate model v3 of the 2026-11
-#' prototypes).
+#' and gives each well the share of its fragments that are other wells' molecules.
 #'
 #' \strong{Pairs.} Each pair of wells is classed by chip geometry: \code{row} (same row), \code{col} (same column)
 #' or \code{none} (no shared index). Along a shared line the distance is binned by \code{breaks} (default 1, 2,
@@ -394,9 +407,10 @@ chip_pair_region <- function(W, a, b, region){
 #'   \item \code{wells}: per well \code{cell_id}, \code{experiment}, \code{row}, \code{column}, \code{control},
 #'     \code{in_fit}, \code{n}, \code{x}, \code{mates_row}, \code{mates_col} (row and column mates in the fit),
 #'     \code{h_row}, \code{h_col} and the \code{contam_*} shares above, plus \code{contam_scale};
-#'   \item \code{pairs_near}: same-line pairs up to 2 apart and diagonal pairs, with twins, chance, excess,
-#'     exposure \code{D}, the model parts and \code{exchange_share} (excess above the hopping floor per neighbour,
-#'     as a share of the two wells' fragments);
+#'   \item \code{pairs_near}: same-line pairs up to 2 apart and diagonal pairs, with the two wells' IDs and
+#'     positions, \code{twins}, \code{twins_all}, \code{chance}, \code{excess}, \code{exposure} (x_a + x_b), the
+#'     model parts (\code{hop}, \code{kernel}, the fitted mean \code{mu}) and \code{exchange_share} (excess above the
+#'     hopping floor per neighbour, as a share of the two wells' fragments);
 #'   \item \code{kernel}: \code{cls}, \code{region}, \code{dbin}, \code{d_lo}, \code{pairs}, \code{kernel},
 #'     \code{floor} (the floor bins have kernel 0);
 #'   \item \code{kappa}: chance per experiment pair (\code{experiment_pair}, \code{null_pairs}, \code{null_twins},
@@ -406,6 +420,13 @@ chip_pair_region <- function(W, a, b, region){
 #'   \item \code{class_summary}: per class and distance bin (and "all"), pairs, twins, chance, enrichment
 #'     (twins / chance) and rate (excess / exposure);
 #'   \item \code{scale}: "foreign" or "twin_share"; \code{params}; \code{converged}.
+#' }
+#' @examples
+#' \dontrun{
+#' fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))   # wells from chip_wells()
+#' fit$scale                   # "foreign" when M and s are known for every well in the fit
+#' summary(fit$wells$contam_hop)
+#' sbird_sce <- add_contamination(sbird_sce, fit)
 #' }
 #' @export
 fit_chip_contamination <- function(twins, region = NULL, breaks = c(1, 2, 3, 5, 10, 20), ridge = 0.2,
@@ -473,7 +494,7 @@ fit_chip_contamination <- function(twins, region = NULL, breaks = c(1, 2, 3, 5, 
   P[, dbin := chip_dist_bin(d, breaks)]
   P[, region := chip_pair_region(W, a, b, region)]
 
-  # plate model v3 on same-line pairs
+  # plate model on same-line pairs
   L <- P[cls %in% c('row', 'col') & D > 0]
   line_id <- list(row = W$row, col = W$column)
   h0 <- function(cl){
@@ -530,7 +551,7 @@ fit_chip_contamination <- function(twins, region = NULL, breaks = c(1, 2, 3, 5, 
   phi_glob <- ph[region == '(all)', phi]
   if(!is.finite(phi_glob)) warning('fit_chip_contamination: too few pairs to estimate the dispersion; z-scores are NA')
 
-  # per-pair model parts and per-well shares (port of plate_components_v3)
+  # per-pair model parts and per-well shares
   P[, kap := 0]
   if(nrow(kt)) P[kt, on = c('cls', 'region', 'dbin'), kap := i.k_new]
   P[cls %in% c('none') | dbin == floor_lab, kap := 0]
@@ -620,11 +641,14 @@ fit_chip_contamination <- function(twins, region = NULL, breaks = c(1, 2, 3, 5, 
        converged = converged)
 }
 
-#' add_contamination
+#' Add the contamination of each well to a songbird object
 #'
 #' Adds the per-well contamination shares of \code{fit_chip_contamination} to a songbird object, matching its
-#' column names (cell IDs) to the wells' cell IDs. Cells not in the fit get NA. The kernel, chance, dispersion and
-#' class tables and the fit parameters go to \code{metadata(sbird_sce)$contamination}.
+#' column names (cell IDs) to the wells' cell IDs. Cells not in the wells table get NA in every column; wells that
+#' were left out of the fit (controls, \code{exclude}, no fragments) keep their plate position, \code{contam_n} and
+#' \code{contam_scale} and get NA shares, z-scores and \code{contam_mates}. \code{contam_hop} is read by the block
+#' model (\code{cell_block_model}). The kernel, chance, dispersion and class tables and the fit parameters go to
+#' \code{metadata(sbird_sce)$contamination}.
 #'
 #' @param sbird_sce songbird object (SingleCellExperiment) whose column names are cell IDs
 #' @param fit output of \code{fit_chip_contamination}
@@ -633,6 +657,12 @@ fit_chip_contamination <- function(twins, region = NULL, breaks = c(1, 2, 3, 5, 
 #'   \code{contam_hop}, \code{contam_local}, \code{contam_line}, \code{contam_noindex}, \code{contam_total},
 #'   \code{contam_z_local}, \code{contam_z_noindex}, \code{contam_mates} (row plus column mates in the fit) and
 #'   \code{contam_scale}
+#' @examples
+#' \dontrun{
+#' fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))   # wells: all wells of the chip
+#' sbird_sce <- add_contamination(sbird_sce, fit)    # before ploidy_correction(): hopping per well
+#' sbird_sce <- ploidy_correction(sbird_sce, g = g)
+#' }
 #' @export
 add_contamination <- function(sbird_sce, fit){
   if(!is.list(fit) || is.null(fit$wells) || !all(c('cell_id', 'contam_line') %in% names(fit$wells))){

@@ -1,4 +1,4 @@
-# Split-half validation (1.14.0; TODO R12, was N11; idea of the user, 2026-11-15).
+# Split-half validation (1.14.0).
 #
 # An estimate that is right gives the same answer from two halves of the data of a cell. The bins of each cell
 # go alternately into two halves; each half is fitted on its own. The difference between the halves is an error
@@ -17,8 +17,10 @@ split_half_rows <- function(sbird_sce, block = 1L){
 
 #' split_half
 #'
-#' Split-half validation of the two ploidy estimates of a cell. The usable autosomal bins of each chromosome go
-#' alternately into two halves. Each half is fitted on its own, as if it were the whole cell:
+#' Split-half validation of two older ploidy estimates of a cell. The default estimate since 1.18.0, the block
+#' model (\code{cell_block_model}, \code{ploidy_correction(method = "block")}), is not split here. The usable
+#' autosomal bins of each chromosome go alternately into two halves. Each half is fitted on its own, as if it
+#' were the whole cell:
 #' \itemize{
 #'   \item \code{"excess_A"}: \code{cell_excess_A} (depth segments, excess A / k); the ploidy
 #'     \code{scale_ploidy} and the excess \code{A_cell} of each half;
@@ -67,7 +69,8 @@ split_half_rows <- function(sbird_sce, block = 1L){
 #'
 #' @param sbird_sce songbird object from \code{process.batch} (assays \code{overlap_N}, \code{overlap_C}, the
 #'   expectation and \code{segmented}; rowData \code{overlap_bin_set})
-#' @param g calibration factor: a number, one per cell, or NULL for colData \code{overlap_g}
+#' @param g calibration factor: a number, one per cell, a colData column name, or NULL for colData
+#'   \code{overlap_g}
 #' @param estimates which estimates to split: \code{"excess_A"}, \code{"hmm_F"} or both
 #' @param cells_per_well for \code{"hmm_F"}: number of cells in the well (a number, one per cell or a colData
 #'   column), as in \code{overlap_hmm}
@@ -85,10 +88,10 @@ split_half_rows <- function(sbird_sce, block = 1L){
 #'   \code{qc_split_scale}; for \code{"hmm_F"}: \code{split_hmm_1}, \code{split_hmm_2}, \code{split_hmm_diff},
 #'   \code{split_F_1}, \code{split_F_2}, \code{split_F_diff}, \code{split_F_status_1}, \code{split_F_status_2}
 #'   (\code{F_status} of each half), \code{split_hmm_source_1}, \code{split_hmm_source_2}
-#'   (\code{ploidy_source} of each half), \code{qc_split_hmm}. The ploidy and F of a half of \code{"hmm_F"} are
-#'   NA when its \code{ploidy_source} is not "hmm". A flag is TRUE when the absolute difference of the ploidies
-#'   is above \code{max_diff}, and NA when a half has no estimate. \code{metadata(sbird_sce)$split_half} holds
-#'   the arguments, the number of bins of each half and, for \code{"hmm_F"}, the number of cells of each half
+#'   (the source of the HMM run of each half, \code{hmm_source}), \code{qc_split_hmm}. The ploidy and F of a
+#'   half of \code{"hmm_F"} are NA when that source is not "hmm". A flag is TRUE when the absolute difference of
+#'   the ploidies is above \code{max_diff}, and NA when a half has no estimate.
+#'   \code{metadata(sbird_sce)$split_half} holds the arguments, the number of bins of each half and, for \code{"hmm_F"}, the number of cells of each half
 #'   whose F did not converge.
 #' @export
 split_half <- function(sbird_sce, g = NULL, estimates = c('excess_A', 'hmm_F'), cells_per_well = 1, block = 1L,

@@ -2,7 +2,7 @@
 % Please edit documentation in R/chipContamination.R
 \name{add_contamination}
 \alias{add_contamination}
-\title{add_contamination}
+\title{Add the contamination of each well to a songbird object}
 \usage{
 add_contamination(sbird_sce, fit)
 }
@@ -19,6 +19,16 @@ the songbird object with colData \code{chip_row}, \code{chip_column}, \code{cont
 }
 \description{
 Adds the per-well contamination shares of \code{fit_chip_contamination} to a songbird object, matching its
-column names (cell IDs) to the wells' cell IDs. Cells not in the fit get NA. The kernel, chance, dispersion and
-class tables and the fit parameters go to \code{metadata(sbird_sce)$contamination}.
+column names (cell IDs) to the wells' cell IDs. Cells not in the wells table get NA in every column; wells that
+were left out of the fit (controls, \code{exclude}, no fragments) keep their plate position, \code{contam_n} and
+\code{contam_scale} and get NA shares, z-scores and \code{contam_mates}. \code{contam_hop} is read by the block
+model (\code{cell_block_model}). The kernel, chance, dispersion and class tables and the fit parameters go to
+\code{metadata(sbird_sce)$contamination}.
+}
+\examples{
+\dontrun{
+fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))   # wells: all wells of the chip
+sbird_sce <- add_contamination(sbird_sce, fit)    # before ploidy_correction(): hopping per well
+sbird_sce <- ploidy_correction(sbird_sce, g = g)
+}
 }

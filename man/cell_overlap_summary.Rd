@@ -2,7 +2,7 @@
 % Please edit documentation in R/cellSummary.R
 \name{cell_overlap_summary}
 \alias{cell_overlap_summary}
-\title{cell_overlap_summary}
+\title{Whole-cell overlap summary}
 \usage{
 cell_overlap_summary(
   sbird_sce,
@@ -63,8 +63,8 @@ as in \code{overlap_hmm} (fewer than \code{min_bin_fraction} x the cell's median
   \item \code{km}: number of DNA molecules in the library estimated from same-molecule neighbours, sum N / p
     with capture fraction p = (sum D_sig - 3/26 sum D_bg) / sum N (needs the adjacency assays);
   \item \code{km_ratio}: km / the lowest clear peak of km among cells with at least \code{km_min_fragments}
-    fragments (per group), and \code{km_label}: "G1" (<= 1.15), "between" (1.15-1.40), "S" (1.40-1.65),
-    "G2" (1.65-2.2) or ">G2", the adjacency labels of the 2026-11 tests. This
+    fragments (per group; NA in a group with fewer than 5 such cells), and \code{km_label}: "G1" (<= 1.15),
+    "between" (1.15-1.40), "S" (1.40-1.65), "G2" (1.65-2.2) or ">G2", the adjacency labels of the 2026-11 tests. This
     DNA-content label does not use the overlap copies, so it can label cells for \code{fit_offset_F}. It
     assumes the lowest peak is G1 of the main population; on poor chips it can sit on low-quality libraries.
 }

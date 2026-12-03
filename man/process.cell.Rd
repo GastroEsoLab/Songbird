@@ -19,26 +19,28 @@ process.cell(
 )
 }
 \arguments{
-\item{bam}{path to a bam file. If NULL, bin annotations are loaded from QDNAseq instead.}
+\item{bam}{path to a bam file. If NULL (default), the bins are the QDNAseq bin annotations and the reads are
+counted from the bedpe fragments.}
 
-\item{genome}{genome assembly to use (e.g. hg38, hg19)}
+\item{genome}{genome assembly: 'hg38', 'hg19', 'hs1' or 'mm10' (no default)}
 
-\item{bedpe}{path to the accompanying bedpe file. If NULL, ploidy estimation is skipped.}
+\item{bedpe}{path to the accompanying bedpe file. If NULL, ploidy estimation is skipped (then \code{bam} is
+needed: give \code{bam}, \code{bedpe} or both).}
 
-\item{bin.size}{bin size in bp}
+\item{bin.size}{bin size in bp (default 500000)}
 
-\item{min_length}{minimum fragment length (bp) for ploidy estimation}
+\item{min_length}{minimum fragment length (bp) for ploidy estimation (default 50)}
 
-\item{max_length}{maximum fragment length (bp) for ploidy estimation; NULL uses the cell's 99th percentile}
+\item{max_length}{maximum fragment length (bp) for ploidy estimation and the all-pairs counts; NULL (default)
+uses the cell's 99th percentile}
 
-\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends}
+\item{tag_overlap}{length (bp) of the Tn5 target-site duplication trimmed from the fragment ends (default 10)}
 
-\item{dup_window}{tolerance (bp) for shared starts and ends in \code{filter.bed}}
+\item{dup_window}{tolerance (bp) for shared starts and ends in \code{filter.bed} (default 0)}
 
-\item{overlap_nse}{NULL, or the near-start exclusion (bp) for all-pairs overlap counting. If given, the
+\item{overlap_nse}{NULL (default), or the near-start exclusion (bp) for all-pairs overlap counting. If given, the
 result carries an attribute "overlap": a list with the per-bin all-pairs counts (\code{pairs}), the
-fragment starts per 50 bp tile (\code{tiles}) and the length cap used (\code{max_length}). The expected
-counts need the other cells of the run and are added by \code{process.batch}.}
+fragment starts per 50 bp tile (\code{tiles}) and the length cap used (\code{max_length}).}
 
 \item{segment_by_arm}{if TRUE, segment each chromosome arm on its own (\code{segment_reads}, \code{unit}); FALSE
 (default) as up to 1.16.0.}
@@ -47,11 +49,22 @@ counts need the other cells of the run and are added by \code{process.batch}.}
 (FALSE by default here; \code{process.batch} passes TRUE by default)}
 }
 \value{
-a data frame with one row per bin: QDNAseq annotations, corrected reads (\code{reads}), the
-  per-bin overlap counts and \code{est_ploidy} (from the bedpe), and the segmentation (\code{ubh_tx})
+a data frame with one row per bin: QDNAseq annotations, the uncorrected counts
+  (\code{uncorrected.reads}), the corrected reads (\code{reads}, sum 10,000), with a bedpe \code{reads_filtered}
+  and the per-bin counts of the ploidy estimate (\code{Count.Over}, \code{Count.Upstream}, ...), \code{bin_ratio} and
+  \code{est_ploidy} (from the bedpe), the segmentation (\code{ubh_tx}), \code{bin.depth} (\code{reads / ubh_tx}),
+  \code{bedpe_file}, \code{cell_id} and, with a bedpe, the duplicate counts \code{dup_fragments},
+  \code{dup_same} and \code{dup_opp}. Fewer than 100 fragments in the length window give NA bins.
 }
 \description{
 Processes one cell: bins its reads (from the bam file, or from the bedpe fragments when no bam is given),
 estimates its ploidy from the bedpe file (\code{estimate.ploidy}) and segments the binned reads
-(\code{ubh_segment}). \code{process.batch} calls this for every cell and combines the results.
+(\code{ubh_segment}). It is the worker of \code{process.batch}, which calls it for every cell and combines the
+results; the expected overlap counts need the other cells of the run and are added there.
+}
+\examples{
+\dontrun{
+# one cell; process.batch() is the function to use for a run
+cell <- process.cell(bedpe = "individualBams/cell-R03-C05.bedpe.gz", genome = "hg38")
+}
 }

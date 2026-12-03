@@ -2,7 +2,7 @@
 % Please edit documentation in R/cellSummary.R
 \name{depth_dispersion}
 \alias{depth_dispersion}
-\title{depth_dispersion}
+\title{Noise of the read depth of each cell}
 \usage{
 depth_dispersion(
   sbird_sce,
@@ -20,8 +20,8 @@ depth_dispersion(
 
 \item{unit}{"chromosome" or "segment" (needs the assay \code{segmented})}
 
-\item{cells}{cells whose counts make the pooled profile (logical, indices or column names); NULL = all
-cells with at least \code{min_fragments} fragments in the bins used}
+\item{cells}{cells whose counts may make the pooled profile (logical, indices or column names); NULL = all
+cells. Of these, only the cells with at least \code{min_fragments} fragments in the bins used are pooled}
 
 \item{assay}{the assay with the fragment counts per bin}
 
@@ -37,7 +37,7 @@ the songbird object with colData \code{depth_cv2}, \code{depth_index} (index of 
   fewer than 100 bins or without a pool
 }
 \description{
-Noise of the read depth of each cell, from the fragment counts per bin (1.10.0, TODO R2). For a cell with
+Noise of the read depth of each cell, from the fragment counts per bin (1.10.0). For a cell with
 counts n_b and the pooled counts P_b of the other cells (its own counts left out), the extra-Poisson squared
 coefficient of variation is
 \deqn{depth\_cv2 = \frac{\sum_u \sum_{b \in u} n_b (n_b - 1)}{\sum_u (\sum_{b \in u} n_b P_b) \, n_u / P_u} - 1}
@@ -45,8 +45,7 @@ with one normaliser \eqn{n_u / P_u} per unit u (a chromosome, or a depth segment
 alone gives 0. The pooled profile takes out what all cells share (mappability, GC). What is left is the
 variation of the recovery along the genome of this cell. In the 2026-11 checks it was per copy inside
 chromosomes (depth_cv2 = tau / k), it was higher in cells with fewer fragments, and it is the amount by which
-the expected overlap count E is too high (\code{reviews/gap_checks_2026-11-19.md}). This function only
-measures it; no expectation is corrected.
+the expected overlap count E is too high. This function only measures it; no expectation is corrected.
 }
 \details{
 Only the autosomal bins of \code{overlap_bin_set} are used, without near-empty bins (as in

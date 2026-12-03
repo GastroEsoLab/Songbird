@@ -1,5 +1,5 @@
-# Overlap-only HMM: per-bin copy number and per-cell ploidy from the all-pairs overlap counts
-# (Phase 2 of the 2026-11 fix plan; port of the 2026-11 review's proposals_lib.R::hmm_overlap).
+# Overlap-only HMM: per-bin copy number and per-cell ploidy from the all-pairs overlap counts (from 1.5.0; the
+# estimate of ploidy_correction(method = "overlap"), not the default since 1.15.0).
 #
 # In a bin with copy number k, the all-pairs overlap count is C_b ~ Poisson(g * (k - 1)/k * E_b), where E_b is
 # the expected count without the copy factor (overlapPairs.R) and g a calibration factor (1 = uncalibrated).
@@ -10,7 +10,9 @@
 
 #' hmm_overlap
 #'
-#' Fits the overlap HMM to one cell. Emission: \code{C_b ~ Poisson(g * max((k + F - 1)/(k + F), eps) * E_b)} for
+#' Fits the overlap HMM to one cell; \code{overlap_hmm} runs it on every cell of an object. This belongs to the
+#' older overlap HMM estimate (\code{ploidy_correction(method = "overlap")}), not to the default block model.
+#' Emission: \code{C_b ~ Poisson(g * max((k + F - 1)/(k + F), eps) * E_b)} for
 #' state k, where F is the well's offset in copies (0 = none, the emission of Songbird 1.8.0 and earlier) and eps
 #' keeps k = 1 from forbidding any overlap. The states stay the well's own copies: a bin of k own copies in a well
 #' carrying F foreign copies reads like k + F copies. One transition matrix is shared by all chromosomes and fitted
@@ -20,17 +22,17 @@
 #' @param C all-pairs overlap counts per bin
 #' @param E expected counts per bin without the factor (k - 1)/k; bins with E not finite or <= 0 are skipped
 #' @param chr chromosome of each bin (bins must be in genome order)
-#' @param states copy-number states
-#' @param g calibration factor, one finite number > 0: the observed overlap rate is
+#' @param states copy-number states (default 1-12)
+#' @param g calibration factor, one finite number > 0 (default 1, uncalibrated): the observed overlap rate is
 #'   \code{g * (k + F - 1)/(k + F) * E}
 #' @param F the well's offset in copies: one finite number, with \code{min(states) + F > 0}. For a well of N cells
 #'   with a per-cell offset F_cell this is N * F_cell. 0 (the default) gives the 1.8.0 emission exactly. F is the
 #'   sixth argument (after g, since 1.9.0): a positional call written for 1.8.0 that passed p_stay sixth now sets
 #'   F. Name \code{p_stay}, \code{eps}, \code{max_iter} and \code{prior_strength}.
-#' @param p_stay prior probability of staying in the same state from one bin to the next
-#' @param eps floor on (k + F - 1)/(k + F)
-#' @param max_iter maximum number of Baum-Welch iterations
-#' @param prior_strength weight (pseudo-counts per row) of the Dirichlet prior on the transitions
+#' @param p_stay prior probability of staying in the same state from one bin to the next (default 0.999)
+#' @param eps floor on (k + F - 1)/(k + F) (default 0.01)
+#' @param max_iter maximum number of Baum-Welch iterations (default 20)
+#' @param prior_strength weight (pseudo-counts per row) of the Dirichlet prior on the transitions (default 100)
 #'
 #' @return a list: \code{viterbi} (state per input bin, NA for skipped bins), \code{viterbi_mean} (mean state
 #'   over the decoded bins; \code{overlap_hmm} stores it as \code{hmm_ploidy_raw}), \code{post_mean} (mean
@@ -140,7 +142,7 @@ bin_mask <- function(N, min_bin_fraction){
   m
 }
 
-# Per-cell copy number of the HMM bins under the ceiling ("cap-9", 1.9.0; prototype p6_cap8.R cap_rule_v2).
+# Per-cell copy number of the HMM bins under the ceiling ("cap-9", 1.9.0).
 # h: Viterbi states of one cell over the HMM rows (NA outside the HMM bins); s: segmented read depth over the same
 # rows, or NULL when the assay is missing. Identified bins (state <= max_identified_state) keep their state; an
 # unidentified bin takes round(s / rpcn), NA where s <= 1e-3. rpcn = median(s / h) over identified bins with
@@ -190,7 +192,10 @@ few_ids <- function(ids, n = 10){
 #' overlap_hmm
 #'
 #' Runs \code{hmm_overlap} on every cell of a songbird object made by \code{process.batch(overlap = TRUE)},
-#' using the autosomal bins of \code{overlap_bin_set}, and sets each cell's overlap-based ploidy.
+#' using the autosomal bins of \code{overlap_bin_set}, and sets each cell's overlap-based ploidy. This is the
+#' older estimate of \code{ploidy_correction(method = "overlap")} (the default of 1.5.0 to 1.14.0). The default
+#' estimate since 1.18.0 is the block model (\code{cell_block_model}); run on such an object, this function is a
+#' second opinion (see \code{hmm_source} below).
 #'
 #' \strong{Ploidy source.} The cell's ploidy source is set in this order (fragments counted in those bins, r the
 #' pooled overlap ratio sum C / sum E over them):
@@ -253,7 +258,7 @@ few_ids <- function(ids, n = 10){
 #' that ran out of \code{F_passes}; FALSE cells are named in a message. This needs a calibrated g (the cross-cell
 #' g of \code{fit_overlap_g_pairs}); with g = 1 a warning is given.
 #'
-#' \strong{Limits of F = "cell"} (1.9.0 review):
+#' \strong{Limits of F = "cell"} (1.9.0):
 #' \itemize{
 #'   \item \emph{Pass 1 at F = 0.} A k-copy bin reads like k + F, and the Poisson boundary between the states k and
 #'     k + 1 lies near k + k/(2k + 1): 2.40 at k = 2 and 3.43 at k = 3. With F >= about 0.4, pass 1 therefore pools
@@ -282,30 +287,32 @@ few_ids <- function(ids, n = 10){
 #'
 #' @param sbird_sce songbird object with the assays overlap_N, overlap_C and overlap_E_panel / overlap_E_mask,
 #'   and (for the ceiling) segmented
-#' @param expectation 'panel' or 'mask': which expected counts to use
-#' @param g calibration factor (1 = uncalibrated): one finite number > 0, or one value per cell
-#' @param states copy-number states
-#' @param min_fragments minimum number of fragments in the HMM bins for the HMM ploidy to be used
+#' @param expectation 'panel' (default) or 'mask': which expected counts to use
+#' @param g calibration factor (default 1 = uncalibrated): one finite number > 0, or one value per cell
+#' @param states copy-number states (default 1-12)
+#' @param min_fragments minimum number of fragments in the HMM bins for the HMM ploidy to be used (default 3e5)
 #' @param min_fragments_pooled minimum number of fragments in the HMM bins for the pooled ratio to be used
+#'   (default 1e5)
 #' @param eps emission floor of the 1-copy state (fraction of E), see \code{hmm_overlap}
-#' @param min_bin_fraction bins with fewer fragments than this fraction of the cell's median per bin are left
-#'   out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0 every state
-#'   fits equally). Their \code{hmm_cn} is NA.
+#' @param min_bin_fraction bins with fewer fragments than this fraction (default 0.1) of the cell's median per bin
+#'   are left out of the HMM (e.g. chromosomes the cell has lost: there is no 0-copy state, and with E near 0
+#'   every state fits equally). Their \code{hmm_cn} is NA.
 #' @param n_cpu number of cores; NULL uses all but one
 #' @param max_identified_state highest HMM state the overlaps identify (default 9, so that 8 copies, a dividing
 #'   tetraploid cell, fits); bins called above it are unidentified. Stored per cell as
 #'   \code{hmm_max_identified_state} for \code{copyCall}.
-#' @param min_identified_share HMM cells with a smaller share of identified bins are \code{"above_range"}. For a
-#'   uniform genome the share acts as a cutoff on its copies near the ceiling (the 2026-11 prototype at limit 8:
-#'   about 8.5 copies at 0.5 and 8.0 at 0.8).
-#' @param F per-cell offset in copies: a number, one value per cell, a colData column name, or "cell" (estimated
-#'   per cell, see above). The HMM uses the well offset \code{cells_per_well * F}. Non-finite values are replaced
-#'   by 0 with a warning.
+#' @param min_identified_share HMM cells with a smaller share of identified bins are \code{"above_range"}
+#'   (default 0.5). For a uniform genome the share acts as a cutoff on its copies near the ceiling (in tests at
+#'   a ceiling of 8: about 8.5 copies at 0.5 and 8.0 at 0.8).
+#' @param F per-cell offset in copies (default 0): a number, one value per cell, a colData column name, or "cell"
+#'   (estimated per cell, see above). The HMM uses the well offset \code{cells_per_well * F}. Non-finite values
+#'   are replaced by 0 with a warning.
 #' @param cells_per_well cells per well N: a number, one value per cell, or a colData column name. Only used where
 #'   F is not 0.
 #' @param F_window,F_max,F_passes,min_modal_bins used only with \code{F = "cell"}: the window of the well offset
-#'   in one copy (default [-0.1, 0.9)), the per-cell F above which a cell is unreliable, the maximum number of HMM
-#'   passes in all, and the minimum number of modal-state bins (see \code{cell_offset_F})
+#'   in one copy (default [-0.1, 0.9)), the per-cell F above which a cell is unreliable (default 0.6), the
+#'   maximum number of HMM passes in all (default 3), and the minimum number of modal-state bins (default 50; see
+#'   \code{cell_offset_F})
 #'
 #' @return the songbird object with assay \code{hmm_cn} (Viterbi copy number per bin, NA outside the HMM bins) and
 #'   colData:
@@ -317,7 +324,8 @@ few_ids <- function(ids, n = 10){
 #'       (the setting);
 #'     \item \code{hmm_source} (1.15.0): the source of this run per cell, the same values as
 #'       \code{ploidy_source}. \code{ploidy_source} itself is written only when the overlap HMM is the estimate
-#'       that makes the copy calls; after \code{ploidy_correction(method = "excess")} or \code{"window"} it and
+#'       that makes the copy calls; after \code{ploidy_correction} with the default method \code{"block"}, or
+#'       with \code{"excess"} or \code{"window"} (\code{metadata()$ploidy_method} "excess" or "window"), it and
 #'       \code{corr.ploidy} are left as they are (a message says so), and this run is a second opinion;
 #'     \item \code{hmm_frac_modal}, \code{hmm_bins}, \code{overlap_fragments} (fragments in the HMM bins);
 #'     \item \code{pooled_ploidy}: K - N F with K = 1/(1 - r/g) over the HMM's bins, near-empty bins left out (K with
@@ -337,8 +345,7 @@ few_ids <- function(ids, n = 10){
 #'   earlier \code{hmm_cn}. A colData column given as \code{F} or \code{cells_per_well} is kept (with
 #'   \code{F = "F_cell"}, so is \code{F_cells_per_well}, the N of F_cell).
 #'   A cell whose \code{hmm_overlap} call fails gets NA HMM results, and a warning names it with the first error;
-#'   the other cells are not affected (1.9.0; before, the error stopped the call with \code{n_cpu = 1}, and spoilt
-#'   the cells sharing its core otherwise).
+#'   the other cells are not affected (1.9.0).
 #' @export
 overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, states = 1:12, min_fragments = 3e5,
                         min_fragments_pooled = 1e5, eps = 0.01, min_bin_fraction = 0.1, n_cpu = NULL,
@@ -368,7 +375,7 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
     stop('overlap_hmm: cells_per_well must be a number, one value per cell or a colData column name')
   }
   Nw <- per_cell(sbird_sce, cells_per_well, 'cells_per_well')
-  # g: one value, or one per cell (1.9.0 review E5: a vector g used to be recycled over the HMM states)
+  # g: one value, or one per cell (1.9.0: a vector g used to be recycled over the HMM states)
   if(!is.numeric(g) || !(length(g) %in% c(1, ncol(sbird_sce))) || any(!is.finite(g)) || any(g <= 0)){
     stop('overlap_hmm: g must be finite and > 0: one number or one value per cell')
   }
@@ -385,7 +392,7 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   keep_bins <- bin_mask(N, min_bin_fraction)
 
   # one HMM pass over the given cells (default all), cell i with the well offset F_well[i] (in copies); the
-  # result's columns follow `cells`. Each cell fails alone (1.9.0 review E4): an error is caught per cell, so it
+  # result's columns follow `cells`. Each cell fails alone (1.9.0): an error is caught per cell, so it
   # neither stops the call (n_cpu = 1) nor spoils the cells sharing its core (mclapply's prescheduling)
   hmm_pass <- function(F_well, cells = seq_len(ncol(sbird_sce))){
     fits <- parallel::mclapply(cells, function(i){
@@ -405,7 +412,7 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
   }
 
   if(F_by_cell){
-    # F = "cell" (1.9.0, R2): pass 1 at F = 0, then the per-cell offset from the modal state (cell_offset_F) and
+    # F = "cell" (1.9.0): pass 1 at F = 0, then the per-cell offset from the modal state (cell_offset_F) and
     # further passes at the well offset N F_cell (0 where NA; unreliable cells keep their estimate), per cell
     # while its modal bins change or F_cell moves by more than 0.01, up to F_passes HMM passes in all
     if(all(g_cell == 1)) warn_uncalibrated_F('overlap_hmm(F = "cell")')
@@ -459,7 +466,7 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
     # the final estimate: the DNA content below (pooled_ploidy = K - N F) uses it, as ploidy_call(F = "cell") does
     F_fin <- Nw * est$tab$F_cell
     F_fin[!is.finite(F_fin)] <- 0
-    # convergence (1.9.0 review S1/E2): F_well still holds each cell's last-pass offset. A cell has converged when
+    # convergence (1.9.0): F_well still holds each cell's last-pass offset. A cell has converged when
     # its passes stopped by the rule above (todo FALSE), or when its next offset would repeat its last pass; it has
     # not when F_passes ran out first (with F_passes = 1: unless the next offset would be 0)
     F_converged <- !(todo & (F_fin != F_well))
@@ -532,7 +539,7 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
          ifelse(is.finite(pooled), ifelse(pooled > max_identified_state, 'above_range', 'pooled_ratio'), # (c)
                 NA_character_))))
 
-  # unidentified bins but no usable depth in the cell (1.9.0 review E6): as without the segmented assay. Not said
+  # unidentified bins but no usable depth in the cell (1.9.0): as without the segmented assay. Not said
   # for above_range cells, which get no ploidy anyway
   no_rpcn <- is.finite(unid_frac) & unid_frac > 0 & !is.finite(cap['rpcn', ]) & !is.null(seg) &
     !(src %in% 'above_range')
@@ -582,7 +589,7 @@ overlap_hmm <- function(sbird_sce, expectation = c('panel', 'mask'), g = 1, stat
               'hmm_ploidy, corr.ploidy, pooled_ploidy and F_cell may be biased; consider a larger F_passes')
     }
   }else{
-    # a new hmm_cn without F = "cell" (1.9.0 review E3): the per-cell F of an earlier run described the old hmm_cn
+    # a new hmm_cn without F = "cell" (1.9.0): the per-cell F of an earlier run described the old hmm_cn
     # and g, and would still drive ploidy_call(F = "cell"), qc_overall and plot_F_hopping. A column that was this
     # run's input (F or cells_per_well) is kept, with F = "F_cell" also its N (F_cells_per_well).
     stale <- intersect(OFFSET_F_COLUMNS, names(SummarizedExperiment::colData(sbird_sce)))

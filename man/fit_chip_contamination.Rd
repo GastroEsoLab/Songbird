@@ -2,7 +2,7 @@
 % Please edit documentation in R/chipContamination.R
 \name{fit_chip_contamination}
 \alias{fit_chip_contamination}
-\title{fit_chip_contamination}
+\title{Contamination of each well from the twins of a chip}
 \usage{
 fit_chip_contamination(
   twins,
@@ -43,9 +43,10 @@ a list:
   \item \code{wells}: per well \code{cell_id}, \code{experiment}, \code{row}, \code{column}, \code{control},
     \code{in_fit}, \code{n}, \code{x}, \code{mates_row}, \code{mates_col} (row and column mates in the fit),
     \code{h_row}, \code{h_col} and the \code{contam_*} shares above, plus \code{contam_scale};
-  \item \code{pairs_near}: same-line pairs up to 2 apart and diagonal pairs, with twins, chance, excess,
-    exposure \code{D}, the model parts and \code{exchange_share} (excess above the hopping floor per neighbour,
-    as a share of the two wells' fragments);
+  \item \code{pairs_near}: same-line pairs up to 2 apart and diagonal pairs, with the two wells' IDs and
+    positions, \code{twins}, \code{twins_all}, \code{chance}, \code{excess}, \code{exposure} (x_a + x_b), the
+    model parts (\code{hop}, \code{kernel}, the fitted mean \code{mu}) and \code{exchange_share} (excess above the
+    hopping floor per neighbour, as a share of the two wells' fragments);
   \item \code{kernel}: \code{cls}, \code{region}, \code{dbin}, \code{d_lo}, \code{pairs}, \code{kernel},
     \code{floor} (the floor bins have kernel 0);
   \item \code{kappa}: chance per experiment pair (\code{experiment_pair}, \code{null_pairs}, \code{null_twins},
@@ -59,8 +60,7 @@ a list:
 }
 \description{
 Splits the twins of a chip (\code{count_twins}) into chance, index hopping and exchange between nearby wells,
-and gives each well the share of its fragments that are other wells' molecules (plate model v3 of the 2026-11
-prototypes).
+and gives each well the share of its fragments that are other wells' molecules.
 }
 \details{
 \strong{Pairs.} Each pair of wells is classed by chip geometry: \code{row} (same row), \code{col} (same column)
@@ -110,4 +110,12 @@ fit that has no pairs of its type: \code{contam_hop} without row or column mates
 floor bin; \code{contam_noindex} and \code{contam_z_noindex} without diagonal or ring-2 neighbours;
 \code{contam_equal_split} without any of these. The sums \code{contam_line} and \code{contam_total} are then NA
 too.
+}
+\examples{
+\dontrun{
+fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))   # wells from chip_wells()
+fit$scale                   # "foreign" when M and s are known for every well in the fit
+summary(fit$wells$contam_hop)
+sbird_sce <- add_contamination(sbird_sce, fit)
+}
 }

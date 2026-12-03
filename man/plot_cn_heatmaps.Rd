@@ -18,7 +18,8 @@ plot_cn_heatmaps(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall}}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall} (adjacency needs
+\code{overlap_adjacency_qc} or \code{adjacency_qc})}
 
 \item{file}{path of the PDF to write}
 
@@ -32,7 +33,8 @@ plot_cn_heatmaps(
 
 \item{kmax}{values are clipped at this copy number}
 
-\item{width, height}{size of the overview page in inches (single heatmaps use half)}
+\item{width, height}{page size of the PDF in inches; the overview page holds all six heatmaps, each later page
+one heatmap in 98\% of the width and 60\% of the height}
 
 \item{use_raster}{rasterise the heatmap bodies (smaller files)}
 }
@@ -44,25 +46,39 @@ Writes a PDF with six cells x bins heatmaps of copy number along the autosomes. 
 estimates, from read depth, from overlaps between fragments of different copies, and from same-molecule
 adjacency. The columns are per bin ("raw") and segmented:
 \itemize{
-  \item read depth: corrected reads per bin in copies (the \code{copyCall} scale), and the final copy calls;
-  \item overlaps: 1/(1 - C/(g E)) per bin, and pooled within segments;
-  \item adjacency: mu' * N(N-1)/L / (D_sig - 3/26 D_bg) per bin, and pooled within segments (needs
-    \code{adjacency_qc}).
+  \item read depth: corrected reads per bin (assay \code{reads}) in copies, on the scale that made the calls
+    of the cell (colData \code{scale_rpcn} for the default estimate; the median of segmented / hmm_cn or of
+    segmented / copy otherwise), and the final copy calls (assay \code{copy}; without that assay, the
+    segmented read depth on the same scale, rounded);
+  \item overlaps: 1/(1 - C/(g E)) per bin with the cell's \code{overlap_g}, and pooled within segments;
+  \item adjacency: mu' * N(N-1)/L / (D_sig - 3/26 D_bg) per bin, and pooled within segments. mu' is colData
+    \code{adjacency_scale} of \code{overlap_adjacency_qc} with the block model, else \code{adj_mu} of
+    \code{adjacency_qc}; cells without it have empty adjacency rows.
 }
+The overlap panels use the plain 1/(1 - r): no excess term A and no foreign DNA f, so with the block model
+(and with \code{method = "excess"}) they read a little above the copy calls. Values are clipped to 0 to
+\code{kmax}.
+}
+\details{
 By default the segments are those of the read-depth segmentation, so the three signals are compared on the
 same segments; \code{segmentation = "hmm"} uses the overlap HMM's segments, and the overlap panel then shows the
 HMM states. Single bins hold only a few overlap and adjacency events, so their per-bin panels are noisy;
 \code{raw_window} > 1 sums neighbouring bins. Page 1 shows all six; then each heatmap follows on its own page.
 Cells are ordered by cycle label and by the ploidy that made the calls (if available) and annotated with cycle
-label, ploidy source and \code{qc_pass}. The ploidy is the one of the estimate that makes the calls (the
-estimate that \code{ploidy_correction} ran last): colData \code{corr.ploidy} of the cells with
-\code{ploidy_source} "excess" for the default estimate (1.15.0), also when \code{overlap_hmm} was run after it;
-\code{hmm_ploidy} when the overlap HMM makes the calls, as in 1.14.0. All panels share the copy-number colours
-of \code{plot_heatmap}.
+label, \code{ploidy_source} and \code{qc_pass}. The ploidy is the one of the estimate that makes the calls:
+colData \code{corr.ploidy} of the cells with \code{ploidy_source} "excess" for the default estimate, also
+when \code{overlap_hmm} was run after it; \code{hmm_ploidy} when the overlap HMM makes the calls. All panels
+share the copy-number colours of \code{plot_heatmap}.
+
+A cell without a call (colData \code{copy_anchor} "none") is a white row in both read-depth panels, also when
+the object holds HMM states for it. \code{segmentation = "hmm"} needs the assay \code{hmm_cn}
+(\code{ploidy_correction(method = "overlap")}); the default object does not have it.
 }
-\details{
-The read-depth panels use the assay \code{copy} and the scale that made the calls (see
-\code{cn_estimate_matrices}). A cell without a call (colData \code{copy_anchor} "none") is a white row in both
-of them, also when the object holds HMM states for it. \code{segmentation = "hmm"} needs the assay
-\code{hmm_cn}; the default object of 1.15.0 does not have it.
+\examples{
+\dontrun{
+sbird_sce <- ploidy_correction(sbird_sce, g = g)
+sbird_sce <- copyCall(sbird_sce)
+sbird_sce <- overlap_adjacency_qc(sbird_sce)
+plot_cn_heatmaps(sbird_sce, "cn_heatmaps.pdf", raw_window = 5)
+}
 }

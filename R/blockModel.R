@@ -1,4 +1,4 @@
-# The block model (1.18.0; TODO B1, B3, B4): the default estimate of the scale and the copy numbers of a cell.
+# The block model (1.18.0): the default estimate of the scale and the copy numbers of a cell.
 #
 # Expected overlaps of a segment with k own copies:
 #     mu = g * E * [ 1 - (1 - A) * k / (k + f)^2 ]
@@ -20,8 +20,6 @@
 #
 # The scale search (candidate scales, integer copy numbers per depth segment, depth term plus overlap term) is
 # that of cell_excess_A; A, f and g are fixed, nothing is fitted per cell and there is no prior.
-# Ported from the 2026-11 prototypes s3_lib.R, s3b_lib.R (2026-11-25_block_AB), t9_lib.R (2026-11-25_thin100k)
-# and p1_lib.R (2026-11-26_cell_profiles); evidence in reviews/stage3_report.md.
 
 # colData written by overlap_adjacency_qc from the segment table of a fit (removed when the fit is replaced)
 BLOCK_QC_COLUMNS <- c('adjacency_scale', 'overlap_agreement', 'adjacency_agreement', 'overlap_adjacency_share',
@@ -170,7 +168,7 @@ block_inv_k <- function(rg, A = 0, f = 0, kmax = 12){
   pmin(pmax(k, 0), kmax)
 }
 
-# average depth profile of a set of cells on the rows idx (profile_tools of the prototype): each cell's corrected
+# average depth profile of a set of cells on the rows idx: each cell's corrected
 # depth is divided by its mean over the used rows, the cells are averaged per bin and the result is set to mean 1
 # over the used rows. Rows outside the used set, and rows without a value, are 1. Fewer than 3 cells: flat.
 block_profile <- function(R, used_i, cells){
@@ -201,26 +199,36 @@ block_flag <- function(sbird_sce, x, name, default_col){
 #' dispense_blocks
 #'
 #' Groups the cells of a sample by the order in which their wells were filled. Some terms of the overlap model
-#' drift while a plate is dispensed (the ambient DNA of tumour T1 on chip 139512A rose from 0.09 to 0.24 copies
-#' from the first to the last rows), so \code{cell_block_model} estimates them per block. The wells of one
-#' dispense are numbered in dispense order; \code{block} consecutive rows (or columns) form a block. A block
-#' with fewer than \code{min_cells} cells is merged into the previous block (the first one into the next).
+#' drift while a plate is dispensed (on the test chip the ambient DNA of the tumour sample rose from 0.09 to 0.24
+#' copies from the first to the last rows), so \code{cell_block_model} estimates them per block. The wells of one
+#' dispense are numbered in dispense order; \code{block} consecutive rows (or columns), counted from \code{first},
+#' form a block. A block with fewer than \code{min_cells} cells is merged into the previous block (the first one
+#' into the next), until no block is that small or one block is left.
 #'
 #' @param sbird_sce songbird object
-#' @param row,col names of the colData columns with the chip row and column of each cell. NULL: \code{chip_row}
-#'   / \code{chip_column} (\code{add_contamination}), else \code{well_row} / \code{well_column}
-#'   (\code{read_well_metadata}), else the \code{-R##-C##} suffix of the cell IDs
-#' @param by NULL, or the name of a colData column that separates the dispenses on the chip (for example the
-#'   sample); blocks are made within each value
-#' @param direction "row": the plate was filled row by row (blocks of rows); "column": column by column
-#' @param first position (row or column number) at which the dispense started; NULL = the smallest position of
-#'   the cells
-#' @param block number of rows (or columns) per block
-#' @param min_cells blocks with fewer cells are merged into a neighbour
-#' @param name name of the colData column that is written
+#' @param row,col names of the colData columns with the chip row and column of each cell. NULL (default):
+#'   \code{chip_row} / \code{chip_column} (\code{add_contamination}), else \code{well_row} / \code{well_column}
+#'   (\code{read_well_metadata}), else the \code{-R##-C##} suffix of the cell IDs. Give both or neither
+#' @param by NULL (default), or the name of a colData column that separates the dispenses on the chip (for example
+#'   the sample); blocks are made within each value
+#' @param direction "row" (default): the plate was filled row by row (blocks of rows); "column": column by column
+#' @param first position (row or column number) at which the dispense started; NULL (default) = the smallest
+#'   position of the cells (of each value of \code{by})
+#' @param block number of rows (or columns) per block (default 8)
+#' @param min_cells blocks with fewer cells are merged into a neighbour (default 30)
+#' @param name name of the colData column that is written (default "dispense_block", the column that
+#'   \code{cell_block_model} reads)
 #'
 #' @return the songbird object with the colData column \code{name}: labels such as "b2_11-18" (block number and
-#'   the range of positions it holds; with \code{by}, the group in front), NA for cells without a position
+#'   the range of positions it holds; with \code{by}, the group in front, as "T:b2_11-18"), NA for cells without a
+#'   position or without a value of \code{by}. A warning is given when no cell has a position.
+#' @examples
+#' # 80 synthetic cells in rows 1 to 40 of a chip; blocks of 8 rows
+#' ids <- paste0("cell-R", rep(1:40, each = 2), "-C", rep(1:2, times = 40))
+#' sce <- SingleCellExperiment::SingleCellExperiment(
+#'   assays = list(counts = matrix(0, nrow = 2, ncol = 80, dimnames = list(NULL, ids))))
+#' sce <- dispense_blocks(sce, min_cells = 10)
+#' table(sce$dispense_block)
 #' @export
 dispense_blocks <- function(sbird_sce, row = NULL, col = NULL, by = NULL, direction = c('row', 'column'), first = NULL,
                             block = 8L, min_cells = 30L, name = 'dispense_block'){
@@ -282,15 +290,23 @@ dispense_blocks <- function(sbird_sce, row = NULL, col = NULL, by = NULL, direct
 #' (\code{hop_donor_profile}).
 #'
 #' @param sbird_sce songbird object with the assays \code{reads} and \code{overlap_N}
-#' @param cells cells to average (logical, indices or column names); NULL = all cells that pass the other two
-#'   conditions
-#' @param min_fragments cells with fewer fragments in the bins of the fit are left out
-#' @param s_phase name of a logical colData column (\code{sphase_score}) or a logical per cell: flagged cells are
-#'   left out. An absent default column leaves out no cell; another name that is not a colData column is an error
-#' @param min_bin_fraction near-empty bin threshold of the fragment count
+#' @param cells cells to average (logical, indices or column names); NULL (default) = all cells that pass the other
+#'   two conditions
+#' @param min_fragments cells with fewer fragments in the bins of the fit are left out (default 3e5)
+#' @param s_phase name of a logical colData column (default \code{s_phase}, \code{sphase_score}) or a logical per
+#'   cell: flagged cells are left out. An absent default column leaves out no cell; another name that is not a
+#'   colData column is an error
+#' @param min_bin_fraction near-empty bin threshold of the fragment count (default 0.1): a bin counts towards a
+#'   cell's fragments when it holds at least this fraction of the cell's median fragments per non-empty bin
 #'
 #' @return a numeric vector with one value per row (bin) of the object: the relative depth of the average cell;
-#'   1 for bins outside the overlap fit (sex chromosomes, masked bins) and when fewer than 3 cells qualify
+#'   1 for bins outside the overlap fit (sex chromosomes, masked bins, excluded arms) and for every bin when fewer
+#'   than 3 cells qualify
+#' @examples
+#' \dontrun{
+#' # one profile per sample of the chip, named as the experiments of chip_wells()
+#' profiles <- list(normal = average_profile(sce_normal), tumour = average_profile(sce_tumour))
+#' }
 #' @export
 average_profile <- function(sbird_sce, cells = NULL, min_fragments = 3e5, s_phase = 's_phase', min_bin_fraction = 0.1){
   an <- SummarizedExperiment::assayNames(sbird_sce)
@@ -317,7 +333,8 @@ average_profile <- function(sbird_sce, cells = NULL, min_fragments = 3e5, s_phas
 #'                 {h_{row} \sum_{row\ mates} x + h_{col} \sum_{column\ mates} x}}
 #' with the receiving rates \code{h_row}, \code{h_col} and the exposures \code{x} of
 #' \code{fit_chip_contamination}; the profile of the well is the mix of the samples' average profiles with these
-#' shares. Wells outside the fit, and wells without hopping, take the median shares of the object's cells.
+#' shares. Wells outside the fit, wells without hopping and cells absent from the fit's wells take the median shares
+#' of the object's cells (when no cell has donors: the cells' own experiments, else equal shares).
 #'
 #' @param sbird_sce songbird object whose column names are cell IDs
 #' @param fit output of \code{fit_chip_contamination} for the whole chip, with \code{experiment} in its wells
@@ -326,7 +343,15 @@ average_profile <- function(sbird_sce, cells = NULL, min_fragments = 3e5, s_phas
 #'   one value per row of \code{sbird_sce}
 #'
 #' @return a matrix with one row per bin and one column per cell of \code{sbird_sce}, for
-#'   \code{cell_block_model(donor_profile = )}; the donor shares per cell are in \code{attr(, "shares")}
+#'   \code{cell_block_model(donor_profile = )}; the donor shares per cell (cells x experiments) are in
+#'   \code{attr(, "shares")}
+#' @examples
+#' \dontrun{
+#' # a chip with a normal and a tumour sample; fit = fit_chip_contamination() over all its wells
+#' profiles <- list(normal = average_profile(sce_normal), tumour = average_profile(sce_tumour))
+#' dp <- hop_donor_profile(sce_tumour, fit, profiles)
+#' sce_tumour <- ploidy_correction(sce_tumour, g = g, block_args = list(donor_profile = dp))
+#' }
 #' @export
 hop_donor_profile <- function(sbird_sce, fit, profiles){
   if(!is.list(fit) || is.null(fit$wells)) stop('hop_donor_profile: fit must come from fit_chip_contamination()')
@@ -413,7 +438,8 @@ hop_donor_profile <- function(sbird_sce, fit, profiles){
 #' \enumerate{
 #'   \item \emph{Block constants, from the deep cells} (at least \code{deep_fragments} fragments). The crossings
 #'     of all deep cells of the block are pooled (rho_b = sum of crossings / sum of fragments; cells in S phase
-#'     included, crossings do not depend on the copy number). The ambient amount
+#'     included, crossings do not depend on the copy number); a block with fewer than \code{min_block_cells} deep
+#'     cells with a crossing count takes rho of all blocks pooled. The ambient amount
 #'     \eqn{\phi_b} is the only number fitted to the overlaps, by profile likelihood: for each value of
 #'     \code{phi_grid} every deep cell is called anew (with A of each segment from rho_b), the log-likelihoods
 #'     of the block's cells are summed, and \eqn{\phi_b} is the top of that curve, refined by a parabola. Because
@@ -436,8 +462,9 @@ hop_donor_profile <- function(sbird_sce, fit, profiles){
 #' highest total wins. \code{scale_posterior} is its share of the summed likelihoods, \code{scale_lead} its
 #' log-likelihood lead over the next candidate.
 #'
-#' \strong{Depth SD.} Two values, as tested in 2026-11 on chip 139512A. The deep cells (and with them the block
-#' constants) use \code{depth_sd_deep} = 0.15, the value of \code{cell_excess_A}. Cells below
+#' \strong{Depth SD.} Two values, as tested in 2026-11 on a test chip with one normal and one tumour sample. The
+#' deep cells (and with them the block constants) use \code{depth_sd_deep} = 0.15, the value of
+#' \code{cell_excess_A}. Cells below
 #' \code{deep_fragments} use \code{depth_sd} = 0.25: with few overlaps a depth term of 0.15 decided the scale
 #' (the finer lattice of the next scale up fits noisy segment levels better), and 0.25 brought the right calls of
 #' normal diploid cells thinned to 100,000 fragments from 278 to 341 of 345. For deep cells 0.25 gives the same
@@ -445,64 +472,70 @@ hop_donor_profile <- function(sbird_sce, fit, profiles){
 #' right fell from 96.9\% to 95.2\% in the main tumour clone (and rose from 94.3\% to 94.9\% in normal diploid
 #' cells). \code{depth_sd_deep = NULL} uses \code{depth_sd} for every cell.
 #'
-#' \strong{Limits} (2026-11 tests, chip 139512A). A cell without a copy state at or below \code{max_low_state}
+#' \strong{Limits} (2026-11 tests on the same chip). A cell without a copy state at or below \code{max_low_state}
 #' cannot fix its scale firmly ("no_low_state"; about a third of doubled tumour cells were called one level too
 #' high). Wrong calls are confident: the posterior of the block model is near 1 also when it is wrong; a small
 #' \code{scale_lead} and \code{overlap_adjacency_qc} are the checks that do not rely on it (of the 45 wrong
 #' truth cells of that chip a lead below 5 marked 8, a status other than "ok" 25, \code{overlap_adjacency} none,
-#' and the verdict of \code{qc_overall} 44). Below 300,000
-#' fragments 4-copy cells are limited by information, and natively small libraries have fewer overlaps than
-#' the model predicts. Without deep cells A and \eqn{\phi_b} cannot be measured (give them as numbers).
+#' and the verdict of \code{qc_overall} 44). Below 300,000 fragments 4-copy cells are limited by information, and
+#' natively small libraries have fewer overlaps than the model predicts. Without deep cells A and \eqn{\phi_b}
+#' cannot be measured (give them as numbers): with fewer than 3 deep cells outside S phase the function stops
+#' unless both are given.
 #'
 #' @param sbird_sce songbird object with the assays \code{overlap_N}, \code{overlap_C}, the expectation,
 #'   \code{segmented} and \code{reads}
-#' @param g calibration factor: a number, one value per cell, the list of \code{fit_overlap_g_pairs}, or NULL
-#'   for colData \code{overlap_g}
-#' @param block name of the colData column with the dispense block of each cell (\code{dispense_blocks}). When
-#'   the default column is absent, or \code{block = NULL}, all cells form one block. Cells with NA take the
-#'   pooled constants
-#' @param A NULL: measured from the crossings (colData \code{cross_pairs} and \code{cross_fragments} of
+#' @param g calibration factor (> 0): a number, one value per cell, the list of \code{fit_overlap_g_pairs}, or NULL
+#'   (default) for colData \code{overlap_g}. Cells without a finite g are not called
+#' @param block name of the colData column with the dispense block of each cell (default "dispense_block", from
+#'   \code{dispense_blocks}). When the default column is absent, or \code{block = NULL}, all cells form one block.
+#'   Cells with NA take the pooled constants
+#' @param A NULL (default): measured from the crossings (colData \code{cross_pairs} and \code{cross_fragments} of
 #'   \code{count_crossings}; counted here when they are absent and the fragment files are on disk). Or a
-#'   number, or a vector named by block: A is then fixed and no crossings are needed
-#' @param phi_b NULL: the ambient amount of each block is fitted (pass 1). Or a number, or a vector named by
-#'   block: fixed
+#'   number in [0, 1), or a vector named by block: A is then fixed and no crossings are needed
+#' @param phi_b NULL (default): the ambient amount of each block is fitted (pass 1). Or a number >= 0, or a vector
+#'   named by block: fixed
 #' @param hop the hopped share h of each cell: the name of a colData column (default \code{contam_hop}), one
-#'   value per cell, one number, or NULL for none. An absent default column means h = 0. Missing values take
-#'   the median of their block. With the default column the scale of the contamination fit (colData
-#'   \code{contam_scale}) should be "foreign"; "twin_share" is a lower bound and gives a warning
-#' @param donor_profile shape of the hopped DNA: NULL (the average profile of this object's deep cells), a
+#'   value per cell, one number, or NULL for none. Values must lie in [0, 1). An absent default column means
+#'   h = 0. Missing values take the median of their block, else of all cells, else 0. With the default column the
+#'   scale of the contamination fit (colData \code{contam_scale}) should be "foreign"; "twin_share" is a lower
+#'   bound and gives a warning
+#' @param donor_profile shape of the hopped DNA: NULL (default: the average profile of this object's deep cells), a
 #'   vector with one value per bin, or a matrix bins x cells (\code{hop_donor_profile}; matched to the cells by
 #'   column name when both have names)
 #' @param s_phase name of a logical colData column (default \code{s_phase}, \code{sphase_score}) or a logical
 #'   per cell: flagged cells are called like all others but do not enter the profiles, the sums that give
 #'   \eqn{\phi_b} or the median that gives A_b (their crossings are pooled with the others). An absent default
 #'   column leaves out no cell
-#' @param expectation 'panel' or 'mask' expected counts
+#' @param expectation 'panel' (default) or 'mask' expected counts
 #' @param depth_sd relative SD of the depth level of a segment, for the cells below \code{deep_fragments}
+#'   (default 0.25)
 #' @param depth_sd_deep the same for the cells with at least \code{deep_fragments} fragments (the cells that
-#'   give the block constants). NULL: \code{depth_sd} for every cell
-#' @param min_fragments cells with fewer fragments in the bins of the fit get no estimate
+#'   give the block constants; default 0.15). NULL: \code{depth_sd} for every cell
+#' @param min_fragments cells with fewer fragments in the bins of the fit get no estimate (default 1e5)
 #' @param deep_fragments cells with at least this many fragments give the block constants and the profiles
-#' @param phi_grid values of the ambient amount (copies) tried in the profile; evenly spaced, increasing, the
-#'   first one at least 0 (the smallest value is the lower limit of \eqn{\phi_b})
-#' @param min_block_cells a block with fewer deep cells outside S phase takes the pooled constants
-#' @param states_max highest copy number tried for the reference depth level
-#' @param count_od,rate_sd variance of an overlap count: \code{count_od * mu + (rate_sd * mu)^2}
-#' @param min_posterior a best scale with a smaller \code{scale_posterior} is "ambiguous"
-#' @param max_low_state a cell without a state at or below this copy number is "no_low_state"
-#' @param min_bin_fraction,min_segment_bins near-empty bin threshold; segments with fewer bins are left out of
-#'   the fit
-#' @param n_boot resamples of the cells of a block for the range of \eqn{\phi_b} (0 = none)
+#'   (default 3e5; at least \code{min_fragments})
+#' @param phi_grid values of the ambient amount (copies) tried in the profile (default 0 to 0.6 in steps of
+#'   0.025); at least 3, evenly spaced, increasing, the first one at least 0 (the smallest and largest values are
+#'   the limits of \eqn{\phi_b}; \code{phi_at_bound} marks a block at a limit)
+#' @param min_block_cells a block with fewer deep cells outside S phase takes the pooled constants (default 8)
+#' @param states_max highest copy number tried for the reference depth level (default 9)
+#' @param count_od,rate_sd variance of an overlap count: \code{count_od * mu + (rate_sd * mu)^2} (defaults 1.3 and
+#'   0.02)
+#' @param min_posterior a best scale with a smaller \code{scale_posterior} is "ambiguous" (default 0.9)
+#' @param max_low_state a cell without a state at or below this copy number is "no_low_state" (default 4)
+#' @param min_bin_fraction,min_segment_bins near-empty bin threshold (default 0.1 of the cell's median fragments
+#'   per non-empty bin); segments with fewer bins (default 10) are left out of the fit
+#' @param n_boot resamples of the cells of a block for the range of \eqn{\phi_b} (default 200; 0 = none)
 #' @param seed seed of the bootstrap (the caller's random number state is restored)
-#' @param n_cpu number of cores
+#' @param n_cpu number of cores (default 1)
 #'
 #' @return the songbird object with
 #' \itemize{
 #'   \item the colData of \code{cell_excess_A}, so that \code{copyCall} and the QC and plot functions read the
 #'     estimate unchanged: \code{scale_k}, \code{scale_ploidy}, \code{scale_rpcn}, \code{scale_posterior},
 #'     \code{A_states}, \code{A_min_state}, \code{A_status} ("ok", "ambiguous", "no_low_state" or
-#'     "no_estimate"), \code{A_cell} (the A used for the cell: its block's A_b), and \code{A_cell_se},
-#'     \code{A_prior}, \code{A_prior_sd} (NA: nothing is fitted per cell);
+#'     "no_estimate"), \code{A_cell} (the A used for the cell: its block's A_b; NA for a cell without a call), and
+#'     \code{A_cell_se}, \code{A_prior}, \code{A_prior_sd} (NA: nothing is fitted per cell);
 #'   \item the terms used for the cell: \code{block_id}, \code{block_A}, \code{block_phi}, \code{block_h},
 #'     \code{block_pooled} (A_b or \eqn{\phi_b} of the cell is the pooled value), \code{block_deep} (a deep cell
 #'     outside S phase: the cells that enter the constants when these are estimated), \code{block_fragments}
@@ -518,7 +551,22 @@ hop_donor_profile <- function(sbird_sce, fit, profiles){
 #'     curves), \code{segments} (one row per fitted segment of each cell: bins, k, depth in copies, C, E, mu,
 #'     z, f, copies by overlaps with and without A and f, and the adjacency sums; read by
 #'     \code{overlap_adjacency_qc}), \code{pooled} (rho, A and \eqn{\phi} of all blocks pooled) and
-#'     \code{settings}.
+#'     \code{settings};
+#'   \item when the crossings were counted here: colData \code{cross_pairs}, \code{cross_fragments},
+#'     \code{cross_share}, \code{cross_rho} and \code{metadata(sbird_sce)$crossings} (see \code{count_crossings}).
+#' }
+#' The colData of \code{overlap_adjacency_qc} and the metadata of an earlier block-model fit are removed.
+#' \code{ploidy_correction} adds \code{corr.ploidy}, \code{ploidy_source} and the record of the method.
+#' @examples
+#' \dontrun{
+#' # usually run through ploidy_correction(sbird_sce, g = g); directly:
+#' g <- fit_overlap_g_pairs(sbird_sce)$g
+#' sbird_sce <- dispense_blocks(sbird_sce)
+#' sbird_sce <- count_crossings(sbird_sce, n_cpu = 8)
+#' sbird_sce <- cell_block_model(sbird_sce, g = g, n_cpu = 8)
+#' S4Vectors::metadata(sbird_sce)$block_model$constants
+#' # after a direct call the anchor must be named
+#' sbird_sce <- copyCall(sbird_sce, anchor = "excess")
 #' }
 #' @export
 cell_block_model <- function(sbird_sce, g = NULL, block = 'dispense_block', A = NULL, phi_b = NULL, hop = 'contam_hop',

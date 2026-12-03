@@ -37,7 +37,7 @@ pois_irls <- function(X, y, offset = 0, v0 = 0, start, max_iter = 100, tol = 1e-
 #' Per-bin observed and expected counts of one cell for \code{plot_overlap_scatter} and
 #' \code{plot_adjacency_scatter}, over the HMM bins (autosomal \code{overlap_bin_set}), and four line fits.
 #' The state of a bin is read from the assay \code{hmm_cn} when the object has it. Without it (the default
-#' object of 1.15.0) the state is the delivered copy number, assay \code{copy}; it is NA for a cell without a
+#' object) the state is the delivered copy number, assay \code{copy}; it is NA for a cell without a
 #' call. The state only colours the dots; the fits do not use it.
 #'
 #' @param sbird_sce songbird object after \code{ploidy_correction} (and \code{copyCall} for the colours of the
@@ -58,6 +58,7 @@ pois_irls <- function(X, y, offset = 0, v0 = 0, start, max_iter = 100, tol = 1e-
 #'       for overlaps equal to \code{ratio});
 #'     \item \code{pois_free}: intercept and slope of the free identity-link Poisson fit.
 #'   }
+#' @noRd
 scatter_data <- function(sbird_sce, j, type = c('overlap', 'adjacency'), mu = NA_real_, expectation = 'panel'){
   type <- match.arg(type)
   idx <- hmm_rows(sbird_sce)
@@ -178,15 +179,16 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
 #' line of its copy number; the grey dashed lines are the theoretical relations for 1-8 copies, y = g (k - 1)/k x,
 #' with the cell's calibration factor \code{overlap_g}.
 #'
-#' On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). The dots are then coloured by
-#' the delivered copy number (assay \code{copy}; grey for a cell without a call), and the subtitle gives the
-#' ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall} did not
-#' take the calls of the cell from that estimate, the subtitle names what it used (colData \code{copy_anchor}),
-#' for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no
-#' excess term (A): with the default estimate the bins of k copies follow y = g (k - 1 + A)/k x, a little above
-#' the line of k. When the overlap HMM makes the calls (\code{ploidy_correction(method = "overlap")}) the figure
-#' is as in 1.14.0 ("HMM ploidy", HMM states). When \code{overlap_hmm} was run after the default estimate, the
-#' dots show its HMM states, and the subtitle still gives the ploidy of the default estimate.
+#' The default object (block model, no overlap HMM) has no HMM state (no assay \code{hmm_cn}). The dots are then
+#' coloured by the delivered copy number (assay \code{copy}; grey for a cell without a call), and the subtitle
+#' gives the ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall}
+#' did not take the calls of the cell from that estimate, the subtitle names what it used (colData
+#' \code{copy_anchor}), for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no excess term A
+#' and no foreign DNA f: with the block model the bins of k copies follow y = g [1 - (1 - A) k / (k + f)^2] x, a
+#' little above the line of k. When the overlap HMM makes the calls (\code{ploidy_correction(method =
+#' "overlap")}) the subtitle says "HMM ploidy" and the dots show the HMM states. When \code{overlap_hmm} was run
+#' after the default estimate, the dots show its HMM states, and the subtitle still gives the ploidy of the
+#' default estimate.
 #'
 #' Four fits are drawn, and the subtitle gives the copies each slope s implies, 1/(1 - s/g):
 #' \itemize{
@@ -198,11 +200,11 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
 #'   \item green dot-dash: the free identity-link Poisson fit, C ~ Pois(a + b E), which weights bins by 1/mean
 #'     instead of equally.
 #' }
-#' On the 2026-11 data the free least-squares fit had large negative intercepts in hTERT G1 cells (median -34% of
-#' mean C). Most of it came from a handful of extreme high-E bins outside the cell's modal HMM state (least squares
-#' weights bins by E^2): within the modal state the intercept was about -3% of mean C at every copy number, and the
-#' free Poisson fit, which weights bins by 1/mean, read about -5% on all bins. The least-squares line through the
-#' origin read 0.15-0.25 copies above sum C / sum E in every group. In a cell with several
+#' In tests on diploid G1 cells the free least-squares fit had large negative intercepts (median -34\% of mean
+#' C). Most of it came from a handful of extreme high-E bins outside the cell's modal state (least squares
+#' weights bins by E^2): within the modal state the intercept was about -3\% of mean C at every copy number, and
+#' the free Poisson fit, which weights bins by 1/mean, read about -5\% on all bins. The least-squares line
+#' through the origin read 0.15-0.25 copies above sum C / sum E in every group. In a cell with several
 #' copy-number states every fit leans towards the high-copy bins, because E grows with the square of the copy
 #' number; the fits are a check for uniform cells. Lines steeper than the data leave the panel through the top and
 #' are labelled where they leave. The (k - 1)/k lines crowd together above 5 copies: that is where overlaps lose
@@ -214,10 +216,17 @@ scatter_pages <- function(sbird_sce, file, type, cells, states, order, expectati
 #' @param cells cells to plot (logical, indices or column names); NULL = all
 #' @param states copy numbers of the theoretical lines
 #' @param order TRUE orders cells by cycle label and by the ploidy that made the calls
-#' @param expectation 'panel' (default) or 'mask' expected counts
+#' @param expectation 'panel' (default) or 'mask' expected counts (assay \code{overlap_E_panel} or
+#'   \code{overlap_E_mask})
 #' @param width,height page size in inches
 #'
 #' @return \code{file}, invisibly
+#'
+#' @examples
+#' \dontrun{
+#' sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+#' plot_overlap_scatter(sbird_sce, "overlap_scatter.pdf", cells = 1:10)
+#' }
 #' @export
 plot_overlap_scatter <- function(sbird_sce, file, cells = NULL, states = 1:8, order = TRUE,
                                  expectation = c('panel', 'mask'), width = 9, height = 7){
@@ -227,8 +236,10 @@ plot_overlap_scatter <- function(sbird_sce, file, cells = NULL, states = 1:8, or
 #' plot_adjacency_scatter
 #'
 #' Writes a PDF with one page per cell: each dot is a bin (autosomal \code{overlap_bin_set} bins), x = the
-#' expected count of same-molecule neighbours if the bin had one copy, mu' N(N-1)/L with the run's mu' from
-#' \code{adjacency_qc}, and y = the observed neighbours above background, D_sig - 3/26 D_bg (\code{count_adjacency}).
+#' expected count of same-molecule neighbours if the bin had one copy, mu' N(N-1)/L, and y = the observed
+#' neighbours above background, D_sig - 3/26 D_bg (\code{count_adjacency}). mu' is colData
+#' \code{adjacency_scale} of \code{overlap_adjacency_qc} with the block model, else \code{adj_mu} of
+#' \code{adjacency_qc}; a cell without it gets a blank page that says so.
 #' Neighbours come from the same copy, so the expected count falls as 1/k: the grey dashed lines are y = x/k for
 #' 1-8 copies. Dots are coloured by the bin's HMM state, or by the delivered copy number (assay \code{copy}) when
 #' the object has no assay \code{hmm_cn} (see \code{plot_overlap_scatter}).
@@ -237,14 +248,21 @@ plot_overlap_scatter <- function(sbird_sce, file, cells = NULL, states = 1:8, or
 #' Poisson; solid: through the origin; dot-dash: free), and the subtitle gives the copies each slope implies
 #' (1/slope). y is background-subtracted and can be negative, so the Poisson fits are quasi-Poisson: the variance
 #' of each bin is its fitted mean plus the variance of the background, 3/26 D_bg (1 + 3/26). All fits lean towards
-#' high-copy bins in cells with several states. mu' comes from the X-Y line of \code{adjacency_qc}; that line's
-#' intercept was 1.00-1.04 on the 2026-11 data against g = 0.977 from G2 controls, so mu', and with it every k line,
+#' high-copy bins in cells with several states. The mu' of the X-Y line of \code{adjacency_qc} can be off: in
+#' tests that line's intercept was 1.00-1.04 against g = 0.977 from G2 controls, so mu', and with it every k line,
 #' may be off by a few percent.
 #'
 #' @inheritParams plot_overlap_scatter
-#' @param sbird_sce songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})
+#' @param sbird_sce songbird object after \code{ploidy_correction}, \code{copyCall} and
+#'   \code{overlap_adjacency_qc} (block model) or \code{adjacency_qc} (or \code{overlap_qc})
 #'
 #' @return \code{file}, invisibly
+#'
+#' @examples
+#' \dontrun{
+#' sbird_sce <- overlap_adjacency_qc(copyCall(ploidy_correction(sbird_sce, g = g)))
+#' plot_adjacency_scatter(sbird_sce, "adjacency_scatter.pdf", cells = 1:10)
+#' }
 #' @export
 plot_adjacency_scatter <- function(sbird_sce, file, cells = NULL, states = 1:8, order = TRUE,
                                    expectation = c('panel', 'mask'), width = 9, height = 7){

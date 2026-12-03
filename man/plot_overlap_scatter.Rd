@@ -27,7 +27,8 @@ default estimate)}
 
 \item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
-\item{expectation}{'panel' (default) or 'mask' expected counts}
+\item{expectation}{'panel' (default) or 'mask' expected counts (assay \code{overlap_E_panel} or
+\code{overlap_E_mask})}
 
 \item{width, height}{page size in inches}
 }
@@ -42,15 +43,16 @@ line of its copy number; the grey dashed lines are the theoretical relations for
 with the cell's calibration factor \code{overlap_g}.
 }
 \details{
-On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). The dots are then coloured by
-the delivered copy number (assay \code{copy}; grey for a cell without a call), and the subtitle gives the
-ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall} did not
-take the calls of the cell from that estimate, the subtitle names what it used (colData \code{copy_anchor}),
-for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no
-excess term (A): with the default estimate the bins of k copies follow y = g (k - 1 + A)/k x, a little above
-the line of k. When the overlap HMM makes the calls (\code{ploidy_correction(method = "overlap")}) the figure
-is as in 1.14.0 ("HMM ploidy", HMM states). When \code{overlap_hmm} was run after the default estimate, the
-dots show its HMM states, and the subtitle still gives the ploidy of the default estimate.
+The default object (block model, no overlap HMM) has no HMM state (no assay \code{hmm_cn}). The dots are then
+coloured by the delivered copy number (assay \code{copy}; grey for a cell without a call), and the subtitle
+gives the ploidy that made the calls with its source, for example "ploidy 2.04 (excess)". When \code{copyCall}
+did not take the calls of the cell from that estimate, the subtitle names what it used (colData
+\code{copy_anchor}), for example "ploidy 2.04 (excess; calls: peak)". The theory lines have no excess term A
+and no foreign DNA f: with the block model the bins of k copies follow y = g [1 - (1 - A) k / (k + f)^2] x, a
+little above the line of k. When the overlap HMM makes the calls (\code{ploidy_correction(method =
+"overlap")}) the subtitle says "HMM ploidy" and the dots show the HMM states. When \code{overlap_hmm} was run
+after the default estimate, the dots show its HMM states, and the subtitle still gives the ploidy of the
+default estimate.
 
 Four fits are drawn, and the subtitle gives the copies each slope s implies, 1/(1 - s/g):
 \itemize{
@@ -62,13 +64,19 @@ Four fits are drawn, and the subtitle gives the copies each slope s implies, 1/(
   \item green dot-dash: the free identity-link Poisson fit, C ~ Pois(a + b E), which weights bins by 1/mean
     instead of equally.
 }
-On the 2026-11 data the free least-squares fit had large negative intercepts in hTERT G1 cells (median -34% of
-mean C). Most of it came from a handful of extreme high-E bins outside the cell's modal HMM state (least squares
-weights bins by E^2): within the modal state the intercept was about -3% of mean C at every copy number, and the
-free Poisson fit, which weights bins by 1/mean, read about -5% on all bins. The least-squares line through the
-origin read 0.15-0.25 copies above sum C / sum E in every group. In a cell with several
+In tests on diploid G1 cells the free least-squares fit had large negative intercepts (median -34\% of mean
+C). Most of it came from a handful of extreme high-E bins outside the cell's modal state (least squares
+weights bins by E^2): within the modal state the intercept was about -3\% of mean C at every copy number, and
+the free Poisson fit, which weights bins by 1/mean, read about -5\% on all bins. The least-squares line
+through the origin read 0.15-0.25 copies above sum C / sum E in every group. In a cell with several
 copy-number states every fit leans towards the high-copy bins, because E grows with the square of the copy
 number; the fits are a check for uniform cells. Lines steeper than the data leave the panel through the top and
 are labelled where they leave. The (k - 1)/k lines crowd together above 5 copies: that is where overlaps lose
 resolution.
+}
+\examples{
+\dontrun{
+sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+plot_overlap_scatter(sbird_sce, "overlap_scatter.pdf", cells = 1:10)
+}
 }

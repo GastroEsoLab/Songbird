@@ -2,7 +2,7 @@
 % Please edit documentation in R/chipContamination.R
 \name{print.songbird_twins}
 \alias{print.songbird_twins}
-\title{print.songbird_twins}
+\title{Print a twin count}
 \usage{
 \method{print}{songbird_twins}(x, ...)
 }

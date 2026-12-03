@@ -84,11 +84,11 @@ index. The output reproduces \code{bam_preprocessing/preprocess_mergedBam.sh}:
 Rows are in the contig order of the BAM header(s), sorted by start within a contig, with pairs whose mates lie on
 different contigs last; the shell pipeline orders them by read name. Apart from row order the lines are the same,
 with these deliberate exceptions, all on input that does not occur in DLP+ BWA output or that
-\code{\link{load.preprocess.bed}} drops anyway:
+\code{process.batch} (\code{load.preprocess.bed}) drops anyway:
 \itemize{
   \item an end-of-file artefact of \code{bedtools bamtobed -bedpe}: when a cell's name-sorted file ends with an
     unpaired read, bedtools writes the read before it once more, paired with itself (at most one line per cell,
-    sometimes in place of its proper pair). Six hTERT-1 cells rebuilt from their merged BAM (5.5 million fragments)
+    sometimes in place of its proper pair). Six test cells rebuilt from their merged BAM (5.5 million fragments)
     matched the shell pipeline's files apart from one such line;
   \item same-strand (FF/RR) pairs are deduplicated by the same unordered rule as other pairs; \code{markdup} keys
     them on which mate is read 1 and on the right mate's unclipped end. \code{load.preprocess.bed} drops FF/RR pairs;
@@ -130,11 +130,14 @@ worker for BAMs of this size. Disk: temporary text about the size of the uncompr
 }
 \examples{
 \dontrun{
-split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8)
+split_merged_bam("sample_1/alignment/all_cells_bulk.bam", "sample_1_fragments", cores = 8)
 # with the DLP+ metrics kept next to the fragments, and the temporary text on another disk
-split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8,
-                 metadata_files = c("hTert-1-BLT-1X_139571A/alignment/alignment_metrics.csv.gz",
-                                    "hTert-1-BLT-1X_139571A/hmmcopy/hmmcopy_metrics.csv.gz"),
+split_merged_bam("sample_1/alignment/all_cells_bulk.bam", "sample_1_fragments", cores = 8,
+                 metadata_files = c("sample_1/alignment/alignment_metrics.csv.gz",
+                                    "sample_1/hmmcopy/hmmcopy_metrics.csv.gz"),
                  tmpdir = "/scratch")
+# then the default pipeline starts from the fragment files
+bedpes <- list.files("sample_1_fragments/individualBams", pattern = "bedpe", full.names = TRUE)
+sbird_sce <- process.batch(bedpes = bedpes, genome = "hg38")
 }
 }

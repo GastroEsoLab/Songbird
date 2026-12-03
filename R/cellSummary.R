@@ -1,17 +1,18 @@
 # Whole-cell summaries shared by the QC modules of 1.8.0 (S phase, offset F, prior, QC score, chip maps):
 # plate position from the cell ID, whole-cell overlap copies K and DNA content v, flatness of the read-depth
-# segmentation, and the adjacency molecule count with its G1/G2 label. Ported from the 2026-11 prototypes
-# (p13_lib.R cell_basics / add_ratio).
+# segmentation, and the adjacency molecule count with its G1/G2 label.
 
-#' well_position
+#' Plate position of each well
 #'
 #' Plate row and column of each well, read from the DLP+ cell ID, which ends in \code{-R<row>-C<column>} (e.g.
-#' \code{...-R03-C07}). IDs without that pattern get NA.
+#' \code{...-R03-C07}). IDs without that pattern get NA. Used by \code{chip_wells}.
 #'
 #' @param cell_ids character vector of cell IDs (e.g. \code{colnames(sbird_sce)})
 #' @param pattern regular expression with two groups, row and column
 #'
 #' @return a data.frame with \code{cell_id}, \code{row} and \code{column} (integers)
+#' @examples
+#' well_position(c('LIB1-R03-C07', 'LIB1-R12-C40', 'no_position'))
 #' @export
 well_position <- function(cell_ids, pattern = '-R([0-9]+)-C([0-9]+)'){
   cell_ids <- as.character(cell_ids)
@@ -32,14 +33,14 @@ per_cell <- function(sbird_sce, x, name){
 }
 
 # number of cells whose cells per well N differs from the N of F_cell (colData F_cells_per_well, cell_offset_F),
-# counted over cells with a finite F_cells_per_well (1.9.0 review S2)
+# counted over cells with a finite F_cells_per_well (1.9.0)
 cpw_mismatch <- function(N, F_N){
   F_N <- suppressWarnings(as.numeric(F_N))
   N <- rep_len(as.numeric(N), length(F_N))
   sum(is.finite(F_N) & !(is.finite(N) & abs(N - F_N) < 1e-9))
 }
 
-#' cell_overlap_summary
+#' Whole-cell overlap summary
 #'
 #' Whole-cell overlap summary over the autosomal HMM bins (\code{overlap_bin_set}), with near-empty bins left out
 #' as in \code{overlap_hmm} (fewer than \code{min_bin_fraction} x the cell's median fragments per bin):
@@ -55,8 +56,8 @@ cpw_mismatch <- function(N, F_N){
 #'   \item \code{km}: number of DNA molecules in the library estimated from same-molecule neighbours, sum N / p
 #'     with capture fraction p = (sum D_sig - 3/26 sum D_bg) / sum N (needs the adjacency assays);
 #'   \item \code{km_ratio}: km / the lowest clear peak of km among cells with at least \code{km_min_fragments}
-#'     fragments (per group), and \code{km_label}: "G1" (<= 1.15), "between" (1.15-1.40), "S" (1.40-1.65),
-#'     "G2" (1.65-2.2) or ">G2", the adjacency labels of the 2026-11 tests. This
+#'     fragments (per group; NA in a group with fewer than 5 such cells), and \code{km_label}: "G1" (<= 1.15),
+#'     "between" (1.15-1.40), "S" (1.40-1.65), "G2" (1.65-2.2) or ">G2", the adjacency labels of the 2026-11 tests. This
 #'     DNA-content label does not use the overlap copies, so it can label cells for \code{fit_offset_F}. It
 #'     assumes the lowest peak is G1 of the main population; on poor chips it can sit on low-quality libraries.
 #' }
@@ -92,7 +93,7 @@ cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1,
   if(is.null(g)) g <- if('overlap_g' %in% names(cd)) cd$overlap_g else NA_real_
   g <- per_cell(sbird_sce, g, 'g')
   Fv <- per_cell(sbird_sce, F, 'F')
-  # F = "F_cell" (1.9.0 review S2): F_cell = o / N is in the units of the N used by cell_offset_F
+  # F = "F_cell" (1.9.0): F_cell = o / N is in the units of the N used by cell_offset_F
   # (F_cells_per_well), which is the default N here; a different N is warned about
   F_N <- identical(F, 'F_cell') && 'F_cells_per_well' %in% names(cd)
   if(F_N && missing(cells_per_well)){
@@ -158,9 +159,9 @@ cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1,
   sbird_sce
 }
 
-#' depth_dispersion
+#' Noise of the read depth of each cell
 #'
-#' Noise of the read depth of each cell, from the fragment counts per bin (1.10.0, TODO R2). For a cell with
+#' Noise of the read depth of each cell, from the fragment counts per bin (1.10.0). For a cell with
 #' counts n_b and the pooled counts P_b of the other cells (its own counts left out), the extra-Poisson squared
 #' coefficient of variation is
 #' \deqn{depth\_cv2 = \frac{\sum_u \sum_{b \in u} n_b (n_b - 1)}{\sum_u (\sum_{b \in u} n_b P_b) \, n_u / P_u} - 1}
@@ -168,8 +169,7 @@ cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1,
 #' alone gives 0. The pooled profile takes out what all cells share (mappability, GC). What is left is the
 #' variation of the recovery along the genome of this cell. In the 2026-11 checks it was per copy inside
 #' chromosomes (depth_cv2 = tau / k), it was higher in cells with fewer fragments, and it is the amount by which
-#' the expected overlap count E is too high (\code{reviews/gap_checks_2026-11-19.md}). This function only
-#' measures it; no expectation is corrected.
+#' the expected overlap count E is too high. This function only measures it; no expectation is corrected.
 #'
 #' Only the autosomal bins of \code{overlap_bin_set} are used, without near-empty bins (as in
 #' \code{overlap_hmm}). \code{unit = "chromosome"} is right for cells without copy-number changes inside
@@ -180,8 +180,8 @@ cell_overlap_summary <- function(sbird_sce, g = NULL, F = 0, cells_per_well = 1,
 #'
 #' @param sbird_sce songbird object with the assay \code{overlap_N} (or \code{counts})
 #' @param unit "chromosome" or "segment" (needs the assay \code{segmented})
-#' @param cells cells whose counts make the pooled profile (logical, indices or column names); NULL = all
-#'   cells with at least \code{min_fragments} fragments in the bins used
+#' @param cells cells whose counts may make the pooled profile (logical, indices or column names); NULL = all
+#'   cells. Of these, only the cells with at least \code{min_fragments} fragments in the bins used are pooled
 #' @param assay the assay with the fragment counts per bin
 #' @param min_fragments minimum number of fragments for a cell of the pool
 #' @param min_bin_fraction near-empty bin threshold (as in \code{overlap_hmm})
@@ -235,9 +235,9 @@ depth_dispersion <- function(sbird_sce, unit = c('chromosome', 'segment'), cells
   sbird_sce
 }
 
-#' tn5_loading
+#' Proportion of poorly loaded Tn5 per cell
 #'
-#' Descriptive estimate of the proportion of poorly loaded Tn5 per cell (1.11.0, TODO R8). No other function
+#' Descriptive estimate of the proportion of poorly loaded Tn5 per cell (1.11.0). No other function
 #' uses its columns.
 #'
 #' A Tn5 complex that cuts one strand only (a "half-site") leaves two products of one DNA molecule that share
@@ -258,7 +258,7 @@ depth_dispersion <- function(sbird_sce, unit = c('chromosome', 'segment'), cells
 #' @param sbird_sce songbird object from \code{process.batch} 1.11.0 or later (colData \code{dup_rate}) with
 #'   the adjacency assays \code{overlap_D_sig} and \code{overlap_D_bg}
 #' @param capture_penalty e: chance that a one-template product is seen, relative to a two-template product
-#'   (0.595 on chip 147048A and 0.53-0.57 on chip 139566A from the sizes of PCR families)
+#'   (0.53 to 0.595 on two test chips, from the sizes of PCR families)
 #' @param min_bin_fraction near-empty bin threshold (as in \code{overlap_hmm})
 #'
 #' @return the songbird object with colData \code{tn5_capture} (p), \code{tn5_halfsite_rate} and

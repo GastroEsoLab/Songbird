@@ -9,16 +9,17 @@ annotate_arms(sbird_sce, genome = NULL, exclude_acro_p = TRUE, by_arm = TRUE)
 \arguments{
 \item{sbird_sce}{songbird object with rowData \code{chr}, \code{start} and \code{end}}
 
-\item{genome}{genome of the bins; default: the one recorded by \code{process.batch}, else "hg38"}
+\item{genome}{genome of the bins; NULL (default): the one recorded by \code{process.batch}, else "hg38"}
 
-\item{exclude_acro_p}{TRUE to exclude the short arms of the acrocentric chromosomes}
+\item{exclude_acro_p}{TRUE (default) to exclude the short arms of the acrocentric chromosomes}
 
-\item{by_arm}{TRUE: the units are arms; FALSE: the units of \code{cell_excess_A} are whole chromosomes and
+\item{by_arm}{TRUE (default): the units are arms; FALSE: the units are whole chromosomes and
 \code{segment_by_arm} segments the whole genome at once, as \code{process.batch(segment_by_arm = FALSE)}}
 }
 \value{
 the object with rowData \code{arm_unit} and \code{arm_excluded} and metadata \code{arms} (genome, whether a
-  table was found, \code{by_arm}, \code{exclude_acro_p}, number of excluded bins); the per-cell overlap ratios
+  table was found, \code{by_arm}, \code{exclude_acro_p}, number of excluded bins). When the object has
+  \code{overlap_bin_set}, it is updated and \code{overlap_bin_set_arms0} is added; the per-cell overlap ratios
   (\code{overlap_r_panel}, \code{overlap_r_mask}, \code{overlap_ploidy}) are recomputed when present
 }
 \description{
@@ -29,14 +30,25 @@ of the centromere. Other genomes use whole chromosomes as units and exclude noth
 }
 \details{
 The arm is the unit of the segmentation (\code{\link{segment_by_arm}}, \code{process.batch(segment_by_arm = TRUE)})
-and of the segments of \code{\link{cell_excess_A}}: no segment crosses a centromere or a chromosome end. With
-\code{exclude_acro_p = TRUE} the excluded bins leave \code{overlap_bin_set} (and \code{overlap_bin_set_base}; the set
-before the exclusion is kept as \code{overlap_bin_set_arms0}, so \code{exclude_acro_p = FALSE} puts them back), are
-left out of the segmentation like filtered bins, and get no copy number (NA) from \code{cell_excess_A} and
-\code{copyCall}. The q arms of these chromosomes are analysed as usual.
+and of the depth segments of \code{\link{cell_block_model}} and \code{\link{cell_excess_A}}: no segment crosses a
+centromere or a chromosome end. With \code{exclude_acro_p = TRUE} the excluded bins leave \code{overlap_bin_set}
+(and \code{overlap_bin_set_base}; the set before the exclusion is kept as \code{overlap_bin_set_arms0}, so
+\code{exclude_acro_p = FALSE} puts them back), are left out of the segmentation like filtered bins, and get no copy
+number (NA) from \code{cell_block_model}, \code{cell_excess_A} and \code{copyCall}. The q arms of these chromosomes
+are analysed as usual.
 
-\code{process.batch} calls this itself. For an object of an earlier version run \code{annotate_arms}, then
-\code{segment_by_arm}, then fit g again and run \code{ploidy_correction} and \code{copyCall}.
+\code{process.batch} calls this itself (with \code{by_arm = segment_by_arm}). For an object of an earlier version
+run \code{annotate_arms}, then \code{segment_by_arm}, then fit g again and run \code{ploidy_correction} and
+\code{copyCall}.
+}
+\examples{
+\dontrun{
+# an object of an earlier version: arms, segmentation per arm, then g and the calls again
+sbird_sce <- annotate_arms(sbird_sce, genome = "hg38")
+sbird_sce <- segment_by_arm(sbird_sce, n_cpu = 4)
+g <- fit_overlap_g_pairs(sbird_sce)$g
+sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+}
 }
 \seealso{
 \code{\link{segment_by_arm}}

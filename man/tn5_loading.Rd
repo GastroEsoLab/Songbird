@@ -2,7 +2,7 @@
 % Please edit documentation in R/cellSummary.R
 \name{tn5_loading}
 \alias{tn5_loading}
-\title{tn5_loading}
+\title{Proportion of poorly loaded Tn5 per cell}
 \usage{
 tn5_loading(sbird_sce, capture_penalty = 0.6, min_bin_fraction = 0.1)
 }
@@ -11,7 +11,7 @@ tn5_loading(sbird_sce, capture_penalty = 0.6, min_bin_fraction = 0.1)
 the adjacency assays \code{overlap_D_sig} and \code{overlap_D_bg}}
 
 \item{capture_penalty}{e: chance that a one-template product is seen, relative to a two-template product
-(0.595 on chip 147048A and 0.53-0.57 on chip 139566A from the sizes of PCR families)}
+(0.53 to 0.595 on two test chips, from the sizes of PCR families)}
 
 \item{min_bin_fraction}{near-empty bin threshold (as in \code{overlap_hmm})}
 }
@@ -20,7 +20,7 @@ the songbird object with colData \code{tn5_capture} (p), \code{tn5_halfsite_rate
   \code{tn5_poorly_loaded}; NA where the duplicate rate or p is missing or not positive
 }
 \description{
-Descriptive estimate of the proportion of poorly loaded Tn5 per cell (1.11.0, TODO R8). No other function
+Descriptive estimate of the proportion of poorly loaded Tn5 per cell (1.11.0). No other function
 uses its columns.
 }
 \details{

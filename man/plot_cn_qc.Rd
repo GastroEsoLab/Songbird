@@ -15,8 +15,9 @@ plot_cn_qc(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall};
-\code{cell_cycle_label}, \code{overlap_qc} and \code{adjacency_qc} add information if run}
+\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{copyCall}; \code{cell_cycle_label},
+\code{overlap_adjacency_qc} (block model), \code{adjacency_qc} or \code{overlap_qc}, and the QC functions add
+information if run}
 
 \item{file}{path of the PDF to write}
 
@@ -24,8 +25,8 @@ plot_cn_qc(
 
 \item{window}{number of bins in the rolling estimates}
 
-\item{order}{TRUE orders the cells by cycle label and by the ploidy that made the calls; FALSE keeps their
-order}
+\item{order}{TRUE orders the cells by cycle label (G1, S, between, G2, >G2) and by the ploidy that made the
+calls; FALSE keeps their order}
 
 \item{width, height}{page size in inches}
 }
@@ -33,38 +34,42 @@ order}
 \code{file}, invisibly
 }
 \description{
-Writes a PDF to check the copy-number calls cell by cell. Page 1 summarises the run: each cell's ploidy
-against its mean copy call, and (after \code{adjacency_qc}) the overlap ratio X against the same-molecule
-adjacency Y with the fitted line, highlighting flagged cells. Then one page per cell shows three
-copy-number estimates on one axis, along the autosomes:
-\itemize{
-  \item read depth: GC/mappability-corrected reads per bin in copies (the \code{copyCall} scale), and the
-    final copy call (assay \code{copy});
-  \item overlaps: rolling 1/(1 - sum C / (g sum E)) over \code{window} bins within each chromosome, and the
-    continuous value per segment;
-  \item adjacency: rolling mu' * sum N(N-1)/L / sum(D_sig - 3/26 D_bg), i.e. 1/H, with the group's mu' from
-    \code{adjacency_qc} (only if it was fitted).
-}
-The ploidy shown is the one of the estimate that makes the calls (the estimate that \code{ploidy_correction}
-ran last). For the default estimate (1.15.0) this is colData \code{corr.ploidy} of the cells with
-\code{ploidy_source} "excess"; the pages say "ploidy 2.04 (excess)", the depth scale is colData
-\code{scale_rpcn}, and the segments are the runs of the copy call. This also holds when \code{overlap_hmm} was
-run after the default estimate: its \code{hmm_ploidy} makes no call and is not shown as the ploidy. With the
-block model (1.18.0; \code{metadata()$ploidy_model} "block") the overlap lines are in copies of the model:
-the rate is inverted through r = 1 - (1 - A) k / (k + f)^2 with the A of the cell's block and the cell's
-foreign DNA f (ambient plus hopping, its mean over the segments), the adjacency line uses the scale of
-\code{overlap_adjacency_qc} (colData \code{adjacency_scale}; \code{adj_mu} of \code{adjacency_qc} only where
-that is missing), and a subtitle line gives the block, A, the
-ambient amount, the hopped share, f and the lead of the chosen scale. After \code{cell_excess_A}
-(\code{method = "excess"}) the rolling overlap line uses no excess term (A), so it reads a little above the
-copy call. When the overlap HMM
-makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0: the pages say
-"HMM ploidy", the depth scale is the median of segmented / hmm_cn, and the copy call is named
-"copy call (read depth)". After \code{ploidy_correction(method = "window")} the summary page says
-"ploidy (window)". The HMM state and the value per HMM segment are drawn whenever the object has the assay
-\code{hmm_cn}.
+Writes a PDF to check the copy-number calls cell by cell.
 }
 \details{
+The first pages summarise the run: each cell's ploidy against its mean copy call over the autosomes (when the
+object has a ploidy and the assay \code{copy}), and, after \code{adjacency_qc} (or \code{overlap_qc}), the
+overlap ratio X against the same-molecule adjacency Y with the fitted line and the cells flagged by
+\code{qc_adjacency} as crosses. Then one page per cell shows three copy-number estimates on one axis, along
+the autosomes:
+\itemize{
+  \item read depth: corrected reads per bin (assay \code{reads}) in copies, on the scale that made the calls of
+    the cell, and the final copy call (assay \code{copy});
+  \item overlaps: the rate r = sum C / (g sum E) over \code{window} bins within each chromosome, turned into
+    copies, and the same per segment (runs of the copy call, or of the HMM states when the object has the assay
+    \code{hmm_cn});
+  \item adjacency: rolling mu' * sum N(N-1)/L / sum(D_sig - 3/26 D_bg), i.e. 1/H, drawn only when the cell has a
+    scale mu'.
+}
+Rolling windows with fewer than 70\% of \code{window} usable bins are left out; overlap and adjacency values
+are clipped at 12 copies.
+
+Default pipeline (block model, \code{metadata()$ploidy_model} "block"): the ploidy shown is \code{corr.ploidy}
+(pages say, for example, "ploidy 2.04 (excess)"), the depth scale is colData \code{scale_rpcn}, and the overlap
+rate is turned into copies through r = 1 - (1 - A) k / (k + f)^2, with A the constant of the cell's dispense
+block (\code{block_A}) and f the cell's foreign DNA (\code{f_ambient + f_hopping}). Cells without these terms
+(no call) use 1 / (1 - r). The adjacency scale mu' is colData \code{adjacency_scale} of
+\code{overlap_adjacency_qc}, or \code{adj_mu} of \code{adjacency_qc} where that is missing. A subtitle line
+gives the block, A, the ambient amount (\code{block_phi}), the hopped share (\code{block_h}), f and
+\code{scale_lead}.
+
+Other estimates: after \code{ploidy_correction(method = "excess")} the overlap line uses 1 / (1 - r), with no
+excess term A, so it reads a little above the copy call. When the overlap HMM makes the calls
+(\code{method = "overlap"}) the pages say "HMM ploidy", the depth scale is the median of segmented / hmm_cn,
+and the copy call is named "copy call (read depth)". After \code{method = "window"} the summary page says
+"ploidy (window)". An overlap HMM run as a second opinion (\code{overlap_hmm} after the default estimate) does
+not change the ploidy shown; its states are drawn when the assay \code{hmm_cn} exists.
+
 The pages follow what \code{copyCall} did for each cell (colData \code{copy_anchor}). When the calls of a cell
 do not come from the estimate that its source names, the page says so, for example
 "ploidy 2.04 (excess; calls: peak)" after \code{copyCall(anchor = "peak")}; the depth scale is then the median
@@ -74,11 +79,24 @@ copies, also when the object holds HMM states for it.
 The overall level of read depth matches the estimate that set the scale by construction; the comparison is
 about segment levels and shapes. The overlap and adjacency estimates are independent of read depth and of each
 other.
-When the 1.8.0 per-cell results are present, a second subtitle line shows them (\code{qc_page_note}): the QC
-class and its reasons (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
-(\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}). The 1.9.0
-results, when present, get a line of their own above it: the overall verdict with its flags
-(\code{qc_overall}), the per-cell offset F with its SE and status (\code{cell_offset_F}), the excess A of the
-default estimate with its SE and status (\code{cell_excess_A}) and the share of HMM bins above the identified
-states (\code{hmm_unidentified_frac}).
+
+The subtitle also lists the QC flags that are TRUE for the cell (\code{qc_top_state}, \code{qc_karyotype},
+\code{qc_missing_chromosome}, \code{qc_depth_vs_hmm}, \code{qc_shallow}, \code{qc_above_range},
+\code{qc_adjacency}, \code{qc_low_depth}, \code{qc_overlap_adjacency}) and, when present, two lines of
+per-cell results: the overall verdict with its flags (\code{qc_overall}), the offset F (\code{cell_offset_F}),
+the excess A with its SE and status (\code{A_cell}, \code{A_status}) and the share of unidentified HMM bins;
+then the QC class (\code{cell_qc_score}), the S-phase call (\code{sphase_score}), the contamination shares
+(\code{add_contamination}) and the whole-cell call with the prior used (\code{ploidy_call}). Parts whose
+columns are missing or NA are left out.
+}
+\examples{
+\dontrun{
+sbird_sce <- process.batch(bedpes = bedpes, genome = "hg38")
+sbird_sce <- ploidy_correction(sbird_sce, g = g)
+sbird_sce <- copyCall(sbird_sce)
+sbird_sce <- overlap_adjacency_qc(sbird_sce)
+sbird_sce <- qc_overall(sbird_sce)
+plot_cn_qc(sbird_sce, "cn_qc.pdf")
+plot_cn_qc(sbird_sce, "cn_qc_failed.pdf", cells = which(sbird_sce$qc_overall == "fail"))
+}
 }

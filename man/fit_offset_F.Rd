@@ -73,20 +73,21 @@ a list: \code{F}, \code{lo}, \code{hi} (95\% interval), \code{method}, \code{ide
   minus that of the additive one; > 0 favours additive), \code{guards} (named logical), \code{failed},
   \code{posterior} (state posterior per eligible cell) and \code{profile}. For 'pairs': \code{spacing},
   \code{spacing_lo}, \code{spacing_hi}, \code{F_G1} (median K of G1 cells - 2), \code{F_G2} (median K of G2
-  cells - 4), \code{n_pairs}, \code{g_spacing2} (the g at which the median spacing would be 2) and
-  \code{pairs}. Both also hold \code{g} (the value used), \code{g_ci} (when \code{g} came from
-  \code{fit_overlap_g_pairs}), \code{expectation} (of g, NA when unknown) and \code{cells} (eligible cell IDs).
+  cells - 4), \code{n_pairs}, \code{g_spacing2} (the g at which the median spacing would be 2),
+  \code{pairs} and \code{labels} (the labelling used). Both also hold \code{g} (the value used), \code{g_ci}
+  (when \code{g} came from \code{fit_overlap_g_pairs}), \code{expectation} (of g, NA when unknown) and
+  \code{cells} (eligible cell IDs).
 }
 \description{
 Estimates one offset F for a group of cells (a group-level diagnostic since 1.9.0) of the overlap model
-\code{C/E = g (k + N F - 1)/(k + N F)} (2026-11
-review, 7n): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with
+\code{C/E = g (k + N F - 1)/(k + N F)}, used by the older overlap HMM estimate (not by the default block
+model): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with
 r = sum C / sum E (\code{cell_overlap_summary}). F is fitted on eligible cells: selected by \code{cells},
 single-cell wells (\code{cells_per_well} = 1), at least \code{min_fragments} fragments, flat
 (\code{flat_share} >= \code{flat_min}), not S phase (\code{s_phase_col} TRUE; NA or a missing column
 excludes nobody), not excluded (\code{exclude_col} TRUE), and with 0 < r/g < 1.
 \describe{
-  \item{\code{method = "mixture"} (5a)}{A mixture over the copy states \code{states} on log r: state s has
+  \item{\code{method = "mixture"}}{A mixture over the copy states \code{states} on log r: state s has
     mean log g + log((s + F - 1)/(s + F)) and variance sigma_s^2 + 1/C (EM, 60 iterations). F is the argmax
     of the profile likelihood over \code{F_grid}, with the 95\% interval ll >= max - 1.92. F is
     \code{identified} only if all guards hold: one peak of the profile, not at the grid edge
@@ -97,9 +98,9 @@ excludes nobody), not excluded (\code{exclude_col} TRUE), and with 0 < r/g < 1.
     (\code{"G1_not_2"}). \code{reason} is the first failed guard in this order. Under the additive model the
     joint-g check is the same condition as a G1/G2 spacing of 2. An F interval reaching the end of
     \code{F_grid} is reported (\code{F_ci_edge}) but is not a guard.}
-  \item{\code{method = "pairs"} (5b)}{G1 and G2 cells are labelled by the adjacency DNA-content label
+  \item{\code{method = "pairs"}}{G1 and G2 cells are labelled by the adjacency DNA-content label
     \code{km_label} (\code{labels = "adjacency"}, independent of K) or by the mixture's state posteriors
-    > 0.5 for states 2 and 4 (\code{"mixture"}; then this repeats 5a and is a consistency check, not an
+    > 0.5 for states 2 and 4 (\code{"mixture"}; then this repeats the mixture and is a consistency check, not an
     independent estimate). For each pair of one G1 cell i and one G2 cell j, F_ij = 2 K_i - K_j and
     spacing_ij = K_j - K_i; F and the spacing are the medians over all G1 x G2 pairs (or \code{n_pairs}
     random pairs), with a cell-cluster bootstrap CI (G1 and G2 cells resampled). This holds whatever the

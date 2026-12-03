@@ -1,4 +1,4 @@
-# All-pairs overlap counting and its expected value (Phase 1 of the 2026-11 fix plan).
+# All-pairs overlap counting and its expected value.
 #
 # For every fragment R of a cell (the reference), C_R counts the other fragments T that cover R's start x,
 # with T starting more than `nse` bp before x. Fragments of the same copy never overlap (Tn5 cuts one molecule
@@ -26,6 +26,7 @@ TILE_BP <- 50L
 #'
 #' @return a data.table with Chr, Start and Length (and Strandedness if \code{bed} has it), sorted by Chr and
 #'   Start
+#' @noRd
 overlap_fragments <- function(bed, max_length, nse = 10L){
   keep <- bed$Length > nse + 1 & bed$Length < max_length & bed$Start > max_length + nse + 1
   keep[is.na(keep)] <- FALSE
@@ -49,6 +50,7 @@ overlap_fragments <- function(bed, max_length, nse = 10L){
 #'
 #' @return a data.table with Chr, bin (1-based index along the chromosome), N (references), C (overlap
 #'   count) and S (sum of Length - nse - 1)
+#' @noRd
 count_fragment_pairs <- function(frag, bin_size, nse = 10L){
   if(nrow(frag) == 0){
     return(data.table(Chr = character(0), bin = integer(0), N = integer(0), C = integer(0), S = numeric(0)))
@@ -77,6 +79,7 @@ count_fragment_pairs <- function(frag, bin_size, nse = 10L){
 #'
 #' @return a data.table with Chr, bin, D_sig (opposite-orientation pairs at \code{d_sig}) and D_bg
 #'   (opposite-orientation pairs at \code{d_bg}); an empty table if \code{frag} has no Strandedness
+#' @noRd
 count_adjacency <- function(frag, bin_size, tag = 10L, d_sig = 8:10, d_bg = 15:40){
   empty <- data.table(Chr = character(0), bin = integer(0), D_sig = integer(0), D_bg = integer(0))
   if(nrow(frag) < 2 || !('Strandedness' %in% names(frag))){
@@ -103,6 +106,7 @@ count_adjacency <- function(frag, bin_size, tag = 10L, d_sig = 8:10, d_bg = 15:4
 #' @param frag fragments from \code{overlap_fragments}
 #'
 #' @return a data.table with Chr, tile (1-based tile index along the chromosome) and n
+#' @noRd
 start_tile_counts <- function(frag){
   frag[, .(Chr, tile = Start %/% TILE_BP + 1L)][, .(n = .N), by = .(Chr, tile)]
 }
@@ -110,6 +114,7 @@ start_tile_counts <- function(frag){
 #' new_start_pool
 #'
 #' @return an empty pool of fragment starts per tile: an environment with one integer vector per chromosome
+#' @noRd
 new_start_pool <- function(){
   new.env(parent = emptyenv())
 }
@@ -122,6 +127,7 @@ new_start_pool <- function(){
 #' @param tiles output of \code{start_tile_counts}, or NULL
 #'
 #' @return the pool, invisibly
+#' @noRd
 pool_add <- function(pool, tiles){
   if(is.null(tiles) || nrow(tiles) == 0){
     return(invisible(pool))
@@ -154,6 +160,7 @@ pool_add <- function(pool, tiles){
 #'
 #' @return a data.table with Chr, bin, E_panel and E_mask for every bin with at least one reference; E is NA
 #'   where the other cells have no starts in the bin
+#' @noRd
 expected_pairs <- function(frag, pool, bin_size, nse = 10L, n_len_cls = 48L){
   empty <- data.table(Chr = character(0), bin = integer(0), E_panel = numeric(0), E_mask = numeric(0))
   if(nrow(frag) < 2){
@@ -228,6 +235,7 @@ expected_pairs <- function(frag, pool, bin_size, nse = 10L, n_len_cls = 48L){
 #' @param n_cpu number of cores
 #'
 #' @return \code{res} with the overlap columns added
+#' @noRd
 add_overlap_expectations <- function(res, bedpes, pool, bin_size, tag_overlap, dup_window, nse, n_cpu){
   has_pairs <- vapply(res, function(x) is.data.frame(x) && !is.null(attr(x, 'overlap')$pairs), logical(1))
   ex <- parallel::mclapply(seq_along(res), function(i){
@@ -275,12 +283,14 @@ add_overlap_expectations <- function(res, bedpes, pool, bin_size, tag_overlap, d
 #'
 #' Per-cell overlap ratio r = sum(C) / sum(E) over the autosomal bins of \code{overlap_bin_set} with a finite
 #' expectation, for both expectations, and the pooled overlap ploidy 1/(1 - r). Uncalibrated, and weighted by
-#' fragments (high-copy regions count more); kept for comparison until the overlap HMM replaces it.
+#' fragments (high-copy regions count more): a quick summary written by \code{process.batch} (and again after
+#' \code{mask_overlap_hotspots} and \code{annotate_arms}), not the ploidy that makes the calls.
 #'
 #' @param sbird_sce songbird object with the overlap assays
 #' @param expectation 'panel' or 'mask': the expectation used for \code{overlap_ploidy}
 #'
 #' @return the songbird object with overlap_r_panel, overlap_r_mask and overlap_ploidy in colData
+#' @noRd
 summarise_overlap <- function(sbird_sce, expectation = 'panel'){
   rd <- SummarizedExperiment::rowData(sbird_sce)
   sel <- rd$overlap_bin_set %in% TRUE & !(as.character(rd$chr) %in% c('X', 'Y', 'MT', 'chrX', 'chrY', 'chrM'))

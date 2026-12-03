@@ -63,7 +63,8 @@ the songbird object with colData:
 \description{
 Estimates each cell's offset F (foreign copies per cell: contamination, index hopping) from the overlap counts
 of the bins in its modal HMM state (1.9.0). It works the same way in aneuploid cells: only the bins of the
-modal state are used.
+modal state are used. It belongs to the older overlap HMM estimate (\code{overlap_hmm},
+\code{ploidy_correction(method = "overlap")}); the default block model does not use F.
 }
 \details{
 In the overlap model a bin with k own copies in a well of N cells reads C/E = g (k + N F - 1)/(k + N F). Per
@@ -82,7 +83,9 @@ cell:
     \code{"no_estimate"}. The per-cell offset is \code{F_cell} = o / N. The window applies to the well offset
     N F (the first solution from the bottom), so N F is identified only when it is below F_window[2].
   \item \strong{Reliability}: \code{F_reliable} = finite \code{F_cell} <= \code{F_max};
-    \code{F_status} is "ok", "unreliable" (\code{F_cell > F_max}; such a cell is not used) or "no_estimate".
+    \code{F_status} is "ok", "unreliable" (\code{F_cell > F_max}; \code{ploidy_call(F = "cell")} gates such
+    a cell and \code{qc_overall} fails it when the overlap HMM makes the calls; its estimate is kept) or
+    "no_estimate".
   \item \strong{Standard error} (Poisson only; a lower bound, see Limits):
     \code{F_cell_se} = K_m (K_m - 1) / sqrt(C_m) / N.
 }

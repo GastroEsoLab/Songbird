@@ -31,9 +31,9 @@ with one row per cell (e.g. from \code{chip_table}; \code{cell_id} or row names 
 
 \item{k_col}{column with the well's own copies in its modal bins (k)}
 
-\item{cells_per_well}{cells per well N: a column name, a number, or one number per cell. When the named column
-is missing, \code{F_cells_per_well} (the N of F_cell, from \code{cell_offset_F}) is used when present, else 1
-(with a message)}
+\item{cells_per_well}{cells per well N: a column name, a number, one number per cell, or NULL (N = 1). When the
+named column is missing, \code{F_cells_per_well} (the N of F_cell, from \code{cell_offset_F}) is used when
+present, else 1 (with a message). N <= 0 or not finite gives NA}
 
 \item{F_max}{cells with F above this are unreliable (dotted line)}
 
@@ -47,7 +47,9 @@ the plotted data, invisibly: a data.frame with one row per cell, in input order,
 }
 \description{
 Writes a PDF that asks, per condition, whether the per-cell offset F of \code{cell_offset_F} is explained by
-index hopping. Each cell is drawn at
+index hopping. Legacy: F belongs to the overlap HMM (\code{ploidy_correction(method = "overlap")}); the default
+block model has no per-cell offset and takes index hopping from \code{add_contamination} directly. Each cell is
+drawn at
 \itemize{
   \item x = (k / (1 - f)^2 - k) / N, the hopping in copy-number units per cell: the rise in the well's overlap
     copies caused by a share f of foreign molecules (as \code{qc_contam_copies} of \code{cell_qc_score}),

@@ -24,9 +24,9 @@ hmm_overlap(
 
 \item{chr}{chromosome of each bin (bins must be in genome order)}
 
-\item{states}{copy-number states}
+\item{states}{copy-number states (default 1-12)}
 
-\item{g}{calibration factor, one finite number > 0: the observed overlap rate is
+\item{g}{calibration factor, one finite number > 0 (default 1, uncalibrated): the observed overlap rate is
 \code{g * (k + F - 1)/(k + F) * E}}
 
 \item{F}{the well's offset in copies: one finite number, with \code{min(states) + F > 0}. For a well of N cells
@@ -34,13 +34,13 @@ with a per-cell offset F_cell this is N * F_cell. 0 (the default) gives the 1.8.
 sixth argument (after g, since 1.9.0): a positional call written for 1.8.0 that passed p_stay sixth now sets
 F. Name \code{p_stay}, \code{eps}, \code{max_iter} and \code{prior_strength}.}
 
-\item{p_stay}{prior probability of staying in the same state from one bin to the next}
+\item{p_stay}{prior probability of staying in the same state from one bin to the next (default 0.999)}
 
-\item{eps}{floor on (k + F - 1)/(k + F)}
+\item{eps}{floor on (k + F - 1)/(k + F) (default 0.01)}
 
-\item{max_iter}{maximum number of Baum-Welch iterations}
+\item{max_iter}{maximum number of Baum-Welch iterations (default 20)}
 
-\item{prior_strength}{weight (pseudo-counts per row) of the Dirichlet prior on the transitions}
+\item{prior_strength}{weight (pseudo-counts per row) of the Dirichlet prior on the transitions (default 100)}
 }
 \value{
 a list: \code{viterbi} (state per input bin, NA for skipped bins), \code{viterbi_mean} (mean state
@@ -49,7 +49,9 @@ a list: \code{viterbi} (state per input bin, NA for skipped bins), \code{viterbi
   \code{transition} (fitted matrix) and \code{ok} (bins used)
 }
 \description{
-Fits the overlap HMM to one cell. Emission: \code{C_b ~ Poisson(g * max((k + F - 1)/(k + F), eps) * E_b)} for
+Fits the overlap HMM to one cell; \code{overlap_hmm} runs it on every cell of an object. This belongs to the
+older overlap HMM estimate (\code{ploidy_correction(method = "overlap")}), not to the default block model.
+Emission: \code{C_b ~ Poisson(g * max((k + F - 1)/(k + F), eps) * E_b)} for
 state k, where F is the well's offset in copies (0 = none, the emission of Songbird 1.8.0 and earlier) and eps
 keeps k = 1 from forbidding any overlap. The states stay the well's own copies: a bin of k own copies in a well
 carrying F foreign copies reads like k + F copies. One transition matrix is shared by all chromosomes and fitted

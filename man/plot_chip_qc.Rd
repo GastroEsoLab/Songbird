@@ -29,7 +29,8 @@ them (passed to \code{chip_table})}
 \code{contam_local}, \code{contam_noindex}, \code{contam_total}, \code{s_phase}, \code{qc_class},
 \code{wc_K}, \code{flat_share} and \code{overlap_fragments}. Missing columns are skipped with a warning.}
 
-\item{fit}{the chip contamination fit (a list with \code{pairs_near} and \code{kernel}), or NULL}
+\item{fit}{the result of \code{fit_chip_contamination} (a list with \code{pairs_near} and \code{kernel}), or
+NULL}
 
 \item{experiment_col}{column of \code{x} with the experiment of each cell (boxes); NULL or absent = no boxes}
 
@@ -60,22 +61,30 @@ with NA are grey. Each experiment is outlined (the bounding box of its wells) an
   \item logical values (e.g. \code{s_phase}): TRUE / FALSE; \code{qc_class}: pass / warn / fail in green, amber
     and red; other text: categories (the 11 most common, the rest as "other").
 }
-With \code{fit} (the chip contamination fit) two more pages follow:
+With \code{fit} (the result of \code{fit_chip_contamination}) two more pages follow:
 \itemize{
   \item neighbour pairs: \code{fit$pairs_near}, one segment between the centres of two adjacent wells (same
     row or same column, 1 apart), coloured on a log scale by the pair's exchange above the hopping floor.
     Positions from columns \code{row_a, column_a, row_b, column_b} (or \code{r1, c1, r2, c2}, or
     \code{cell_a, cell_b} matched to \code{cell_id}). The value, chosen by column name: a share from
-    \code{exchange_share} (as written by \code{fit_chip_contamination}), \code{exchange} or \code{rate}, or the
-    prototype's \code{(E - hop) / max(D, 1) * (Ma + Mb) / max(na + nb, 1)}, shown in percent with default
-    limits 0.0005-0.1; only without any of these, the excess twin count \code{excess} (twins above chance,
-    hopping floor included), with default limits 1 to its maximum and its own title. Values below the lower
-    limit (zero and negative ones included) are drawn in the well colour. Rows with \code{kind} other than
-    "cell" are left out.
+    \code{exchange_share} (as written by \code{fit_chip_contamination}), \code{exchange} or \code{rate}, or,
+    from columns E, hop, D, Ma, Mb, na and nb, \code{(E - hop) / max(D, 1) * (Ma + Mb) / max(na + nb, 1)};
+    shown in percent with default limits 0.0005-0.1. Only without any of these, the excess twin count
+    \code{excess} (twins above chance, hopping floor included), with default limits 1 to its maximum and its
+    own title. Values below the lower limit (zero and negative ones included) are drawn in the well colour.
+    Rows with \code{kind} other than "cell" are left out.
   \item kernel: \code{fit$kernel}, the local-exchange kernel (column \code{kernel} as written by
     \code{fit_chip_contamination}, or \code{kappa} or \code{k_new}) against the distance bin (\code{dbin},
     ordered by \code{d_lo} where present, else by the label's lower edge), by class (\code{cls}: row / col)
     and \code{region}; zero values (and so the hopping-floor bin) are not shown.
 }
 A missing or unusable piece of \code{fit} skips its page with a message.
+}
+\examples{
+\dontrun{
+# one songbird object per sample of the chip, after add_contamination() and cell_qc_score()
+tab <- chip_table(list(normal = sce_normal, tumour = sce_tumour))
+plot_chip_qc(tab, "chip_qc.pdf", fit = fit)   # fit from fit_chip_contamination()
+plot_chip_qc(tab, "chip_hop.pdf", values = "contam_hop", limits = list(contam_hop = c(1e-3, 0.05)))
+}
 }

@@ -10,7 +10,7 @@ well_exposure(wm, fill = c("none", "median"))
 \item{wm}{per-well metadata from \code{\link{read_well_metadata}} (a data.frame with \code{cell_id})}
 
 \item{fill}{\code{"none"} (default): \code{s} is NA where it cannot be computed; \code{"median"}: those wells get
-the median of the other wells' \code{s} (\code{p4_twins.R} L215)}
+the median of the other wells' \code{s}}
 }
 \value{
 a data.frame with \code{cell_id}, \code{M} and \code{s}. \code{M} is NA where \code{well_total_reads} is
@@ -19,14 +19,22 @@ a data.frame with \code{cell_id}, \code{M} and \code{s}. \code{M} is NA where \c
   negative result)
 }
 \description{
-Sequencing exposure of each well, as used by the plate contamination model (prototype \code{p4_twins.R}):
-\code{M} = \code{well_total_reads} / 2, the read pairs sequenced, and \code{s} = min(1, M (1 -
-\code{well_duplicate_fraction}) / \code{well_library_size}), the share of the well's library that was sequenced.
-As in the prototype, a library size of 0 gives \code{s} = 1 when \code{M} > 0 (the formula's limit).
+Sequencing exposure of each well, as used by the plate contamination model (\code{chip_wells(M = )},
+\code{fit_chip_contamination}): \code{M} = \code{well_total_reads} / 2, the read pairs sequenced, and \code{s} =
+min(1, M (1 - \code{well_duplicate_fraction}) / \code{well_library_size}), the share of the well's library that was
+sequenced. A library size of 0 gives \code{s} = 1 when \code{M} > 0 (the formula's limit).
 }
 \details{
 \code{\link{fit_chip_contamination}} uses its foreign-read scale only when every well in the fit has a finite
 \code{M} > 0 and \code{s} > 0; a single fitted well with \code{s} NA switches the whole chip to observed twin
-shares. \code{fill = "median"} gives such wells the median \code{s} of \code{wm}, as the prototype did (there over
-the chip's wells, so pass one chip's wells).
+shares. \code{fill = "median"} gives such wells the median \code{s} of the wells in \code{wm} (so pass the wells
+of one chip).
+}
+\examples{
+wm <- data.frame(cell_id = c("c-R1-C1", "c-R1-C2", "c-R2-C1"),
+                 well_total_reads = c(2e6, 1e6, 3e6),
+                 well_duplicate_fraction = c(0.10, 0.20, 0.15),
+                 well_library_size = c(4e6, NA, 2e6))
+well_exposure(wm)
+well_exposure(wm, fill = "median")
 }

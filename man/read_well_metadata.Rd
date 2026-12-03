@@ -45,7 +45,8 @@ metrics fill their gaps. Keep the tables with the fragments with \code{split_mer
 \dontrun{
 # the tables copied next to the fragments by split_merged_bam(metadata_files = )
 wm <- read_well_metadata("split_out/metadata/alignment_metrics.csv.gz",
-                         "split_out/metadata/hmmcopy_metrics.csv.gz", cell_ids = colnames(sbird_sce))
+                         "split_out/metadata/hmmcopy_metrics.csv.gz",
+                         cell_ids = colnames(sbird_sce))
 sbird_sce <- add_well_metadata(sbird_sce, wm)
 }
 }

@@ -1,9 +1,8 @@
-# Chip QC heatmaps of 1.8.0 (module 7): one 72 x 72 chip map per per-cell value, experiments outlined, plus the
-# neighbour-pair and distance-kernel pages of the chip contamination fit. Ported from the 2026-11 plate QC
-# prototypes (p5_plate_lib.R plate_map / flag_map / pair_map / plate_theme; p6_plate_qc.R figures L136-165).
+# Chip QC heatmaps (1.8.0): one 72 x 72 chip map per per-cell value, experiments outlined, plus the
+# neighbour-pair and distance-kernel pages of the chip contamination fit (fit_chip_contamination).
 # ggplot2 only: the log scale, squish and breaks are done here, without the scales package.
 
-# colours of the prototype (p5_plate_lib.R L144-146)
+# colours of the chip maps
 CHIP_BLUE <- c('#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#256abf', '#184f95', '#0d366b')
 CHIP_INK <- '#0b0b0b'; CHIP_INK2 <- '#52514e'; CHIP_MUTED <- '#898781'
 CHIP_EMPTY <- '#f0efec'; CHIP_NOVAL <- '#c3c2b7'; CHIP_SURFACE <- '#fcfcfb'; CHIP_WELL <- '#e1e0d9'
@@ -38,6 +37,12 @@ chip_is_sce <- function(x) methods::is(x, 'SummarizedExperiment')
 #'   \code{-R##-C##} suffix of the cell ID by \code{well_position}), and every other colData column that is an
 #'   atomic vector (factors become character; list, matrix and S4 columns are dropped). Columns missing in some
 #'   objects are NA there. Stops if a cell ID occurs more than once.
+#'
+#' @examples
+#' sce <- SingleCellExperiment::SingleCellExperiment(
+#'   colData = S4Vectors::DataFrame(s_phase = c(FALSE, TRUE),
+#'                                  row.names = c("cellA-R03-C05", "cellB-R03-C06")))
+#' chip_table(list(sample1 = sce))
 #' @export
 chip_table <- function(x, experiment = NULL){
   objs <- if(chip_is_sce(x)) list(x) else x
@@ -314,15 +319,15 @@ chip_pair_page <- function(pairs, d, win, blocks, limits, caption){
     return(NULL)
   }
   # the value, and whether it is a share (by its name, not its size): the exchange share above the hopping floor
-  # (module 1's exchange_share = prototype p6_plate_qc.R L149), or else the excess twin count (E = T - chance,
-  # which still includes the hopping floor)
+  # (exchange_share of fit_chip_contamination, or the same formula from E, hop, D, Ma, Mb, na, nb), or else the
+  # excess twin count (E = T - chance, which still includes the hopping floor)
   scol <- intersect(c('exchange_share', 'exchange', 'rate'), nm)
   if(length(scol)){
     vname <- scol[1]; share <- TRUE
     q$value <- as.numeric(p[[vname]])
   }else if(all(c('E', 'hop', 'D', 'Ma', 'Mb', 'na', 'nb') %in% nm)){
     vname <- 'exchange_share'; share <- TRUE
-    q$value <- (p$E - p$hop) / pmax(p$D, 1) * (p$Ma + p$Mb) / pmax(p$na + p$nb, 1)  # p6_plate_qc.R L149
+    q$value <- (p$E - p$hop) / pmax(p$D, 1) * (p$Ma + p$Mb) / pmax(p$na + p$nb, 1)  # exchange above the floor
   }else if('excess' %in% nm){
     vname <- 'excess'; share <- FALSE
     q$value <- as.numeric(p$excess)
@@ -336,7 +341,7 @@ chip_pair_page <- function(pairs, d, win, blocks, limits, caption){
            pmin(q$c1, q$c2) >= win$cols[1] & pmax(q$c1, q$c2) <= win$cols[2], , drop = FALSE]
   lim <- chip_limits(limits, 'pairs', log = TRUE, all = FALSE)
   if(is.null(lim)){
-    # shares: 0.05-10% as in the prototype's pair_map; counts: 1 excess twin up to the largest value
+    # shares: 0.05-10%; counts: 1 excess twin up to the largest value
     top <- suppressWarnings(max(q$value[is.finite(q$value)]))
     lim <- if(share) c(5e-4, 0.1) else c(1, if(is.finite(top) && top > 1) top else 10)
   }
@@ -369,7 +374,7 @@ chip_pair_page <- function(pairs, d, win, blocks, limits, caption){
 chip_kernel_page <- function(kernel){
   k <- as.data.frame(kernel, stringsAsFactors = FALSE)
   nm <- names(k)
-  kcol <- intersect(c('kernel', 'kappa', 'k_new'), nm)                  # module 1: kernel
+  kcol <- intersect(c('kernel', 'kappa', 'k_new'), nm)                  # fit_chip_contamination: kernel
   dcol <- intersect(c('dbin', 'd', 'distance'), nm)
   if(!length(kcol) || !length(dcol)){
     message('plot_chip_qc: fit$kernel needs columns kernel (or kappa) and dbin; page skipped')
@@ -378,7 +383,7 @@ chip_kernel_page <- function(kernel){
   kp <- data.frame(dbin = as.character(k[[dcol[1]]]), kappa = as.numeric(k[[kcol[1]]]),
                    cls = if('cls' %in% nm) as.character(k$cls) else 'all',
                    region = if('region' %in% nm) as.character(k$region) else 'all', stringsAsFactors = FALSE)
-  # bin order: lower edge d_lo (module 1), else the number before '-' / '+' of the label ("3-4", "20+")
+  # bin order: lower edge d_lo (fit_chip_contamination), else the number before '-' / '+' of the label ("3-4", "20+")
   kp$lo <- if('d_lo' %in% nm) suppressWarnings(as.numeric(k$d_lo)) else rep(NA_real_, nrow(kp))
   parsed <- suppressWarnings(as.numeric(sub('[-+].*$', '', kp$dbin)))
   kp$lo[is.na(kp$lo)] <- parsed[is.na(kp$lo)]
@@ -420,18 +425,18 @@ chip_kernel_page <- function(kernel){
 #'   \item logical values (e.g. \code{s_phase}): TRUE / FALSE; \code{qc_class}: pass / warn / fail in green, amber
 #'     and red; other text: categories (the 11 most common, the rest as "other").
 #' }
-#' With \code{fit} (the chip contamination fit) two more pages follow:
+#' With \code{fit} (the result of \code{fit_chip_contamination}) two more pages follow:
 #' \itemize{
 #'   \item neighbour pairs: \code{fit$pairs_near}, one segment between the centres of two adjacent wells (same
 #'     row or same column, 1 apart), coloured on a log scale by the pair's exchange above the hopping floor.
 #'     Positions from columns \code{row_a, column_a, row_b, column_b} (or \code{r1, c1, r2, c2}, or
 #'     \code{cell_a, cell_b} matched to \code{cell_id}). The value, chosen by column name: a share from
-#'     \code{exchange_share} (as written by \code{fit_chip_contamination}), \code{exchange} or \code{rate}, or the
-#'     prototype's \code{(E - hop) / max(D, 1) * (Ma + Mb) / max(na + nb, 1)}, shown in percent with default
-#'     limits 0.0005-0.1; only without any of these, the excess twin count \code{excess} (twins above chance,
-#'     hopping floor included), with default limits 1 to its maximum and its own title. Values below the lower
-#'     limit (zero and negative ones included) are drawn in the well colour. Rows with \code{kind} other than
-#'     "cell" are left out.
+#'     \code{exchange_share} (as written by \code{fit_chip_contamination}), \code{exchange} or \code{rate}, or,
+#'     from columns E, hop, D, Ma, Mb, na and nb, \code{(E - hop) / max(D, 1) * (Ma + Mb) / max(na + nb, 1)};
+#'     shown in percent with default limits 0.0005-0.1. Only without any of these, the excess twin count
+#'     \code{excess} (twins above chance, hopping floor included), with default limits 1 to its maximum and its
+#'     own title. Values below the lower limit (zero and negative ones included) are drawn in the well colour.
+#'     Rows with \code{kind} other than "cell" are left out.
 #'   \item kernel: \code{fit$kernel}, the local-exchange kernel (column \code{kernel} as written by
 #'     \code{fit_chip_contamination}, or \code{kappa} or \code{k_new}) against the distance bin (\code{dbin},
 #'     ordered by \code{d_lo} where present, else by the label's lower edge), by class (\code{cls}: row / col)
@@ -446,7 +451,8 @@ chip_kernel_page <- function(kernel){
 #' @param values columns to map; NULL = those present among \code{contam_line}, \code{contam_hop},
 #'   \code{contam_local}, \code{contam_noindex}, \code{contam_total}, \code{s_phase}, \code{qc_class},
 #'   \code{wc_K}, \code{flat_share} and \code{overlap_fragments}. Missing columns are skipped with a warning.
-#' @param fit the chip contamination fit (a list with \code{pairs_near} and \code{kernel}), or NULL
+#' @param fit the result of \code{fit_chip_contamination} (a list with \code{pairs_near} and \code{kernel}), or
+#'   NULL
 #' @param experiment_col column of \code{x} with the experiment of each cell (boxes); NULL or absent = no boxes
 #' @param nrow,ncol chip size (grid positions); enlarged if a well lies outside
 #' @param crop TRUE trims the map to the occupied rows and columns plus a margin of 1; FALSE shows the whole
@@ -458,6 +464,14 @@ chip_kernel_page <- function(kernel){
 #' @param width,height page size in inches
 #'
 #' @return \code{file}, invisibly
+#'
+#' @examples
+#' \dontrun{
+#' # one songbird object per sample of the chip, after add_contamination() and cell_qc_score()
+#' tab <- chip_table(list(normal = sce_normal, tumour = sce_tumour))
+#' plot_chip_qc(tab, "chip_qc.pdf", fit = fit)   # fit from fit_chip_contamination()
+#' plot_chip_qc(tab, "chip_hop.pdf", values = "contam_hop", limits = list(contam_hop = c(1e-3, 0.05)))
+#' }
 #' @export
 plot_chip_qc <- function(x, file, values = NULL, fit = NULL, experiment_col = 'experiment', nrow = 72L, ncol = 72L,
                          crop = TRUE, limits = NULL, width = 8.5, height = 7.6){

@@ -18,12 +18,13 @@ identify_subclones(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object}
+\item{sbird_sce}{songbird object; for the leiden and consensus methods after \code{copyCall}, made from fragment
+files (see \code{\link{leiden_clones}})}
 
-\item{assay}{changepoint method: the assay to use for clustering}
+\item{assay}{changepoint method: the assay to use for clustering (default \code{"copy"})}
 
-\item{k}{changepoint method: number of nearest neighbors (default 30); leiden method: number of nearest neighbours
-(default 15 when not given; at least 2)}
+\item{k}{changepoint method: number of nearest neighbours, the cell itself included (default 30); leiden method:
+number of nearest neighbours (default 15 when not given; at least 2)}
 
 \item{res}{changepoint method: Leiden resolution, or 'auto' to choose the resolution that maximises modularity
 (default); leiden method: the Leiden resolution, a number (default 1 when not given; it may also be given as
@@ -41,16 +42,19 @@ metadata are removed.}
 \item{seed}{random seed; NULL: 1 (leiden, consensus; the random state is restored afterwards) or 1234 (changepoint;
 calls \code{set.seed})}
 
-\item{min_readCount}{changepoint method: minimum read count for a cell to be considered, default is 1e5}
+\item{min_readCount}{changepoint method: meant as the minimum \code{total_reads} of a cell (default 1e5); in this
+version it is not applied: every cell with a value in the assay is clustered}
 
-\item{column_name}{the column name to store the subclone information in, default is 'subclone'}
+\item{column_name}{the colData column to store the clone in, default is 'subclone'}
 
 \item{...}{leiden or consensus method: further arguments of \code{\link{leiden_clones}} or
 \code{\link{consensus_clones}}}
 }
 \value{
-the songbird object with colData \code{column_name}; see \code{\link{leiden_clones}} and
-  \code{\link{consensus_clones}} for the columns and metadata of these methods
+the songbird object with colData \code{column_name} (the clone; 0 = fits no clone or, for the changepoint
+  method, a cluster below \code{min_size}; NA = not clustered); see \code{\link{leiden_clones}} and
+  \code{\link{consensus_clones}} for the further columns and metadata of these methods. The changepoint method
+  also writes reducedDim \code{<assay>_changepoint}.
 }
 \description{
 Calls the clones of a sample. Three methods:
@@ -66,15 +70,25 @@ Calls the clones of a sample. Three methods:
     arguments in \code{...} go to \code{consensus_clones}; \code{assay}, \code{k}, \code{res} and
     \code{min_readCount} are not used.
   \item \code{"changepoint"} (the method up to 1.18.0, unchanged): changepoints of the assay \code{assay} seen in
-    10-90\% of the cells, a k-nearest-neighbour graph on their Euclidean distances and Leiden clustering. Clusters
-    with fewer than \code{min_size} (default 5) cells are put in cluster 0. Reads the assay \code{assay} (default
-    \code{copy}) and the assay \code{counts}. A cell without any value in the assay is left out, with a message,
-    and gets NA in \code{column_name} and an NA row in the stored changepoint matrix (reducedDim
-    \code{<assay>_changepoint}). \code{k} cannot be larger than the number of cells that are clustered. On chip
-    139512A this method split the all-normal sample N1 into 11 clusters; \code{ploidy_correction(method = "window")}
-    still uses it.
+    10-90\% of the cells, a k-nearest-neighbour graph on their Euclidean distances (edges weighted by the Jaccard
+    index of the neighbour sets) and Leiden clustering. Bins with a mean of 30 or fewer in the assay \code{counts},
+    and the bins two positions away from them, are left out. Clusters with fewer than \code{min_size} (default 5)
+    cells are put in cluster 0. Reads the assay \code{assay} (default \code{copy}) and the assay \code{counts}. A
+    cell without any value in the assay is left out, with a message, and gets NA in \code{column_name} and an NA row
+    in the stored changepoint matrix (reducedDim \code{<assay>_changepoint}). \code{k} cannot be larger than the
+    number of cells that are clustered. On the test chip this method split an all-normal sample into 11 clusters;
+    \code{ploidy_correction(method = "window")} still uses it.
+}
+}
+\examples{
+\dontrun{
+# after process.batch(bedpes = ...), sphase_score(), ploidy_correction() and copyCall()
+sbird_sce <- identify_subclones(sbird_sce)       # leiden_clones(); colData subclone
+table(sbird_sce$subclone, useNA = 'ifany')
+sbird_sce <- identify_subclones(sbird_sce, method = 'consensus', column_name = 'subclone_1190')
+sbird_sce <- cell_cycle_label(sbird_sce)         # G1 ploidy per clone of colData subclone
 }
 }
 \seealso{
-\code{\link{leiden_clones}}, \code{\link{consensus_clones}}
+\code{\link{leiden_clones}}, \code{\link{consensus_clones}}, \code{\link{cell_cycle_label}}
 }

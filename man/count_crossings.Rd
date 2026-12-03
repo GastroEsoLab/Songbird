@@ -18,18 +18,20 @@ count_crossings(
 \item{sbird_sce}{songbird object of \code{process.batch} (bedpe input), with colData \code{bedpe_file} and
 \code{overlap_max_length}}
 
-\item{cells}{cells to count (logical, indices or column names); NULL = every cell with at least
-\code{min_fragments}}
+\item{cells}{cells to count (logical, indices or column names); NULL (default) = every cell with a fragment file,
+a length cap and at least \code{min_fragments}. The reference pairs are drawn from all such cells}
 
-\item{min_fragments}{cells with fewer fragments in the used bins are not counted and are not reference cells}
+\item{min_fragments}{cells with fewer fragments in the used bins are not counted and are not reference cells
+(default 3e5)}
 
-\item{n_ref_pairs}{number of pairs of different cells for the reference}
+\item{n_ref_pairs}{largest number of pairs of different cells for the reference (default 60); the cells are
+paired within quartiles of their length cap, so fewer pairs are drawn when there are few cells}
 
-\item{min_bin_fraction}{near-empty bin threshold (as in \code{cell_excess_A})}
+\item{min_bin_fraction}{near-empty bin threshold (default 0.1; as in \code{cell_block_model})}
 
 \item{seed}{seed of the draw of the reference pairs (the caller's random number state is restored)}
 
-\item{n_cpu}{number of cores}
+\item{n_cpu}{number of cores (default 4)}
 }
 \value{
 the songbird object with colData \code{cross_fragments} (fragments in the used bins),
@@ -54,11 +56,20 @@ with e(L) = 18 / (L - 23) (capped at L = 261), r_c the correction of this flat v
 measured on the same offsets between \code{n_ref_pairs} pairs of different cells (stratified by fragment
 length), and N the cell's fragments. The share s is measured on the cell's same-orientation pairs with an
 upstream fragment of at least 60 nt (the sum and its denominator); the crossings X apply it to ALL pairs of
-the cell at 13-250 nt (\eqn{W_{13-250}} in X: both orientations, every length). Only the autosomal bins of the overlap fit
-(\code{overlap_bin_set}, without excluded arms) that pass the near-empty mask of the cell are used.
+the cell at 13-250 nt (\eqn{W_{13-250}} in X: both orientations, every length). Only the autosomal bins of the
+overlap fit (\code{overlap_bin_set}, without excluded arms) that pass the near-empty mask of the cell are used.
 
-The fragment files are read again (colData \code{bedpe_file}), with the settings of the run
-(\code{metadata()$songbird}). The estimate was built and tested with \code{tag_overlap = 10} and
-\code{near_start_exclusion = 10}; other settings are an error. Per cell the crossings are few (about 1 per
-1,000 fragments), so \code{cell_block_model} pools them per dispense block.
+The fragment files are read again (colData \code{bedpe_file}; they must be on disk), with the settings of the
+run (\code{metadata()$songbird}): the object must hold cells of \code{process.batch} runs with the same settings.
+The estimate was built and tested with \code{tag_overlap = 10} and \code{near_start_exclusion = 10}; other
+settings are an error. Per cell the crossings are few (about 1 per 1,000 fragments), so \code{cell_block_model}
+pools them per dispense block. \code{ploidy_correction} counts them itself when colData \code{cross_pairs} is
+absent.
+}
+\examples{
+\dontrun{
+# sbird_sce from process.batch(bedpes = bedpes, genome = "hg38"), with the bedpe files still on disk
+sbird_sce <- count_crossings(sbird_sce, n_cpu = 8)
+summary(sbird_sce$cross_rho)
+}
 }

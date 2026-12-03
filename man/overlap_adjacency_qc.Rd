@@ -2,7 +2,7 @@
 % Please edit documentation in R/overlapAdjacencyQC.R
 \name{overlap_adjacency_qc}
 \alias{overlap_adjacency_qc}
-\title{overlap_adjacency_qc}
+\title{Overlaps against same-molecule neighbours, per segment}
 \usage{
 overlap_adjacency_qc(
   sbird_sce,
@@ -42,6 +42,7 @@ the songbird object with colData \code{adjacency_scale} (the \eqn{\mu'} of the c
   in flagged segments) and \code{qc_overlap_adjacency} (TRUE / FALSE; NA where not assessed); the segment
   table \code{metadata(sbird_sce)$block_model$segments} gets the columns \code{adj} (adjacency copies) and
   \code{flag}; the settings and the scale per group are in \code{metadata(sbird_sce)$overlap_adjacency_qc}.
+  \code{qc_overall} reads \code{qc_overlap_adjacency} (check \code{overlap_adjacency}, warn by default).
 }
 \description{
 Compares, segment by segment, the copies that the overlaps imply with the copies that the read depth and
@@ -62,11 +63,11 @@ depth only when the overlaps pull it there, so these are the segments in which t
 and the neighbours side with the depth: the pattern of fragments clustered inside the bins, not of extra
 copies (foreign DNA would raise the adjacency reading as well). Comparing the overlap copies of single
 segments with the adjacency directly would mostly flag noise: at 4 copies the overlap copies of a segment
-scatter by about a copy. A cell is flagged
-(\code{qc_overlap_adjacency}) when more than \code{max_share} of its fitted bins lie in flagged segments. On
-chip 139512A (1.18.0 defaults) 12 of 1,519 assessed cells were flagged: 1 of 587 in the normal sample and 11
-of 932 in the tumour sample, one of them among the 839 scored truth cells; 0.06\% and 0.18\% of the fitted
-bins lay in flagged segments. The flag changes no call.
+scatter by about a copy. A cell is flagged (\code{qc_overlap_adjacency}) when more than \code{max_share} of its
+fitted bins lie in flagged segments. On the test chip (one normal and one tumour sample; 1.18.0 defaults) 12 of
+1,519 assessed cells were flagged: 1 of 587 in the normal sample and 11 of 932 in the tumour sample, one of them
+among the 839 cells of a scored truth set; 0.06\% and 0.18\% of the fitted bins lay in flagged segments.
+The flag changes no call.
 }
 \details{
 Two more numbers describe how well the segments of a cell support its calls: \code{overlap_agreement} and
@@ -80,4 +81,14 @@ scatter by more than the threshold.
 The segments are matched to the cells by cell ID (column name), so the object can be subset or reordered
 after the fit. An object without column names is matched by position: it must be passed with the cells of the
 fit in the order of the fit (another number of cells is an error; another order cannot be seen).
+}
+\examples{
+\dontrun{
+bedpes <- list.files('individualBams', pattern = 'bedpe', full.names = TRUE)
+sbird_sce <- process.batch(bedpes = bedpes, genome = 'hg38')   # counts adjacency too
+sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = fit_overlap_g_pairs(sbird_sce)$g))
+sbird_sce <- overlap_adjacency_qc(sbird_sce)
+table(sbird_sce$qc_overlap_adjacency, useNA = 'ifany')
+sbird_sce <- qc_overall(sbird_sce)
+}
 }

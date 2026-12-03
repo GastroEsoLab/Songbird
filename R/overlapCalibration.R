@@ -1,6 +1,6 @@
 # Cross-cell calibration factor g and the per-cell copy offset F (QC modules 4 and 5 of 1.8.0).
 #
-# Model (2026-11 review, 7n): the overlap rate of a well of N cells with k own copies is
+# Model: the overlap rate of a well of N cells with k own copies is
 #   C / E = g (k + N F - 1) / (k + N F),
 # so a cell reads K = 1 / (1 - r/g) = k + F whole-cell overlap copies (r = sum C / sum E).
 #   g : calibration factor of the overlap counts. fit_overlap_g_pairs() measures it from pairs of cells: overlaps
@@ -9,8 +9,6 @@
 #   F : extra copies per cell (foreign or contaminating DNA, residual artefacts). fit_offset_F() estimates it
 #       from flat single cells, (a) with a guarded mixture over the {2, 4, 8} lattice or (b) from pairs of
 #       G1 and G2 cells (F = 2 K_G1 - K_G2).
-# Ported from the 2026-11 prototypes p7_gcal.R (pool_minus, CE, cross_CE, load_frag), p13_lib2.R (build_pool,
-# gx_merges), p13_lib.R (mix_fit, optimise_F) and p13b_lib.R (mix_fit_shared, F_guarded).
 
 # evaluates expr with the RNG seeded, then restores the caller's RNG state
 calib_with_seed <- function(seed, expr){
@@ -69,8 +67,8 @@ calib_bin_key <- function(sbird_sce){
   list(id = paste0('chr', sub('^chr', '', as.character(rd$chr[idx])), '_', bin), bin_size = bin_size, idx = idx)
 }
 
-# The process.batch settings that rebuild the fragment sets: from metadata()$songbird (TODO Q.D3; one element per
-# run after cbind(), restricted to the runs holding cell_ids) where the argument is NULL, else the default.
+# The process.batch settings that rebuild the fragment sets: from metadata()$songbird (one element per run after
+# cbind(), restricted to the runs holding cell_ids) where the argument is NULL, else the default.
 # An argument that differs from the recorded value is used, with a warning; runs that differ need the argument.
 # Returns the values, their source ('metadata', 'argument' or 'default'), the number of runs and the bin sizes.
 calib_run_settings <- function(sbird_sce, cell_ids, given,
@@ -126,7 +124,7 @@ calib_draw_pairs <- function(elig, n_pairs, pairing){
   }
 }
 
-# load_frag (p7_gcal.R): a cell's all-pairs fragment set as process.batch builds it; NULL for empty files.
+# a cell's all-pairs fragment set as process.batch builds it; NULL for empty files.
 # max_length NA uses the cell's 99th percentile rule of estimate.ploidy.
 load_overlap_fragments <- function(file, max_length, tag_overlap, dup_window, nse){
   bed <- suppressWarnings(load.preprocess.bed(file, tag_overlap, dup_window))
@@ -138,7 +136,7 @@ load_overlap_fragments <- function(file, max_length, tag_overlap, dup_window, ns
   overlap_fragments(bed, max_length, nse)
 }
 
-# build_pool (p13_lib2.R): reads each bedpe once, in chunks as process.batch does. The start tiles of the cells
+# reads each bedpe once, in chunks as process.batch does. The start tiles of the cells
 # pool_ids go into a new start pool (in the order of process.batch); the fragment tables of the cells `need`
 # are kept. Returns list(pool, frag (one element per cell, NULL if not kept), n_pooled).
 calib_read_cells <- function(files, max_length, pool_ids, need, tag_overlap, dup_window, nse, n_cpu){
@@ -169,7 +167,7 @@ calib_read_cells <- function(files, max_length, pool_ids, need, tag_overlap, dup
   list(pool = pool, frag = frag_list, n_pooled = n_pooled)
 }
 
-# pool_minus (p7_gcal.R): a copy of the start pool with one fragment set's starts removed
+# a copy of the start pool with one fragment set's starts removed
 pool_minus <- function(pool, frag){
   p2 <- new_start_pool()
   for(ch in ls(pool)) assign(ch, get(ch, envir = pool), envir = p2)
@@ -185,7 +183,7 @@ pool_minus <- function(pool, frag){
   p2
 }
 
-# CE (p7_gcal.R): C and E of one fragment set on the key bins; 0 where the set has no reference fragment,
+# C and E of one fragment set on the key bins; 0 where the set has no reference fragment,
 # NA where the other cells have no starts in the bin
 bin_CE <- function(frag, pool, bin_size, nse, key_id, ecol){
   cc <- count_fragment_pairs(frag, bin_size, nse)
@@ -197,7 +195,7 @@ bin_CE <- function(frag, pool, bin_size, nse, key_id, ecol){
 
 #' cross_cell_CE
 #'
-#' Cross-cell overlap counts of one in-silico merge (port of \code{cross_CE}, p7_gcal.R). The fragments of the
+#' Cross-cell overlap counts of one in-silico merge. The fragments of the
 #' two cells are deduplicated together (\code{filter.bed}), then C and E are computed for the union and for each
 #' cell's surviving fragments: \code{C_x = C(A u B) - C(A) - C(B)} and \code{E_x = E(A u B) - E(A) - E(B)}. E of
 #' the union uses the pool minus the union's starts (as \code{expected_pairs} does), E(A) the pool minus B's
@@ -213,6 +211,7 @@ bin_CE <- function(frag, pool, bin_size, nse, key_id, ecol){
 #' @param ecol 'E_panel' or 'E_mask'
 #'
 #' @return a data.frame per key bin: \code{C_x}, \code{E_x} and \code{ok} (all three expectations finite)
+#' @noRd
 cross_cell_CE <- function(A, B, pool, bin_size, nse, tol, key_id, ecol = 'E_panel'){
   cols <- c('Chr', 'Start', 'Length', 'Strandedness')
   prep <- function(x, lab){
@@ -239,14 +238,19 @@ cross_cell_CE <- function(A, B, pool, bin_size, nse, tol, key_id, ecol = 'E_pane
 
 #' fit_overlap_g_pairs
 #'
-#' Fits the calibration factor g of the overlap counts from in-silico merges of pairs of cells (cross-cell g,
-#' 2026-11 review 7m). For each pair, both cells' bedpe files are re-read and their fragments deduplicated
+#' Fits the calibration factor g of the overlap counts from in-silico merges of pairs of cells (cross-cell g).
+#' This is the first step of the default pipeline: \code{ploidy_correction} (block model, 1.18.0) needs g.
+#' For each pair, both cells' bedpe files are re-read and their fragments deduplicated
 #' together; the overlaps between the two cells are \code{C_x = C(A u B) - C(A) - C(B)}, with expectation
 #' \code{E_x} from the same start density (\code{cross_cell_CE}). Fragments of two cells are always different
 #' molecules, so \code{C_x / E_x} is g itself: no copy number, HMM state or cell-cycle label is involved. This
 #' removes the circularity of \code{fit_overlap_g}, which selects cells and bins by HMM state at the g being
 #' fitted. g = sum C_x / sum E_x over the pairs (ratio of sums), over the HMM bins (\code{hmm_rows}) where all
 #' three expectations are finite.
+#'
+#' Eligible cells are those in \code{cells} with a bedpe file, at least \code{min_fragments} fragments in the
+#' HMM bins, a \code{ploidy_source} other than "above_range" (set only by an earlier overlap HMM run), and a
+#' place in the pool (\code{pool_cells}). At least 2 are needed.
 #'
 #' The start pool is rebuilt from the bedpe files of all cells (or \code{pool_cells}) with the package's pool
 #' functions, as \code{process.batch} builds it, so that E matches the object's \code{overlap_E_*}. For this,
@@ -268,35 +272,46 @@ cross_cell_CE <- function(A, B, pool, bin_size, nse, tol, key_id, ecol = 'E_pane
 #'     the product of its cells' multiplicities).
 #' }
 #' In both, a larger \code{n_pairs} at the same seed keeps the pairs of a smaller one and adds to them.
-#' On chip 139566A 12 disjoint pairs gave half-widths of 0.1-0.2\%; on 139571A, with a larger spread between
-#' merges, a half-width of 0.25\% needs about 25-100 pairs. g differs between cell lines (hTERT 0.965 vs HEK
-#' 0.971), so it is fitted per experiment. Runtime: about 3-5 min per experiment at 4-8 cores (the pool needs
+#' In one test experiment 12 disjoint pairs gave half-widths of 0.1-0.2\%; in another, with a larger spread
+#' between merges, a half-width of 0.25\% needed about 25-100 pairs. g differs between cell lines (hTERT 0.965 vs
+#' HEK 0.971), so it is fitted per experiment. Runtime: about 3-5 min per experiment at 4-8 cores (the pool needs
 #' every cell's bedpe file); memory about 0.5 GB per worker for hg38.
 #'
 #' @param sbird_sce songbird object from \code{process.batch(overlap = TRUE)} with colData \code{bedpe_file}
 #'   (the files must still exist at those paths; update the column if they were moved)
-#' @param n_pairs number of pairs (merges), chosen by the user
+#' @param n_pairs number of pairs (merges), chosen by the user (default 12)
 #' @param cells cells that may be paired (logical, indices or column names); NULL = all
-#' @param min_fragments minimum number of fragments in the HMM bins for a cell to be paired
-#'   (colData \code{overlap_fragments}, else the sum of \code{overlap_N} over the HMM bins)
-#' @param pairing 'disjoint' (each cell in at most one pair) or 'reuse'
-#' @param B number of bootstrap resamples
-#' @param seed random seed for the pairs and the bootstrap (the caller's RNG state is restored)
-#' @param expectation 'panel' or 'mask' expected counts
+#' @param min_fragments minimum number of fragments in the HMM bins for a cell to be paired (default 3e5;
+#'   colData \code{overlap_fragments}, else the sum of \code{overlap_N} over the HMM bins)
+#' @param pairing 'disjoint' (default: each cell in at most one pair) or 'reuse'
+#' @param B number of bootstrap resamples (default 1000)
+#' @param seed random seed for the pairs and the bootstrap (default 7; the caller's RNG state is restored)
+#' @param expectation 'panel' (default) or 'mask' expected counts
 #' @param tag_overlap,dup_window as given to \code{process.batch} (missing or NULL: the recorded value);
 #'   \code{dup_window} is also the tolerance of the joint deduplication of each merge
 #' @param near_start_exclusion as given to \code{process.batch} (missing or NULL: the recorded value)
 #' @param pool_cells cells whose fragment starts make up the pool (logical, indices or column names); NULL = all
 #'   cells with a bedpe file, as in \code{process.batch}. Eligible cells outside the pool are not paired.
-#' @param n_cpu number of cores
+#' @param n_cpu number of cores (default 4)
 #'
 #' @return a list: \code{g}, \code{lo}, \code{hi} (95\% percentile CI), \code{se} (bootstrap SD),
 #'   \code{n_pairs}, \code{n_cells} (distinct cells in the pairs), \code{pairing}, \code{pairs} (data.frame
 #'   with \code{cell_a}, \code{cell_b}, \code{C_x}, \code{E_x}, \code{g_pair}, \code{frags_a}, \code{frags_b},
 #'   \code{bins}), \code{boot} (bootstrap values) and \code{params} (the arguments and settings used, with
 #'   \code{settings_source} saying where each setting came from, the bin size, the numbers of eligible and
-#'   pooled cells and of \code{process.batch} runs, and the number of HMM bins). Pass \code{g} (or the whole
-#'   list) to \code{ploidy_correction(g = )}, \code{cell_overlap_summary(g = )} and \code{fit_offset_F(g = )}.
+#'   pooled cells and of \code{process.batch} runs, and the number of HMM bins). Pass \code{g} to
+#'   \code{ploidy_correction(g = )}, \code{cell_overlap_summary(g = )} and the other functions that take g. The
+#'   whole list is also accepted by \code{ploidy_correction} with the default method "block",
+#'   \code{cell_block_model}, \code{fit_offset_F}, \code{cell_offset_F}, \code{ploidy_call} and
+#'   \code{ploidy_reachability}; the other functions need the number \code{$g}.
+#' @examples
+#' \dontrun{
+#' bedpes <- list.files('individualBams', pattern = 'bedpe', full.names = TRUE)
+#' sbird_sce <- process.batch(bedpes = bedpes, genome = 'hg38')
+#' gfit <- fit_overlap_g_pairs(sbird_sce, n_pairs = 40, n_cpu = 8)
+#' c(g = gfit$g, lo = gfit$lo, hi = gfit$hi)
+#' sbird_sce <- ploidy_correction(sbird_sce, g = gfit$g)
+#' }
 #' @export
 fit_overlap_g_pairs <- function(sbird_sce, n_pairs = 12L, cells = NULL, min_fragments = 3e5,
                                 pairing = c('disjoint', 'reuse'), B = 1000L, seed = 7L, expectation = 'panel',
@@ -412,7 +427,7 @@ fit_overlap_g_pairs <- function(sbird_sce, n_pairs = 12L, cells = NULL, min_frag
                      n_bins = length(bk$id)))
 }
 
-# ---- offset F, 5a: the label-free mixture (p13_lib.R mix_fit, p13b_lib.R mix_fit_shared / F_guarded) ----
+# ---- offset F, 5a: the label-free mixture ----
 
 # EM fit of log r_i ~ sum_s pi_s N(log g + log((s + F_s - 1)/(s + F_s)), sig_s^2 + 1/C_i) at a fixed F.
 # model 'add': F_s = F; 'scale': F_s = F s / 2 (contamination-type). shared = TRUE: one sigma for all states.
@@ -445,7 +460,7 @@ offset_mix_fit <- function(r, Cn, g, F, model = 'add', states = c(2, 4, 8), iter
       sig_new <- sig
       sig_new[upd] <- pmax(sd_floor, s_new[upd])
     }
-    # converged: further iterations would change nothing at double precision (the prototype runs all 60)
+    # converged: further iterations would change nothing at double precision
     done <- max(abs(pi_new - pi)) < 1e-12 && max(abs(sig_new - sig)) < 1e-12
     pi <- pi_new; sig <- sig_new
     if(done) break
@@ -469,7 +484,7 @@ calib_profile_ci <- function(x, ll, drop = 1.92){
        ci_edge = any(inn %in% c(1, length(x))))
 }
 
-# the guards of F_guarded (p13b_lib.R) with the review fixes: the per-state and shared-sigma fits must agree both
+# the guards of the mixture fit of F: the per-state and shared-sigma fits must agree both
 # ways (each argmax inside the other's interval), an argmax at the F grid edge is not unimodal, and a joint-g
 # interval touching the g grid edge fails the g guard
 offset_guards <- function(n_max, F_edge, n4, min_g2, g, g_lo, g_hi, g_edge, F_hat, F_lo, F_hi, F_shared,
@@ -486,7 +501,7 @@ offset_guards <- function(n_max, F_edge, n4, min_g2, g, g_lo, g_hi, g_edge, F_ha
 OFFSET_REASONS <- c(g2_cells = 'insufficient_G2', unimodal = 'multimodal', g_in_ci = 'g_mismatch',
                     shared_agree = 'disagree', sig_g1 = 'sigma_G1', g1_at_2 = 'G1_not_2')
 
-# F_guarded (p13b_lib.R) with the review fixes (offset_guards); add-vs-scale dAIC reported
+# the guarded mixture fit of F (guards in offset_guards); add-vs-scale dAIC reported
 offset_F_guarded <- function(r, Cn, g, grid, states, g_range, g_step, min_g2, ids){
   i2 <- match(2, states); i4 <- match(4, states)
   ll <- offset_profile(r, Cn, g, grid, states)
@@ -623,14 +638,14 @@ calib_check_expectation <- function(sbird_sce, g, g_exp){
 #' fit_offset_F
 #'
 #' Estimates one offset F for a group of cells (a group-level diagnostic since 1.9.0) of the overlap model
-#' \code{C/E = g (k + N F - 1)/(k + N F)} (2026-11
-#' review, 7n): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with
+#' \code{C/E = g (k + N F - 1)/(k + N F)}, used by the older overlap HMM estimate (not by the default block
+#' model): a single cell with k own copies reads K = 1/(1 - r/g) = k + F whole-cell overlap copies, with
 #' r = sum C / sum E (\code{cell_overlap_summary}). F is fitted on eligible cells: selected by \code{cells},
 #' single-cell wells (\code{cells_per_well} = 1), at least \code{min_fragments} fragments, flat
 #' (\code{flat_share} >= \code{flat_min}), not S phase (\code{s_phase_col} TRUE; NA or a missing column
 #' excludes nobody), not excluded (\code{exclude_col} TRUE), and with 0 < r/g < 1.
 #' \describe{
-#'   \item{\code{method = "mixture"} (5a)}{A mixture over the copy states \code{states} on log r: state s has
+#'   \item{\code{method = "mixture"}}{A mixture over the copy states \code{states} on log r: state s has
 #'     mean log g + log((s + F - 1)/(s + F)) and variance sigma_s^2 + 1/C (EM, 60 iterations). F is the argmax
 #'     of the profile likelihood over \code{F_grid}, with the 95\% interval ll >= max - 1.92. F is
 #'     \code{identified} only if all guards hold: one peak of the profile, not at the grid edge
@@ -641,9 +656,9 @@ calib_check_expectation <- function(sbird_sce, g, g_exp){
 #'     (\code{"G1_not_2"}). \code{reason} is the first failed guard in this order. Under the additive model the
 #'     joint-g check is the same condition as a G1/G2 spacing of 2. An F interval reaching the end of
 #'     \code{F_grid} is reported (\code{F_ci_edge}) but is not a guard.}
-#'   \item{\code{method = "pairs"} (5b)}{G1 and G2 cells are labelled by the adjacency DNA-content label
+#'   \item{\code{method = "pairs"}}{G1 and G2 cells are labelled by the adjacency DNA-content label
 #'     \code{km_label} (\code{labels = "adjacency"}, independent of K) or by the mixture's state posteriors
-#'     > 0.5 for states 2 and 4 (\code{"mixture"}; then this repeats 5a and is a consistency check, not an
+#'     > 0.5 for states 2 and 4 (\code{"mixture"}; then this repeats the mixture and is a consistency check, not an
 #'     independent estimate). For each pair of one G1 cell i and one G2 cell j, F_ij = 2 K_i - K_j and
 #'     spacing_ij = K_j - K_i; F and the spacing are the medians over all G1 x G2 pairs (or \code{n_pairs}
 #'     random pairs), with a cell-cluster bootstrap CI (G1 and G2 cells resampled). This holds whatever the
@@ -694,9 +709,10 @@ calib_check_expectation <- function(sbird_sce, g, g_exp){
 #'   minus that of the additive one; > 0 favours additive), \code{guards} (named logical), \code{failed},
 #'   \code{posterior} (state posterior per eligible cell) and \code{profile}. For 'pairs': \code{spacing},
 #'   \code{spacing_lo}, \code{spacing_hi}, \code{F_G1} (median K of G1 cells - 2), \code{F_G2} (median K of G2
-#'   cells - 4), \code{n_pairs}, \code{g_spacing2} (the g at which the median spacing would be 2) and
-#'   \code{pairs}. Both also hold \code{g} (the value used), \code{g_ci} (when \code{g} came from
-#'   \code{fit_overlap_g_pairs}), \code{expectation} (of g, NA when unknown) and \code{cells} (eligible cell IDs).
+#'   cells - 4), \code{n_pairs}, \code{g_spacing2} (the g at which the median spacing would be 2),
+#'   \code{pairs} and \code{labels} (the labelling used). Both also hold \code{g} (the value used), \code{g_ci}
+#'   (when \code{g} came from \code{fit_overlap_g_pairs}), \code{expectation} (of g, NA when unknown) and
+#'   \code{cells} (eligible cell IDs).
 #' @export
 fit_offset_F <- function(sbird_sce, g, method = c('mixture', 'pairs'), cells = NULL, cells_per_well = 1,
                          min_fragments = 3e5, flat_min = 0.9, s_phase_col = 's_phase', exclude_col = NULL,

@@ -1,24 +1,43 @@
 
-#' Data Heatmap Plotter
+#' plot_heatmap
 #'
-#' Plots one assay as a cells x bins heatmap. NA values are drawn as 0. In an assay whose name contains "copy",
-#' a cell whose values are all NA (a cell without a call; in the default pipeline of 1.15.0 a cell without an
-#' estimate) is drawn as a white row, not as 0 copies. Such cells are clustered as before.
+#' Plots one assay as a cells x bins heatmap (ComplexHeatmap), with the bins in genome order and split by
+#' chromosome. The chromosome of each bin is rowData \code{chr}, named without "chr" ("1" to "22", "X", "Y").
+#' Rows (cells) are always clustered. NA values are drawn as 0.
+#'
+#' An assay whose name contains "copy" (\code{copy}, \code{copy_A}, ...) is drawn with fixed copy-number colours
+#' for 0 to 11 copies (values above 11 take the colour of 11). A cell whose values in such an assay are all NA (a
+#' cell without a call) is clustered as zeros but drawn as a white row, not as 0 copies. Any other assay is drawn
+#' on a continuous scale (scico "batlow") between its 1st and 99th percentiles.
 #'
 #' @param sce songbird object
 #' @param assay_name the name of the assay to plot
-#' @param cell_attribs column name of the metadata you want plotted next to the cells
-#' @param row_split vector of identities to group the cells - typically subclonal id
-#' @param rowClust boolean indicating whether to cluster the rows of the heatmap
-#' @param use_raster boolean indicating whether to use raster graphics for the heatmap
-#' @param bin_attribs column name of the column attributes to plot above the heatmap
-#' @param return boolean indicating whether to return the heatmap object or just plot it out
-#' @param row_title title for the row labels of the heatmap
-#' @param plot_title title for the heatmap
-#' @param legend_title title for the heatmap legend
-#' @param show_cellNames boolean indicating whether to show the cell names on the heatmap
+#' @param cell_attribs colData column names drawn as annotations to the left of the cells; a vector whose names,
+#'   if given, become the annotation labels. Numeric columns are drawn as bars (limited to their 1st to 99th
+#'   percentiles), others as colours
+#' @param row_split vector with one value per cell that splits the rows into groups, typically the clone
+#'   (\code{sce$subclone})
+#' @param rowClust not used: the rows are always clustered
+#' @param use_raster use raster graphics for the heatmap body
+#' @param bin_attribs rowData column names drawn as annotations above the bins (NA drawn as 0), named as
+#'   \code{cell_attribs}
+#' @param return TRUE returns the Heatmap object; FALSE draws it
+#' @param row_title title for the rows of the heatmap
+#' @param plot_title title of the heatmap
+#' @param legend_title title of the heatmap legend
+#' @param show_cellNames show the cell names
 #'
-#' @return a heatmap object if return = TRUE, otherwise plots the heatmap
+#' @return a ComplexHeatmap Heatmap object if \code{return = TRUE}; otherwise the heatmap is drawn on the current
+#'   device
+#'
+#' @examples
+#' \dontrun{
+#' sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+#' sbird_sce <- leiden_clones(sbird_sce)
+#' clustered <- sbird_sce[, !is.na(sbird_sce$subclone)]   # cells without a clone have no split value
+#' plot_heatmap(clustered, "copy", cell_attribs = c(ploidy = "corr.ploidy"),
+#'              row_split = clustered$subclone)
+#' }
 #' @export
 plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
                          rowClust = T, use_raster = TRUE, bin_attribs = NULL, return = FALSE,
@@ -144,6 +163,7 @@ plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
 #' @param ylim a numeric vector of length 2 indicating the limits of the y-axis for the barplot. If NULL, the limits will be set to the 1st and 99th percentiles of the values.
 #'
 #' @return a ComplexHeatmap annotation object
+#' @noRd
 gen_annobar <- function(values, orientation, ylim = NULL){
   if(!is.numeric(values)){
     return(ComplexHeatmap::anno_simple(values, which = orientation))
@@ -162,7 +182,8 @@ gen_annobar <- function(values, orientation, ylim = NULL){
 #'
 #' @param sce songbird object
 #'
-#' @return column metadata for the songbird object
+#' @return the bin (row) metadata of the songbird object as a data.frame
+#' @noRd
 get_binMetadata <- function(sce){
   return(as.data.frame(sce@rowRanges@elementMetadata))
 }
@@ -172,19 +193,25 @@ get_binMetadata <- function(sce){
 #' Plots one cell along the genome: the values of \code{assay} over the corrected reads per bin (assay
 #' \code{reads}), which are scaled to the mean of \code{assay}. An assay whose name contains "copy" (\code{copy},
 #' \code{copy_A}, ...) is drawn with the copy-number colours of \code{plot_heatmap}; any other assay is drawn in
-#' black over grey reads. A cell without values in \code{assay} (in the default pipeline of 1.15.0: a cell
-#' without a call, whose \code{copy} column is NA) gives a message and a plot of its reads alone, in grey, on
-#' their own scale.
+#' black over grey reads. A cell without values in \code{assay} (a cell without a call, whose \code{copy}
+#' column is NA) gives a message and a plot of its reads alone, in grey, on their own scale.
 #'
 #' @param sbird_sce songbird object
 #' @param cell cell name to plot
 #' @param assay assay to plot. Will be overlaid over reads
 #' @param chr chromosome(s) to plot, for example \code{"3"} or \code{c("3", "X")} (with or without "chr"); if
-#'   NULL all chromosomes will be plotted. Only the bins of these chromosomes are drawn (before 1.15.0 the
-#'   argument had no effect). The reads keep the scale of the whole cell. An unknown chromosome is an error.
+#'   NULL all chromosomes will be plotted. Only the bins of these chromosomes are drawn (from 1.15.0). The reads
+#'   keep the scale of the whole cell. An unknown chromosome is an error.
 #' @param return_plot if TRUE, returns the plot object instead of plotting it
 #'
-#' @return a ggplot object or plots the data
+#' @return a ggplot object if \code{return_plot = TRUE}; otherwise the plot is drawn
+#'
+#' @examples
+#' \dontrun{
+#' sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+#' plot_cell(sbird_sce, colnames(sbird_sce)[1])
+#' plot_cell(sbird_sce, colnames(sbird_sce)[1], chr = c("7", "8"))
+#' }
 #' @export
 plot_cell <- function(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot = FALSE){
   copy_mtx <- SummarizedExperiment::assay(sbird_sce, assay)

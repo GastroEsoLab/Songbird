@@ -23,3 +23,9 @@ a data.frame with \code{experiment}, \code{cell_id} (column names), \code{chip_r
 One row per cell of one songbird object or a list of them (e.g. all experiments of a chip), with the cell's
 chip position and its colData, for \code{plot_chip_qc} or other chip-level summaries.
 }
+\examples{
+sce <- SingleCellExperiment::SingleCellExperiment(
+  colData = S4Vectors::DataFrame(s_phase = c(FALSE, TRUE),
+                                 row.names = c("cellA-R03-C05", "cellB-R03-C06")))
+chip_table(list(sample1 = sce))
+}

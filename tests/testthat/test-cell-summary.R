@@ -36,7 +36,7 @@ test_that("the pooled ratio leaves out near-empty bins, as the HMM does", {
 })
 
 test_that("well_position reads row and column from DLP cell IDs", {
-  wp <- well_position(c("SAMPLE-A139566A-R03-C07", "x-R12-C46", "no_position"))
+  wp <- well_position(c("SAMPLE-A123456A-R03-C07", "x-R12-C46", "no_position"))
   expect_equal(wp$row, c(3L, 12L, NA))
   expect_equal(wp$column, c(7L, 46L, NA))
 })

@@ -1,4 +1,4 @@
-# Per-cell well offset F from the HMM's modal state (1.9.0, design R2: reviews/v190_design.md).
+# Per-cell well offset F from the HMM's modal state (1.9.0).
 #
 # In the overlap model, a bin with k own copies in a well of N cells that carries F foreign copies per cell
 # (contamination, index hopping) reads C/E = g (k + N F - 1)/(k + N F). Pooled over the bins of the cell's modal
@@ -69,13 +69,13 @@ offset_F_core <- function(C, E, H, keep, g, Nw, max_id, F_window, F_max, min_mod
   tab$F_modal_share <- get('F_modal_share', numeric(1))
   tab$F_modal_K <- get('F_modal_K', numeric(1))
   tab$F_modal_C <- get('F_modal_C', numeric(1))
-  # the N of F_cell = o / N, stored per cell so that later steps use the same units (1.9.0 review S2)
+  # the N of F_cell = o / N, stored per cell so that later steps use the same units (1.9.0)
   tab$F_cells_per_well <- Nw
   list(tab = tab, modal = lapply(res, function(x) x$modal))
 }
 
 # the per-cell F columns written by cell_offset_F and overlap_hmm(F = "cell"); overlap_hmm removes them when it
-# writes a new hmm_cn without F = "cell" (1.9.0 review E3)
+# writes a new hmm_cn without F = "cell" (1.9.0)
 OFFSET_F_COLUMNS <- c('F_cell', 'F_cell_se', 'F_status', 'F_reliable', 'F_modal_state', 'F_modal_hmm_state',
                       'F_modal_bins', 'F_modal_share', 'F_modal_K', 'F_modal_C', 'F_cells_per_well',
                       'F_passes_used', 'F_converged')
@@ -115,7 +115,8 @@ warn_uncalibrated_F <- function(caller){
 #'
 #' Estimates each cell's offset F (foreign copies per cell: contamination, index hopping) from the overlap counts
 #' of the bins in its modal HMM state (1.9.0). It works the same way in aneuploid cells: only the bins of the
-#' modal state are used.
+#' modal state are used. It belongs to the older overlap HMM estimate (\code{overlap_hmm},
+#' \code{ploidy_correction(method = "overlap")}); the default block model does not use F.
 #'
 #' In the overlap model a bin with k own copies in a well of N cells reads C/E = g (k + N F - 1)/(k + N F). Per
 #' cell:
@@ -133,7 +134,9 @@ warn_uncalibrated_F <- function(caller){
 #'     \code{"no_estimate"}. The per-cell offset is \code{F_cell} = o / N. The window applies to the well offset
 #'     N F (the first solution from the bottom), so N F is identified only when it is below F_window[2].
 #'   \item \strong{Reliability}: \code{F_reliable} = finite \code{F_cell} <= \code{F_max};
-#'     \code{F_status} is "ok", "unreliable" (\code{F_cell > F_max}; such a cell is not used) or "no_estimate".
+#'     \code{F_status} is "ok", "unreliable" (\code{F_cell > F_max}; \code{ploidy_call(F = "cell")} gates such
+#'     a cell and \code{qc_overall} fails it when the overlap HMM makes the calls; its estimate is kept) or
+#'     "no_estimate".
 #'   \item \strong{Standard error} (Poisson only; a lower bound, see Limits):
 #'     \code{F_cell_se} = K_m (K_m - 1) / sqrt(C_m) / N.
 #' }

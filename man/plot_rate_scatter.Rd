@@ -16,7 +16,8 @@ plot_rate_scatter(
 )
 }
 \arguments{
-\item{sbird_sce}{songbird object after \code{ploidy_correction} and \code{adjacency_qc} (or \code{overlap_qc})}
+\item{sbird_sce}{songbird object after \code{ploidy_correction}, \code{copyCall} and
+\code{overlap_adjacency_qc} (block model) or \code{adjacency_qc} (or \code{overlap_qc})}
 
 \item{file}{path of the PDF to write}
 
@@ -26,7 +27,8 @@ plot_rate_scatter(
 
 \item{order}{TRUE orders cells by cycle label and by the ploidy that made the calls}
 
-\item{expectation}{'panel' (default) or 'mask' expected counts}
+\item{expectation}{'panel' (default) or 'mask' expected counts (assay \code{overlap_E_panel} or
+\code{overlap_E_mask})}
 
 \item{width, height}{page size in inches}
 }
@@ -52,11 +54,19 @@ one point of the line). Pooled points are free of most of the per-bin noise that
 
 Four fits are drawn: least squares on the rates (black) and Poisson on the counts, C ~ Pois(E (a + b x)) (green),
 each with the intercept held at g (solid) and free (dot-dash). x is noisy per bin (few neighbours per bin), so
-every fitted slope is flattened towards 0 (regression dilution). g is the cell's \code{overlap_g} and mu' the run's
-\code{adj_mu} from \code{adjacency_qc}.
+every fitted slope is flattened towards 0 (regression dilution). g is the cell's \code{overlap_g} (1 where it is
+missing). mu' is colData \code{adjacency_scale} of \code{overlap_adjacency_qc} with the block model, else
+\code{adj_mu} of \code{adjacency_qc}; a cell without it gets a blank page that says so.
 
-On the default object of 1.15.0 there is no HMM state (no assay \code{hmm_cn}). "HMM state" then means the
-delivered copy number (assay \code{copy}), as in \code{plot_count_scatter}, and the subtitle gives the ploidy
-that made the calls with its source (and what \code{copyCall} used, when that differs). When the overlap HMM
-makes the calls (\code{ploidy_correction(method = "overlap")}) the figure is as in 1.14.0.
+The default object (block model, no overlap HMM) has no HMM state (no assay \code{hmm_cn}). "HMM state" then
+means the delivered copy number (assay \code{copy}), as in \code{plot_count_scatter}, and the subtitle gives
+the ploidy that made the calls with its source (and what \code{copyCall} used, when that differs). The theory
+line has no excess term A and no foreign DNA f. When the overlap HMM makes the calls
+(\code{ploidy_correction(method = "overlap")}) the dots are coloured by its states.
+}
+\examples{
+\dontrun{
+sbird_sce <- overlap_adjacency_qc(copyCall(ploidy_correction(sbird_sce, g = g)))
+plot_rate_scatter(sbird_sce, "rate_scatter.pdf", cells = 1:10)
+}
 }

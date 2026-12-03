@@ -11,7 +11,7 @@ mask_overlap_hotspots(sbird_sce, hotspots = overlap_hotspots(), mask = TRUE)
 
 \item{hotspots}{data.frame with \code{chr} and \code{start} (and \code{end}); default \code{overlap_hotspots()}}
 
-\item{mask}{TRUE to leave the bins out; FALSE to put back the bin set as it was before masking}
+\item{mask}{TRUE (default) to leave the bins out; FALSE to put back the bin set as it was before masking}
 }
 \value{
 the object with rowData \code{overlap_hotspot} (logical), \code{overlap_bin_set_base} (the set before
@@ -21,7 +21,8 @@ the object with rowData \code{overlap_hotspot} (logical), \code{overlap_bin_set_
 }
 \description{
 Marks the bins of a hotspot list in rowData \code{overlap_hotspot} and removes them from \code{overlap_bin_set}, the
-bins that every overlap step uses (calibration g, the scale and A of \code{cell_excess_A}, the overlap HMM, QC). The
+bins that every overlap step uses (calibration g, the crossings, the block model \code{cell_block_model},
+\code{cell_excess_A}, the overlap HMM, QC). The
 read depth of a removed bin is kept: inside a segment it takes the segment's call, and with a depth level of its own
 it is called from its depth and the cell's scale. \code{process.batch} applies the default list itself; use this
 function for objects made by an earlier version, then fit g again (\code{fit_overlap_g_pairs}) and run
@@ -37,6 +38,15 @@ object whose recorded genome (\code{metadata(sbird_sce)$songbird$genome}) is ano
 \code{cbind()} of objects with different bin sets stops (rowData \code{overlap_bin_set} differs). Mask both, or
 unmask both, before combining an object of 1.16.0 with one of an earlier version or made with
 \code{process.batch(mask_hotspots = FALSE)}.
+}
+\examples{
+\dontrun{
+# an object made with process.batch(mask_hotspots = FALSE) or by a version before 1.16.0
+sbird_sce <- mask_overlap_hotspots(sbird_sce)
+S4Vectors::metadata(sbird_sce)$overlap_hotspots
+g <- fit_overlap_g_pairs(sbird_sce)$g
+sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+}
 }
 \seealso{
 \code{\link{overlap_hotspots}}

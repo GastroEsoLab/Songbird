@@ -18,34 +18,34 @@ cell_qc_score(
 \arguments{
 \item{sbird_sce}{songbird object. Uses colData \code{contam_line}, \code{contam_local},
 \code{contam_z_local}, \code{contam_noindex}, \code{contam_z_noindex}, \code{contam_total} and
-\code{contam_n} (chip contamination fit), \code{s_phase} (S-phase scorer), \code{overlap_fragments}
-(\code{ploidy_correction}), and for k \code{wc_K} (\code{cell_overlap_summary}) or the ploidy of the cell
-(\code{corr.ploidy} with \code{ploidy_source}, or \code{hmm_ploidy}; see \code{k}). Missing columns mean
-"not assessed".}
+\code{contam_n} (\code{add_contamination}, from \code{fit_chip_contamination}), \code{s_phase}
+(\code{sphase_score}), \code{overlap_fragments} (\code{ploidy_correction}), and for k \code{wc_K}
+(\code{cell_overlap_summary}) or the ploidy of the cell (\code{corr.ploidy} with \code{ploidy_source}, or
+\code{hmm_ploidy}; see \code{k}). Missing columns mean "not assessed".}
 
-\item{line_max}{maximum line exchange share (hopping floor + local exchange) of the well's fragments}
+\item{line_max}{maximum line exchange share (hopping floor + local exchange) of the well's fragments
+(default 0.03)}
 
-\item{local_max}{maximum local-exchange share}
+\item{local_max}{maximum local-exchange share (default 0.02)}
 
-\item{noindex_max}{maximum no-index (diagonal) exchange share}
+\item{noindex_max}{maximum no-index (diagonal) exchange share (default 0.005)}
 
-\item{z_min}{minimum z-score for the local and no-index checks}
+\item{z_min}{minimum z-score for the local and no-index checks (default 3)}
 
-\item{min_fragments}{minimum number of fragments}
+\item{min_fragments}{minimum number of fragments (default 3e5)}
 
-\item{use_s_phase}{include the S-phase check}
+\item{use_s_phase}{include the S-phase check (default TRUE)}
 
-\item{k}{own copy number of each cell for \code{qc_contam_copies}: NULL uses round(\code{wc_K}) where
-\code{wc_K} is finite, NA where it is Inf (above range), and the rounded ploidy of the cell where
+\item{k}{own copy number of each cell for \code{qc_contam_copies}: NULL (default) uses round(\code{wc_K})
+where \code{wc_K} is finite, NA where it is Inf (above range), and the rounded ploidy of the cell where
 \code{wc_K} is NA or missing. That ploidy is, from 1.15.0, the one that made the copy calls:
-\code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess", "hmm" or "window" (the last is
-written by \code{ploidy_correction(method = "window")} from 1.15.0). An object with colData
+\code{corr.ploidy} of the cells whose \code{ploidy_source} is "excess" (the default block model, or
+\code{ploidy_correction(method = "excess")}), "hmm" or "window". An object with colData
 \code{hmm_ploidy} on which the overlap HMM makes the calls, or on which no calling estimate is recorded,
-keeps round(\code{hmm_ploidy}) of every cell, as before; an \code{hmm_ploidy} of a second-opinion run
-(the calls come from "excess" or "window") is not used. An object with \code{corr.ploidy} and neither
-\code{ploidy_source} nor \code{hmm_ploidy} (method "window" before 1.15.0) uses every finite
-\code{corr.ploidy}; 1.14.0 gave NA there. Or a number, one value per cell, or the name of a colData column
-(used as given). A name that is not a colData column is an error.}
+keeps round(\code{hmm_ploidy}) of every cell; an \code{hmm_ploidy} of a second-opinion run (the calls come
+from "excess" or "window") is not used. An object with \code{corr.ploidy} and neither
+\code{ploidy_source} nor \code{hmm_ploidy} uses every finite \code{corr.ploidy}. Or a number, one value per
+cell, or the name of a colData column (used as given). A name that is not a colData column is an error.}
 }
 \value{
 the songbird object with colData \code{qc_contam_copies}, \code{qc_flags} (the triggered checks,
@@ -56,8 +56,10 @@ the songbird object with colData \code{qc_contam_copies}, \code{qc_flags} (the t
 }
 \description{
 Combines the per-well contamination shares, the S-phase call and the library size into one QC class per
-cell. Five checks, with the preset thresholds of the 2026-11 plate QC (chip 139571A, where they caught 435 of
-500 wells of a flooded positive control; untested on chips with free Tn5 only):
+cell. \code{qc_overall} reads its \code{qc_flags}: \code{contam_local} and \code{contam_noindex} are in the
+default fail set of \code{qc_overall}; \code{hopping_high}, \code{low_library} and \code{S_phase} warn there.
+Five checks, with preset thresholds (on a test chip they caught 435 of 500 wells of a flooded positive
+control; they are untested on chips with free Tn5 only):
 \tabular{lll}{
   check \tab rule \tab class \cr
   \code{contam_local} \tab \code{contam_local > local_max} and \code{contam_z_local > z_min}: exchange with
@@ -83,8 +85,23 @@ three contamination checks could be made), or else \code{contam_local_not_assess
 \code{qc_contam_copies} is the contamination in copies, k / (1 - f)^2 - k (about 2 f k): the rise in the
 cell's overlap copies K caused by a share f of foreign molecules, on the same scale as K and the offset F.
 f = \code{contam_total}, or \code{contam_line + contam_noindex} where \code{contam_total} is NA, each part
-clipped at 0 (as in the prototype); a negative f counts as 0. Twin shares see only exchange after
+clipped at 0; a negative f counts as 0, and f >= 1 gives NA. Twin shares see only exchange after
 amplification, so f and these copies are lower bounds.
 
 \code{qc_pass} (\code{overlap_qc}) and all other existing columns are left unchanged.
+}
+\examples{
+\dontrun{
+# sbird_sce from process.batch(bedpes = bedpes, genome = 'hg38'); chip_bedpes and chip_samples
+# cover every well of the chip
+wells <- chip_wells(chip_bedpes, experiment = chip_samples)
+fit <- fit_chip_contamination(count_twins(wells, n_cpu = 16))
+sbird_sce <- add_contamination(sbird_sce, fit)
+sbird_sce <- sphase_score(sbird_sce, rt)       # rt from bin_rt_track()
+g <- fit_overlap_g_pairs(sbird_sce, n_pairs = 40, n_cpu = 8)$g
+sbird_sce <- ploidy_correction(sbird_sce, g = g)
+sbird_sce <- cell_qc_score(sbird_sce)
+table(sbird_sce$qc_class, useNA = 'ifany')
+sbird_sce <- qc_overall(sbird_sce)
+}
 }

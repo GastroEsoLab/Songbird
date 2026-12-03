@@ -1,4 +1,4 @@
-# Per-cell fragment files straight from a merged DLP+ BAM (TODO T.1, 2026-11-12; revised after the adversarial review).
+# Per-cell fragment files straight from a merged DLP+ BAM.
 #
 # Reproduces bam_preprocessing/preprocess_mergedBam.sh without per-cell BAM files:
 #   samtools view -q 30 -f 3 -F 3072 | sinto filterbarcodes (cells from the @CO CB: header lines)
@@ -29,11 +29,11 @@
 #' Rows are in the contig order of the BAM header(s), sorted by start within a contig, with pairs whose mates lie on
 #' different contigs last; the shell pipeline orders them by read name. Apart from row order the lines are the same,
 #' with these deliberate exceptions, all on input that does not occur in DLP+ BWA output or that
-#' \code{\link{load.preprocess.bed}} drops anyway:
+#' \code{process.batch} (\code{load.preprocess.bed}) drops anyway:
 #' \itemize{
 #'   \item an end-of-file artefact of \code{bedtools bamtobed -bedpe}: when a cell's name-sorted file ends with an
 #'     unpaired read, bedtools writes the read before it once more, paired with itself (at most one line per cell,
-#'     sometimes in place of its proper pair). Six hTERT-1 cells rebuilt from their merged BAM (5.5 million fragments)
+#'     sometimes in place of its proper pair). Six test cells rebuilt from their merged BAM (5.5 million fragments)
 #'     matched the shell pipeline's files apart from one such line;
 #'   \item same-strand (FF/RR) pairs are deduplicated by the same unordered rule as other pairs; \code{markdup} keys
 #'     them on which mate is read 1 and on the right mate's unclipped end. \code{load.preprocess.bed} drops FF/RR pairs;
@@ -106,18 +106,21 @@
 #'
 #' @examples
 #' \dontrun{
-#' split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8)
+#' split_merged_bam("sample_1/alignment/all_cells_bulk.bam", "sample_1_fragments", cores = 8)
 #' # with the DLP+ metrics kept next to the fragments, and the temporary text on another disk
-#' split_merged_bam("hTert-1-BLT-1X_139571A/alignment/all_cells_bulk.bam", "hTert-1-BLT-1X", cores = 8,
-#'                  metadata_files = c("hTert-1-BLT-1X_139571A/alignment/alignment_metrics.csv.gz",
-#'                                     "hTert-1-BLT-1X_139571A/hmmcopy/hmmcopy_metrics.csv.gz"),
+#' split_merged_bam("sample_1/alignment/all_cells_bulk.bam", "sample_1_fragments", cores = 8,
+#'                  metadata_files = c("sample_1/alignment/alignment_metrics.csv.gz",
+#'                                     "sample_1/hmmcopy/hmmcopy_metrics.csv.gz"),
 #'                  tmpdir = "/scratch")
+#' # then the default pipeline starts from the fragment files
+#' bedpes <- list.files("sample_1_fragments/individualBams", pattern = "bedpe", full.names = TRUE)
+#' sbird_sce <- process.batch(bedpes = bedpes, genome = "hg38")
 #' }
 #' @export
 split_merged_bam <- function(bam, outdir, cells = NULL, cell_tag = 'CB', min_mapq = 30L, cores = 4L,
                              subdir = 'individualBams', overwrite = FALSE, verbose = TRUE,
                              metadata_files = NULL, tmpdir = outdir){
-  for(p in c('Rsamtools', 'GenomicAlignments', 'Biostrings', 'IRanges', 'GenomicRanges')){
+  for(p in c('Rsamtools', 'GenomicAlignments', 'IRanges', 'GenomicRanges')){
     if(!requireNamespace(p, quietly = TRUE)) stop('split_merged_bam needs the Bioconductor package ', p)
   }
   # arguments
@@ -323,7 +326,7 @@ canonical_path <- function(p){
   if(length(rest)) paste(c(sub('[/\\\\]+$', '', base), rest), collapse = '/') else base
 }
 
-# one row of split_manifest.tsv (TODO Q.D1); several BAMs are joined with ';'. A 'stopped' call has no written-cell
+# one row of split_manifest.tsv; several BAMs are joined with ';'. A 'stopped' call has no written-cell
 # or fragment counts (NA), and cells_to_write is NA if it stopped before they were known.
 split_manifest_row <- function(bam, cells, todo, sm, cell_tag, min_mapq, subdir, overwrite, tmpdir, status = 'completed'){
   j <- function(x) paste(x, collapse = ';')
@@ -357,7 +360,7 @@ check_metadata_files <- function(files){
   files
 }
 
-# copy metadata files into <outdir>/metadata and record them in metadata_manifest.tsv (TODO Q.D1). Every target is
+# copy metadata files into <outdir>/metadata and record them in metadata_manifest.tsv. Every target is
 # checked before anything is copied: an identical file (same md5) is skipped, a different one stops the call.
 # Returns the number of files copied.
 copy_metadata_files <- function(files, outdir){

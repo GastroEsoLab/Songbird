@@ -34,52 +34,55 @@ ploidy_correction(
 \arguments{
 \item{sbird_sce}{the songbird object from \code{process.batch}}
 
-\item{min_reads}{("window") minimum number of reads for a cell's estimate to be used}
+\item{min_reads}{("window") minimum number of reads (colData \code{total_reads}) for a cell's estimate to be
+used (default 100000)}
 
-\item{k}{("window") number of nearest neighbours for the clustering}
+\item{k}{("window") number of nearest neighbours for the clustering (default 45)}
 
 \item{callWGD}{("window") if FALSE, \code{wgd} is reported as FALSE for every cell (the group means are still
-used)}
+used; default TRUE)}
 
 \item{method}{"block", "excess", "overlap" or "window"; NULL is "block", and an error when the object has no
 overlap counts}
 
-\item{expectation}{("block", "excess", "overlap") 'panel' or 'mask' expected counts}
+\item{expectation}{("block", "excess", "overlap") 'panel' (default) or 'mask' expected counts}
 
 \item{g}{("block", "excess", "overlap") calibration factor: one finite number > 0, or one value per cell;
 "block" also takes the list of \code{fit_overlap_g_pairs}. The default 1 (uncalibrated) is used by "excess"
 and "overlap" only: "block" needs a g, given here or in colData \code{overlap_g}}
 
-\item{states}{("overlap") copy-number states of the HMM}
+\item{states}{("overlap") copy-number states of the HMM (default 1:12)}
 
 \item{min_fragments}{("block", "excess") cells with fewer fragments in the bins of the fit get no estimate;
-("overlap") cells with fewer fragments in the HMM bins use the pooled ratio. NULL: 1e5 for "block", 3e5 for
-the other methods}
+("overlap") cells with fewer fragments in the HMM bins use the pooled ratio. NULL (default): 1e5 for "block",
+3e5 for the other methods. With "block", a value above the \code{deep_fragments} of \code{cell_block_model}
+(3e5) raises \code{deep_fragments} to it, with a message, unless \code{block_args} sets it}
 
-\item{min_fragments_pooled}{("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA)}
+\item{min_fragments_pooled}{("overlap") cells with fewer fragments in the HMM bins get no ploidy (NA; default 1e5)}
 
-\item{eps}{("overlap") emission floor of the HMM's 1-copy state}
+\item{eps}{("overlap") emission floor of the HMM's 1-copy state (default 0.01)}
 
 \item{min_bin_fraction}{("block", "excess", "overlap") bins with fewer fragments than this fraction of the cell's
-median are left out}
+median are left out (default 0.1)}
 
 \item{n_cpu}{("block", "excess", "overlap") number of cores; NULL uses all but one}
 
 \item{max_identified_state}{("overlap") highest HMM state the overlaps identify (default 9); bins called above
 it take their copy number from read depth, see \code{overlap_hmm}}
 
-\item{min_identified_share}{("overlap") HMM cells with a smaller share of identified bins are "above_range"}
+\item{min_identified_share}{("overlap") HMM cells with a smaller share of identified bins are "above_range"
+(default 0.5)}
 
 \item{F}{("overlap") per-cell offset in copies: a number, one value per cell, a colData column name, or "cell"
-(estimated per cell from the HMM's modal state); 0 = none. See \code{overlap_hmm}}
+(estimated per cell from the HMM's modal state); 0 (default) = none. See \code{overlap_hmm}}
 
-\item{cells_per_well}{("overlap") cells per well N: a number, one value per cell, or a colData column name;
-the HMM uses the well offset N F}
+\item{cells_per_well}{("overlap") cells per well N: a number (default 1), one value per cell, or a colData column
+name; the HMM uses the well offset N F}
 
 \item{F_window, F_max, F_passes, min_modal_bins}{("overlap", \code{F = "cell"} only) see \code{overlap_hmm}}
 
-\item{group}{("excess") NULL (one group) or the name of a colData column, for example the sample: the prior
-of A is made per group, see \code{cell_excess_A}}
+\item{group}{("excess") NULL (default; one group) or the name of a colData column, for example the sample: the
+prior of A is made per group, see \code{cell_excess_A}. Ignored by "block", with a warning}
 
 \item{excess_args}{("excess") named list of further arguments of \code{cell_excess_A} (for example
 \code{list(prior_covariates = "contam_line")}); not the arguments that \code{ploidy_correction} sets}
@@ -89,14 +92,24 @@ of A is made per group, see \code{cell_excess_A}}
 \code{ploidy_correction} sets}
 }
 \value{
-the songbird object with \code{corr.ploidy} and \code{wgd} in colData; "block" and "excess" add
-  \code{ploidy_source}, \code{overlap_g}, \code{overlap_fragments} and the outputs of \code{cell_block_model}
-  or \code{cell_excess_A} (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn}, \code{A_cell},
-  \code{A_status}, ..., assay \code{copy_A}; "block" also \code{block_A}, \code{block_phi}, \code{block_h},
-  \code{scale_lead}, \code{qc_low_depth}, ... and \code{metadata()$block_model}); "window" adds \code{pc_groups}, "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
-  \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
-  the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
-  \code{F_converged}; without it, per-cell F columns of an earlier run are removed)
+the songbird object with \code{corr.ploidy} and \code{wgd} in colData, and
+  \code{metadata(sbird_sce)$ploidy_method} ("excess" after "block" and "excess", else the method's name).
+  \itemize{
+    \item "block" and "excess" add \code{ploidy_source} ("excess", "too_shallow" or "no_estimate"),
+      \code{overlap_g} (the g used), \code{overlap_fragments} (fragments in the bins of the fit) and the outputs
+      of \code{cell_block_model} or \code{cell_excess_A} (\code{scale_ploidy}, \code{scale_k}, \code{scale_rpcn},
+      \code{scale_posterior}, \code{A_cell}, \code{A_status}, ..., assay \code{copy_A}), and
+      \code{metadata(sbird_sce)$ploidy_model} ("block" or "cell"). "block" also adds \code{block_id},
+      \code{block_A}, \code{block_phi}, \code{block_h}, \code{f_ambient}, \code{f_hopping}, \code{scale_lead},
+      \code{qc_low_depth}, ... and \code{metadata(sbird_sce)$block_model}, and the crossings
+      (\code{cross_pairs}, ...) when it counted them.
+    \item "overlap" adds the \code{overlap_hmm} outputs (assay \code{hmm_cn}, \code{hmm_ploidy},
+      \code{hmm_ploidy_raw}, \code{hmm_unidentified_frac}, \code{ploidy_source}, ...; with \code{F = "cell"} also
+      the per-cell F of \code{cell_offset_F}, \code{F_cell}, \code{F_status}, ..., \code{F_passes_used} and
+      \code{F_converged}; without it, per-cell F columns of an earlier run are removed).
+    \item "window" adds \code{pc_groups} and sets \code{ploidy_source} to "window".
+  }
+  "overlap" and "window" remove the colData and metadata that only a block-model fit writes.
 }
 \description{
 Sets each cell's ploidy (\code{corr.ploidy}) and its source (\code{ploidy_source}), which \code{copyCall} uses.
@@ -112,7 +125,9 @@ estimated from the cells with at least 300,000 fragments; index hopping per well
 \code{qc_low_depth}. The calibration factor g must be given (\code{fit_overlap_g_pairs}) or be in colData
 \code{overlap_g}: the default \code{g = 1} is not used. Optional inputs, each with a message when absent: the
 dispense blocks (one block), the hopped share \code{contam_hop} (0), the S-phase flag \code{s_phase} (no cell
-left out of the block constants). Further arguments of \code{cell_block_model} go in \code{block_args}. The
+left out of the block constants). Without colData \code{cross_pairs} the crossings are counted here
+(\code{count_crossings}), which needs the fragment files on disk. Further arguments of \code{cell_block_model} go
+in \code{block_args}. The
 outputs carry the same names as those of \code{method = "excess"}: \code{ploidy_source} is "excess" for a
 called cell, \code{metadata(sbird_sce)$ploidy_method} is "excess" (the family: the scale from the excess of
 the overlap rate), and \code{metadata(sbird_sce)$ploidy_model} says which model ran, "block" or "cell".
@@ -156,8 +171,22 @@ doubling simply reads about twice the ploidy. \code{wgd} is NA (not assessed).
 \code{method = "window"} (1.4.0 and earlier; this is the only place in the package that changes a ploidy by a
 test for a doubled genome; \code{ploidy_source} is "window" for every cell, and \code{copyCall} then needs
 \code{anchor = "peak"}): clusters cells on their segmented profiles
-(\code{identify_subclones}, stored as \code{pc_groups}) and gives each cell the mean \code{est_ploidy} of the
+(\code{identify_subclones(method = "changepoint")}, stored as \code{pc_groups}) and gives each cell the mean
+\code{est_ploidy} of the
 good cells in its cluster (finite estimate between 0 and 10, more than \code{min_reads} reads; at least 11
 needed). Within a cluster, \code{detect_wgd} can split off a group at about twice the ploidy; each group then
 gets its own mean. Cells without a finite estimate get the mean of the lower group.
+}
+\examples{
+\dontrun{
+# sbird_sce from process.batch(bedpes = bedpes, genome = "hg38")
+g <- fit_overlap_g_pairs(sbird_sce)$g
+sbird_sce <- count_crossings(sbird_sce, n_cpu = 8)   # optional: counted here when absent
+sbird_sce <- dispense_blocks(sbird_sce)              # optional: one block without it
+sbird_sce <- ploidy_correction(sbird_sce, g = g)     # the block model
+sbird_sce <- copyCall(sbird_sce)
+
+# an argument of cell_block_model
+sbird_sce <- ploidy_correction(sbird_sce, g = g, block_args = list(depth_sd = 0.2))
+}
 }

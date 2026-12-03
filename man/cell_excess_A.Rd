@@ -31,8 +31,8 @@ cell_excess_A(
 \item{sbird_sce}{songbird object with the assays \code{overlap_N}, \code{overlap_C}, the expectation and
 \code{segmented}}
 
-\item{g}{calibration factor: a number, one per cell, or NULL for colData \code{overlap_g}. Use the cross-cell
-g of \code{fit_overlap_g_pairs}.}
+\item{g}{calibration factor: a number, one per cell, a colData column name, or NULL for colData
+\code{overlap_g}. Use the cross-cell g of \code{fit_overlap_g_pairs} (the number \code{$g}, not the list).}
 
 \item{group}{NULL (one group) or the name of a colData column: the prior of the second pass is per group}
 
@@ -61,7 +61,8 @@ small negative estimate can also come from an error of g or of the expectation; 
 an error goes into the copy numbers of single segments instead. A cell whose A ends within 0.005 of the
 lower limit gets the status "at_limit": the fit had no room below. This is expected for many cells of a
 group whose excess is near the limit, and it is also what a scale that is too high looks like; the flag
-cannot tell the two apart, and \code{A_cell_se} is NA there. The first pass uses a lower limit that is
+cannot tell the two apart, and \code{A_cell_se} is NA there (and within 0.005 of the upper limit). The
+first pass uses a lower limit that is
 0.05 smaller, so that the prior of the second pass is not built from values cut at the limit.}
 
 \item{depth_sd}{relative SD of the depth level of a segment (noise of the depth of one cell)}
@@ -83,11 +84,16 @@ the songbird object with colData \code{A_cell}, \code{A_cell_se}, \code{A_prior}
   \code{scale_posterior}, \code{A_states} (number of copy states), \code{A_min_state} and \code{A_status}
   ("ok", "ambiguous", "no_low_state", "at_limit": A at its lower limit, "off_prior": A more than 3 prior SD
   from the prior centre, or "no_estimate"; when several apply, the order of precedence is "ambiguous",
-  "no_low_state", "at_limit", "off_prior"), and the assay \code{copy_A}: the fitted copy number of its segment for a bin of a fitted
-  autosomal segment, and \code{round(segmented / scale_rpcn)} for every other bin, chrX and chrY included.
+  "no_low_state", "at_limit", "off_prior"), and the assay \code{copy_A}: the fitted copy number of its
+  segment for a bin of a fitted autosomal segment; for a bin outside the fit (hotspot, near-empty or not in
+  \code{overlap_bin_set}) that lies in a run of equal \code{segmented} depth with fitted bins of the same
+  chromosome (arm), the copy number of that run (1.16.0); \code{round(segmented / scale_rpcn)} for every
+  other bin, chrX and chrY included; NA on the excluded short arms of the acrocentric chromosomes (rowData
+  \code{arm_excluded}, \code{annotate_arms}). The colData and metadata that only \code{cell_block_model}
+  writes are removed, since they do not describe this estimate.
 }
 \description{
-Fits the excess of the overlap rate and the depth scale of each cell with the model of the 2026-11 checks,
+Fits the excess of the overlap rate and the depth scale of each cell with the model
 \deqn{C = g \, E \, (k - 1 + A) / k}
 for bins with k copies. A is one number per cell: the overlaps that do not come from a second copy, in
 units of 1/k. It replaces the constant offset F of \code{cell_offset_F} for the choice of the scale. It was
@@ -99,8 +105,9 @@ delivers its copy numbers (\code{copy_A}) as the assay \code{copy}. The estimate
 \details{
 Steps for one cell:
 \enumerate{
-  \item Depth segments: runs of constant \code{segmented} depth inside chromosomes, over the usable
-    autosomal bins. Bins on chrX and chrY are in no fit; no bin is selected by a copy call of the cell.
+  \item Depth segments: runs of constant \code{segmented} depth inside chromosomes (inside chromosome arms
+    when \code{annotate_arms} has run, 1.17.0), over the usable autosomal bins. Bins on chrX and chrY are in
+    no fit; no bin is selected by a copy call of the cell.
   \item Candidate scales: the reference depth level of the cell (the bin-weighted median of its segments)
     is 1, 2, ... \code{states_max} copies.
   \item For each candidate, every segment gets the integer copy number that fits its depth level and its
@@ -120,7 +127,7 @@ prior \code{prior}; then with a prior per group from the cells of the first pass
 \code{prior_min_sd}). This assumes that most cells of a group have a similar excess, and that the first
 pass puts most of them at the right scale. A population with one state at 3 or 4 copies can fail this.
 
-Switches (off by default; the model is the reduced model of the TODO): \code{tau = "cell"} divides the
+Switches (off by default): \code{tau = "cell"} divides the
 expected count of every bin by \code{1 + (depth_index - 1) / N}, the amount by which the expectation is too
 high when the fragment counts of each copy have extra variance (\code{depth_dispersion});
 \code{rate} multiplies the expected rate by \code{1 + rate}.

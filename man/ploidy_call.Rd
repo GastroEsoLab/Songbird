@@ -109,8 +109,9 @@ the songbird object with colData \code{dna_content} (v = K - N F, with F_cell pe
 }
 \description{
 Whole-cell copy-number call for flat single cells, with a user-selectable prior on the copy-number lattice
-(QC module 6 of 1.8.0; a port of the 2026-11 prototype rule v3). \strong{Report-only}: it adds columns but
-never changes \code{hmm_cn}, \code{corr.ploidy}, \code{copy} or any other existing column.
+(1.8.0). \strong{Report-only}: it adds columns but never changes \code{hmm_cn}, \code{corr.ploidy},
+\code{copy} or any other existing column. It uses the overlap model with an offset F of the older overlap HMM
+estimate, not the default block model, and is not part of the default pipeline.
 }
 \details{
 Per cell, the whole-cell overlap rate r = sum C / sum E (\code{cell_overlap_summary}, computed if colData
@@ -165,7 +166,7 @@ highest) lies within \code{gate_tol} of an odd state (3 for "248"; 3, 5, 7, 9 fo
 within \code{gate_tol} of 2 and none of 4. The group's eligible cells then get \code{"prior_off"} and no call;
 their DNA content and its interval are still reported, and their \code{ploidy_posterior}, \code{ploidy_argmax}
 and \code{ploidy_z} are those under flat weights (as with \code{"none"}). The gate itself (its "between" share)
-uses the classes under the chosen prior, as in the prototype.
+uses the classes under the chosen prior.
 
 \strong{Interval}: \code{dna_content_lo}/\code{_hi} = v -/+ 1.96 K (K - 1) sd_k, the 95\% delta-method interval
 from dK/dlog r = K (K - 1), with sd_k = sqrt(sig_k^2 + 1/C) at the argmax state (\code{ploidy_argmax} for
@@ -176,7 +177,7 @@ A non-finite F (e.g. a \code{fit_offset_F} result with reason "too_few_cells" or
 by F = 0 with a warning, so \code{dna_content} is K for that group; with a prior its cells are
 \code{"F_unidentified"}, and no reachability table is stored for it.
 
-At the default settings only 2, 3 (as "non_lattice") and 4 can be called confidently: 6 and 8 never reach a
-posterior of 0.9 (see \code{ploidy_reachability}, stored with every run). The prior was not validated on held-out
-data (T5 not met), hence the default \code{"none"}.
+With a prior and the other settings at their defaults, only 2, 3 (as "non_lattice") and 4 can be called
+confidently: 6 and 8 never reach a posterior of 0.9 (see \code{ploidy_reachability}, stored with every run).
+The prior was not validated on held-out data, hence the default \code{"none"}.
 }

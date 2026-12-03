@@ -1,8 +1,6 @@
 # Whole-cell ploidy call with a user-selectable prior for flat single cells (1.8.0, QC module 6). Report-only:
-# it never changes hmm_cn, corr.ploidy, copy or any other existing column. Port of the 2026-11 prototypes
-# p13b_lib.R (call_cell_v2, sample_gate) and p13c_lib.R (apply_v3: gate order), with the review decisions of
-# reviews/qc_modules_overview.md (step 6): default 'none', continuous DNA content with an interval when the prior
-# is off, sample gate generalised to 'even'.
+# it never changes hmm_cn, corr.ploidy, copy or any other existing column. Default 'none', continuous DNA content
+# with an interval when the prior is off, sample gate generalised to 'even'.
 
 # states that carry the prior weight
 prior_states <- function(states, ploidy_prior){
@@ -26,7 +24,7 @@ prior_weights <- function(states, ploidy_prior, prior_weight){
 }
 
 # per-state sigma of log r (cells x states): sig_G1 for k <= 2, sig_G2 for k >= 4, linear in between; both
-# floored at sigma_floor (call_cell_v2). sig1, sig2: one value per cell (or one value).
+# floored at sigma_floor. sig1, sig2: one value per cell (or one value).
 state_sigma <- function(states, sig1, sig2, sigma_floor){
   fl <- function(s) ifelse(is.finite(s), pmax(s, sigma_floor), sigma_floor)
   s1 <- fl(sig1); s2 <- fl(sig2)
@@ -40,7 +38,7 @@ state_sigma <- function(states, sig1, sig2, sigma_floor){
   out
 }
 
-# call_posterior: posterior over copy-number states per cell (vectorised port of p13b_lib.R call_cell_v2).
+# call_posterior: posterior over copy-number states per cell (vectorised).
 # log r ~ N(mu_k, sd_k) with mu_k = log g + log((k + F - 1)/(k + F)) and sd_k = sqrt(sig_k^2 + 1/max(C, 1));
 # post_k is proportional to w_k * dnorm (computed on the log scale, which gives the same values without underflow).
 # r, C, g, F: one value per cell; sig_k: cells x states matrix (or one value per state); w: one value per state.
@@ -72,7 +70,7 @@ call_posterior <- function(r, C, g, F, sig_k, w, states){
   out
 }
 
-# prior_sample_gate: per-group gate of the prior (port of p13b_lib.R sample_gate, generalised). v and cls: DNA
+# prior_sample_gate: per-group gate of the prior. v and cls: DNA
 # content and class of the group's eligible cells (those that reached the posterior). The prior is off when
 # there are fewer than min_cells cells, when more than max_between of them are 'between', when a density mode
 # of v (bandwidth bw, height >= 0.2 x the maximum) lies within tol of an odd state, or when no mode lies within
@@ -162,8 +160,9 @@ resolve_ploidy_F <- function(F, groups){
 #' ploidy_call
 #'
 #' Whole-cell copy-number call for flat single cells, with a user-selectable prior on the copy-number lattice
-#' (QC module 6 of 1.8.0; a port of the 2026-11 prototype rule v3). \strong{Report-only}: it adds columns but
-#' never changes \code{hmm_cn}, \code{corr.ploidy}, \code{copy} or any other existing column.
+#' (1.8.0). \strong{Report-only}: it adds columns but never changes \code{hmm_cn}, \code{corr.ploidy},
+#' \code{copy} or any other existing column. It uses the overlap model with an offset F of the older overlap HMM
+#' estimate, not the default block model, and is not part of the default pipeline.
 #'
 #' Per cell, the whole-cell overlap rate r = sum C / sum E (\code{cell_overlap_summary}, computed if colData
 #' \code{wc_r} is missing) gives K = 1/(1 - r/g) overlap copies and the DNA content v = K - N F, with N cells per
@@ -217,7 +216,7 @@ resolve_ploidy_F <- function(F, groups){
 #' within \code{gate_tol} of 2 and none of 4. The group's eligible cells then get \code{"prior_off"} and no call;
 #' their DNA content and its interval are still reported, and their \code{ploidy_posterior}, \code{ploidy_argmax}
 #' and \code{ploidy_z} are those under flat weights (as with \code{"none"}). The gate itself (its "between" share)
-#' uses the classes under the chosen prior, as in the prototype.
+#' uses the classes under the chosen prior.
 #'
 #' \strong{Interval}: \code{dna_content_lo}/\code{_hi} = v -/+ 1.96 K (K - 1) sd_k, the 95\% delta-method interval
 #' from dK/dlog r = K (K - 1), with sd_k = sqrt(sig_k^2 + 1/C) at the argmax state (\code{ploidy_argmax} for
@@ -228,9 +227,9 @@ resolve_ploidy_F <- function(F, groups){
 #' by F = 0 with a warning, so \code{dna_content} is K for that group; with a prior its cells are
 #' \code{"F_unidentified"}, and no reachability table is stored for it.
 #'
-#' At the default settings only 2, 3 (as "non_lattice") and 4 can be called confidently: 6 and 8 never reach a
-#' posterior of 0.9 (see \code{ploidy_reachability}, stored with every run). The prior was not validated on held-out
-#' data (T5 not met), hence the default \code{"none"}.
+#' With a prior and the other settings at their defaults, only 2, 3 (as "non_lattice") and 4 can be called
+#' confidently: 6 and 8 never reach a posterior of 0.9 (see \code{ploidy_reachability}, stored with every run).
+#' The prior was not validated on held-out data, hence the default \code{"none"}.
 #'
 #' @param sbird_sce songbird object with the overlap assays (\code{overlap_N}, \code{overlap_C},
 #'   \code{overlap_E_panel}, \code{segmented}), e.g. after \code{ploidy_correction(method = "overlap")}
@@ -317,13 +316,13 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
     if('F_reliable' %in% names(cd)){
       F_rel <- as.logical(cd$F_reliable)
     }else{
-      # the rule of cell_offset_F (1.9.0 review S3): F_cell above F_max is unreliable
+      # the rule of cell_offset_F (1.9.0): F_cell above F_max is unreliable
       Fm <- S4Vectors::metadata(sbird_sce)$cell_offset_F$F_max
       if(!(is.numeric(Fm) && length(Fm) == 1 && is.finite(Fm))) Fm <- 0.6
       message('ploidy_call: colData F_reliable not found; cells with a finite F_cell <= ', Fm, ' count as reliable')
       F_rel <- is.finite(F_percell) & F_percell <= Fm
     }
-    # F_cell = o / N is in the units of the N used by cell_offset_F (colData F_cells_per_well, 1.9.0 review S2)
+    # F_cell = o / N is in the units of the N used by cell_offset_F (colData F_cells_per_well, 1.9.0)
     if('F_cells_per_well' %in% names(cd) && missing(cells_per_well)){
       message('ploidy_call: cells_per_well is colData F_cells_per_well (the N of F_cell)')
       cells_per_well <- 'F_cells_per_well'
@@ -554,13 +553,14 @@ ploidy_call <- function(sbird_sce, ploidy_prior = c('none', '248', 'even'), g = 
 #' Confident DNA-content bands of the whole-cell call of \code{ploidy_call}: for each v on \code{v_grid}, a single
 #' cell with K = v + F overlap copies (r = g (K - 1)/K, exactly on the model) and \code{C} overlapping pairs gets
 #' the posterior of \code{ploidy_call}; v is in the band of state k when k is the argmax with posterior >=
-#' \code{post_min} (the posterior band, as in the prototype's reachability run). Bands of non-preferred states
+#' \code{post_min} (the posterior band). Bands of non-preferred states
 #' (\code{"non_lattice"} in \code{ploidy_call}) are included and marked \code{preferred = FALSE}. Within each band,
 #' \code{call_lo}-\code{call_hi} is the part that \code{ploidy_call} actually calls as that state under the
 #' frozen rule: preferred state, |z| <= \code{max_z}, \code{below_v} <= v < \code{above_v} and r/g <
 #' \code{above_rg} (NA for non-preferred states and for \code{"none"}, which never call). The sample gate is
-#' data-dependent and not included. A state without a row is never confident at these settings. At the defaults
-#' (g 0.965, F 0.17, sigma floored at 0.03, C 5e4, w 10) and \code{"248"}, the posterior band of 2 is v 1.22-2.37
+#' data-dependent and not included. A state without a row is never confident at these settings. With g = 0.965,
+#' F = 0.17, \code{"248"} and the other arguments at their defaults (sigma floored at 0.03, C = 5e4, prior
+#' weight 10), the posterior band of 2 is v 1.22-2.37
 #' (called 1.80-2.27), of 3 (non_lattice) 2.45-3.09 and of 4 3.42-4.42 (all called), while 6 and 8 have none
 #' (posterior of 8 at most about 0.79).
 #'

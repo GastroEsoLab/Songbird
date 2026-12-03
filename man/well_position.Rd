@@ -2,7 +2,7 @@
 % Please edit documentation in R/cellSummary.R
 \name{well_position}
 \alias{well_position}
-\title{well_position}
+\title{Plate position of each well}
 \usage{
 well_position(cell_ids, pattern = "-R([0-9]+)-C([0-9]+)")
 }
@@ -16,5 +16,8 @@ a data.frame with \code{cell_id}, \code{row} and \code{column} (integers)
 }
 \description{
 Plate row and column of each well, read from the DLP+ cell ID, which ends in \code{-R<row>-C<column>} (e.g.
-\code{...-R03-C07}). IDs without that pattern get NA.
+\code{...-R03-C07}). IDs without that pattern get NA. Used by \code{chip_wells}.
+}
+\examples{
+well_position(c('LIB1-R03-C07', 'LIB1-R12-C40', 'no_position'))
 }

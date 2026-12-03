@@ -2,7 +2,7 @@
 % Please edit documentation in R/Plotting.R
 \name{plot_heatmap}
 \alias{plot_heatmap}
-\title{Data Heatmap Plotter}
+\title{plot_heatmap}
 \usage{
 plot_heatmap(
   sce,
@@ -24,31 +24,51 @@ plot_heatmap(
 
 \item{assay_name}{the name of the assay to plot}
 
-\item{cell_attribs}{column name of the metadata you want plotted next to the cells}
+\item{cell_attribs}{colData column names drawn as annotations to the left of the cells; a vector whose names,
+if given, become the annotation labels. Numeric columns are drawn as bars (limited to their 1st to 99th
+percentiles), others as colours}
 
-\item{row_split}{vector of identities to group the cells - typically subclonal id}
+\item{row_split}{vector with one value per cell that splits the rows into groups, typically the clone
+(\code{sce$subclone})}
 
-\item{rowClust}{boolean indicating whether to cluster the rows of the heatmap}
+\item{rowClust}{not used: the rows are always clustered}
 
-\item{use_raster}{boolean indicating whether to use raster graphics for the heatmap}
+\item{use_raster}{use raster graphics for the heatmap body}
 
-\item{bin_attribs}{column name of the column attributes to plot above the heatmap}
+\item{bin_attribs}{rowData column names drawn as annotations above the bins (NA drawn as 0), named as
+\code{cell_attribs}}
 
-\item{return}{boolean indicating whether to return the heatmap object or just plot it out}
+\item{return}{TRUE returns the Heatmap object; FALSE draws it}
 
-\item{row_title}{title for the row labels of the heatmap}
+\item{row_title}{title for the rows of the heatmap}
 
-\item{plot_title}{title for the heatmap}
+\item{plot_title}{title of the heatmap}
 
-\item{legend_title}{title for the heatmap legend}
+\item{legend_title}{title of the heatmap legend}
 
-\item{show_cellNames}{boolean indicating whether to show the cell names on the heatmap}
+\item{show_cellNames}{show the cell names}
 }
 \value{
-a heatmap object if return = TRUE, otherwise plots the heatmap
+a ComplexHeatmap Heatmap object if \code{return = TRUE}; otherwise the heatmap is drawn on the current
+  device
 }
 \description{
-Plots one assay as a cells x bins heatmap. NA values are drawn as 0. In an assay whose name contains "copy",
-a cell whose values are all NA (a cell without a call; in the default pipeline of 1.15.0 a cell without an
-estimate) is drawn as a white row, not as 0 copies. Such cells are clustered as before.
+Plots one assay as a cells x bins heatmap (ComplexHeatmap), with the bins in genome order and split by
+chromosome. The chromosome of each bin is rowData \code{chr}, named without "chr" ("1" to "22", "X", "Y").
+Rows (cells) are always clustered. NA values are drawn as 0.
+}
+\details{
+An assay whose name contains "copy" (\code{copy}, \code{copy_A}, ...) is drawn with fixed copy-number colours
+for 0 to 11 copies (values above 11 take the colour of 11). A cell whose values in such an assay are all NA (a
+cell without a call) is clustered as zeros but drawn as a white row, not as 0 copies. Any other assay is drawn
+on a continuous scale (scico "batlow") between its 1st and 99th percentiles.
+}
+\examples{
+\dontrun{
+sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+sbird_sce <- leiden_clones(sbird_sce)
+clustered <- sbird_sce[, !is.na(sbird_sce$subclone)]   # cells without a clone have no split value
+plot_heatmap(clustered, "copy", cell_attribs = c(ploidy = "corr.ploidy"),
+             row_split = clustered$subclone)
+}
 }

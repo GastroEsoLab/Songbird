@@ -5,19 +5,25 @@
 #' bin's copy number allows (chr18:0-0.5 Mb has about 50 times the normal overlaps per fragment at normal depth, in all
 #' five normal samples tested). Left in the overlap fit, one such bin can call a whole arm one copy too high.
 #'
-#' The list was built once from normal G1 cells of five samples (N1, hTERT-1 to -4; 2026-11-23). A bin is listed when its
-#' pooled overlap rate departs by more than 30% from the rate expected at its segment's copy level in 3 or more samples and
-#' in 2/3 or more of the samples where it could be tested (expected count >= 100). It is never built from the cells or the
-#' sample under analysis, so a focal amplification or ecDNA of a tumour cannot enter it. Column \code{prior} names the
-#' prior track that covers each bin: "blacklist" (ENCODE blacklist share >= 10%, QDNAseq.hg38), "segdup" (UCSC
-#' segmental duplications cover >= 10% of the bin) or "cen/acro" (centromere or acrocentric short arm). Every listed bin
-#' is covered by one; for a few the cover is small (segmental duplications on 12-20% of the bin).
+#' The list was built once (2026-11) from normal G1 cells of five samples (four of them hTERT samples). A bin is listed
+#' when its pooled overlap rate departs by more than 30\% from the rate expected at its segment's copy level in 3 or
+#' more samples and in 2/3 or more of the samples where it could be tested (expected count >= 100). It is never built
+#' from the cells or the sample under analysis, so a focal amplification or ecDNA of a tumour cannot enter it. Column
+#' \code{prior} names the prior track that covers each bin: "blacklist" (ENCODE blacklist share >= 10\%, QDNAseq.hg38),
+#' "segdup" (UCSC segmental duplications cover >= 10\% of the bin) or "cen/acro" (centromere or acrocentric short arm).
+#' Every listed bin is covered by one; for a few the cover is small (segmental duplications on 12-20\% of the bin).
 #'
-#' @param genome only "hg38" (QDNAseq 500-kb bins) is available
+#' \code{process.batch} applies the list itself (\code{mask_hotspots = TRUE}, hg38 with 500-kb bins).
+#'
+#' @param genome only "hg38" (QDNAseq 500-kb bins; the default) is available
 #' @return data.frame with \code{chr}, \code{start}, \code{end}, \code{direction} ("excess"; "deficit" is possible but
 #'   not in the current list), \code{panels_tested}, \code{panels_flagged}, \code{blacklist_pct}, \code{segdup_frac},
 #'   \code{arm} and \code{prior}
 #' @seealso \code{\link{mask_overlap_hotspots}}
+#' @examples
+#' hs <- overlap_hotspots()
+#' nrow(hs)
+#' table(hs$prior)
 #' @export
 overlap_hotspots <- function(genome = 'hg38'){
   genome <- match.arg(genome, 'hg38')
@@ -29,7 +35,8 @@ overlap_hotspots <- function(genome = 'hg38'){
 #' Leave overlap hotspot bins out of the overlap fit
 #'
 #' Marks the bins of a hotspot list in rowData \code{overlap_hotspot} and removes them from \code{overlap_bin_set}, the
-#' bins that every overlap step uses (calibration g, the scale and A of \code{cell_excess_A}, the overlap HMM, QC). The
+#' bins that every overlap step uses (calibration g, the crossings, the block model \code{cell_block_model},
+#' \code{cell_excess_A}, the overlap HMM, QC). The
 #' read depth of a removed bin is kept: inside a segment it takes the segment's call, and with a depth level of its own
 #' it is called from its depth and the cell's scale. \code{process.batch} applies the default list itself; use this
 #' function for objects made by an earlier version, then fit g again (\code{fit_overlap_g_pairs}) and run
@@ -47,12 +54,20 @@ overlap_hotspots <- function(genome = 'hg38'){
 #'
 #' @param sbird_sce songbird object with rowData \code{chr}, \code{start} and \code{overlap_bin_set}
 #' @param hotspots data.frame with \code{chr} and \code{start} (and \code{end}); default \code{overlap_hotspots()}
-#' @param mask TRUE to leave the bins out; FALSE to put back the bin set as it was before masking
+#' @param mask TRUE (default) to leave the bins out; FALSE to put back the bin set as it was before masking
 #' @return the object with rowData \code{overlap_hotspot} (logical), \code{overlap_bin_set_base} (the set before
 #'   masking; once it exists, the next call starts from it, so a later hand edit of \code{overlap_bin_set} is
 #'   replaced) and the changed \code{overlap_bin_set}; metadata \code{overlap_hotspots} records the number of bins
 #'   listed and removed and whether the mask is on (also in \code{metadata(sbird_sce)$songbird$mask_hotspots})
 #' @seealso \code{\link{overlap_hotspots}}
+#' @examples
+#' \dontrun{
+#' # an object made with process.batch(mask_hotspots = FALSE) or by a version before 1.16.0
+#' sbird_sce <- mask_overlap_hotspots(sbird_sce)
+#' S4Vectors::metadata(sbird_sce)$overlap_hotspots
+#' g <- fit_overlap_g_pairs(sbird_sce)$g
+#' sbird_sce <- copyCall(ploidy_correction(sbird_sce, g = g))
+#' }
 #' @export
 mask_overlap_hotspots <- function(sbird_sce, hotspots = overlap_hotspots(), mask = TRUE){
   rd <- SummarizedExperiment::rowData(sbird_sce)

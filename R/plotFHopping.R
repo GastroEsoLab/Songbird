@@ -1,4 +1,4 @@
-# F against index hopping (1.9.0, design R4): per condition, each cell's offset F (cell_offset_F) against the
+# F against index hopping (1.9.0): per condition, each cell's offset F (cell_offset_F) against the
 # offset that index hopping alone would cause, both in copies per cell. Asks whether F is explained by hopping.
 
 # the columns of a songbird object, a list of them (via chip_table) or a data.frame, with cell_id
@@ -80,7 +80,9 @@ fh_colour_scale <- function(v, name){
 #' plot_F_hopping
 #'
 #' Writes a PDF that asks, per condition, whether the per-cell offset F of \code{cell_offset_F} is explained by
-#' index hopping. Each cell is drawn at
+#' index hopping. Legacy: F belongs to the overlap HMM (\code{ploidy_correction(method = "overlap")}); the default
+#' block model has no per-cell offset and takes index hopping from \code{add_contamination} directly. Each cell is
+#' drawn at
 #' \itemize{
 #'   \item x = (k / (1 - f)^2 - k) / N, the hopping in copy-number units per cell: the rise in the well's overlap
 #'     copies caused by a share f of foreign molecules (as \code{qc_contam_copies} of \code{cell_qc_score}),
@@ -121,9 +123,9 @@ fh_colour_scale <- function(v, name){
 #' @param F_col column with the per-cell offset F (y)
 #' @param f_col column with the contamination share f (clipped at 0)
 #' @param k_col column with the well's own copies in its modal bins (k)
-#' @param cells_per_well cells per well N: a column name, a number, or one number per cell. When the named column
-#'   is missing, \code{F_cells_per_well} (the N of F_cell, from \code{cell_offset_F}) is used when present, else 1
-#'   (with a message)
+#' @param cells_per_well cells per well N: a column name, a number, one number per cell, or NULL (N = 1). When the
+#'   named column is missing, \code{F_cells_per_well} (the N of F_cell, from \code{cell_offset_F}) is used when
+#'   present, else 1 (with a message). N <= 0 or not finite gives NA
 #' @param F_max cells with F above this are unreliable (dotted line)
 #' @param colour_by column used to colour the points; when it is missing (or NULL), \code{F_status} is used
 #'
@@ -156,7 +158,7 @@ plot_F_hopping <- function(sbird_sce, file, group = 'experiment', F_col = 'F_cel
     if(cpw_col %in% names(d)){
       N <- num(cpw_col); N_desc <- sprintf('N = %s', cpw_col)
     }else if('F_cells_per_well' %in% names(d)){
-      # the N of F_cell (cell_offset_F, 1.9.0 review S2) before N = 1
+      # the N of F_cell (cell_offset_F) before N = 1
       message('plot_F_hopping: no column "', cpw_col, '"; N = F_cells_per_well (the N of F_cell)')
       N <- num('F_cells_per_well'); N_desc <- 'N = F_cells_per_well'
     }else{
@@ -213,7 +215,7 @@ plot_F_hopping <- function(sbird_sce, file, group = 'experiment', F_col = 'F_cel
                     'Dashed: F all from hopping (y = x); dotted: F_max (cells above are unreliable and not used); ',
                     'solid grey: the condition\'s median F.\n',
                     'Twin shares are lower bounds, so x is one too. Cells without F or without x are counted in n and not drawn.')
-  # conditions by position, not by name (1.9.0 review S6: an empty-string condition cannot be a list name); the
+  # conditions by position, not by name (an empty-string condition cannot be a list name); the
   # empty string is shown as "(empty)" in titles and labels only
   disp <- ifelse(nzchar(lv), lv, '(empty)')
   stats_by <- vector('list', length(lv))

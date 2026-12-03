@@ -1,14 +1,25 @@
 Package: Songbird
 Type: Package
-Title: Wavelet Based Segmentation and Copy Number Estimation for DLP+ scDNAseq data
-Version: 1.20.0
-Author: Karol Nowicki-Osuch (Ben Wesley - original version)
-Maintainer: Karol Nowicki-Osuch <karol.nowicki-osuch@dkfz-heidelberg.de>
-Description: Segments Structural Variants and Identifies
-    Copy Number of Cells sequenced following the DLP+ method.
+Title: Absolute Copy Numbers of Single Cells from DLP+ Fragment Overlaps
+Version: 1.20.1
+Authors@R: c(
+    person("Karol", "Nowicki-Osuch", email = "karol.nowicki-osuch@dkfz-heidelberg.de",
+           role = c("aut", "cre")),
+    person("Ben", "Wesley", role = "aut", comment = "original version"))
+Description: Calls absolute integer copy numbers of single cells sequenced with
+    the DLP+ method from per-cell fragment files. Read depth is binned, corrected
+    for GC content and mappability, and segmented by wavelets. The absolute scale
+    of each cell is set by the overlaps between its fragments: fragments of one
+    DNA molecule cannot overlap, so the overlap rate rises with the number of
+    copies. A model of the expected overlaps per dispense block accounts for
+    overlaps within one molecule, ambient DNA in the well and index hopping. The
+    package also flags S-phase cells, estimates index hopping across the wells of
+    a chip, gives one quality verdict per cell, and groups cells into clones by
+    Leiden clustering of their copy-number profiles.
 License: GPL (>= 3)
 Encoding: UTF-8
-LazyData: true
+Depends:
+    R (>= 4.1)
 Imports:
     Biobase,
     circlize,
@@ -16,6 +27,7 @@ Imports:
     data.table,
     GenomicRanges,
     ggplot2,
+    graphics,
     grDevices,
     grid,
     igraph,
@@ -26,27 +38,31 @@ Imports:
     parallel,
     pbmcapply,
     QDNAseq,
-    QDNAseq.hg38,
-    QDNAseq.hg19,
     RANN,
     S4Vectors,
     scico,
     SingleCellExperiment,
     stats,
     SummarizedExperiment,
-    tidyr,
     tools,
     unbalhaar,
     utils
 Suggests:
-    Biostrings,
     GenomicAlignments,
+    knitr,
+    QDNAseq.hg19,
+    QDNAseq.hg38,
+    QDNAseq.hs1,
+    QDNAseq.mm10,
+    rmarkdown,
     Rsamtools,
     testthat (>= 3.0.0),
     withr
+VignetteBuilder: knitr
+Remotes:
+    asntech/QDNAseq.hg38,
+    GastroEsoLab/QDNAseq.hs1
 SystemRequirements: samtools and bedtools (optional; only the test that compares split_merged_bam() with the
     shell pipeline uses them)
 Config/testthat/edition: 3
 RoxygenNote: 7.3.2
-Depends: 
-    R (>= 2.10)

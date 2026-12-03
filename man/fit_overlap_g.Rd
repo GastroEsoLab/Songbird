@@ -2,7 +2,7 @@
 % Please edit documentation in R/overlapQC.R
 \name{fit_overlap_g}
 \alias{fit_overlap_g}
-\title{fit_overlap_g}
+\title{Calibration factor g from control cells of known copy number}
 \usage{
 fit_overlap_g(
   sbird_sce,
@@ -26,7 +26,7 @@ fit_overlap_g(
 
 \item{min_frac_modal}{minimum fraction of HMM bins in the modal state}
 
-\item{expectation}{'panel' or 'mask' expected counts}
+\item{expectation}{'panel' or 'mask' expected counts (assay \code{overlap_E_panel} or \code{overlap_E_mask})}
 
 \item{min_cells}{minimum number of control cells; with fewer, g is NA (with a warning)}
 }
@@ -36,8 +36,10 @@ a list: \code{g}, \code{k}, \code{n_cells}, \code{r_median}, \code{r_q10}, \code
 }
 \description{
 Fits the calibration factor g of the overlap counts, \code{C = g * (k - 1)/k * E}, on control cells of known
-copy number. The default uses G2 cells of a diploid control (k = 4). In the 2026-11 review, a g fitted at
-k = 2 (G1 cells, about 1.04) was wrong at 4 copies and above (about 0.98), while a g fitted at k = 4 kept 2
+copy number, from a run of the overlap HMM. For the block model (the default of \code{ploidy_correction} from
+1.18.0) use the g of \code{fit_overlap_g_pairs} instead. The default uses G2 cells of a diploid control
+(k = 4). In the 2026-11 tests, a g fitted at k = 2 (G1 cells, about 1.04) was wrong at 4 copies and above
+(about 0.98), while a g fitted at k = 4 kept 2
 copies and corrected 6 and 8. Cells are used if their HMM ploidy is within \code{k +- tol}, if at least
 \code{min_frac_modal} of their HMM bins are in one state (uniform cells), and if their source in the HMM run
 is "hmm" (colData \code{hmm_source}; \code{ploidy_source} on an object of 1.14.0 or earlier).

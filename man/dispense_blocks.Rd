@@ -19,32 +19,43 @@ dispense_blocks(
 \arguments{
 \item{sbird_sce}{songbird object}
 
-\item{row, col}{names of the colData columns with the chip row and column of each cell. NULL: \code{chip_row}
-/ \code{chip_column} (\code{add_contamination}), else \code{well_row} / \code{well_column}
-(\code{read_well_metadata}), else the \code{-R##-C##} suffix of the cell IDs}
+\item{row, col}{names of the colData columns with the chip row and column of each cell. NULL (default):
+\code{chip_row} / \code{chip_column} (\code{add_contamination}), else \code{well_row} / \code{well_column}
+(\code{read_well_metadata}), else the \code{-R##-C##} suffix of the cell IDs. Give both or neither}
 
-\item{by}{NULL, or the name of a colData column that separates the dispenses on the chip (for example the
-sample); blocks are made within each value}
+\item{by}{NULL (default), or the name of a colData column that separates the dispenses on the chip (for example
+the sample); blocks are made within each value}
 
-\item{direction}{"row": the plate was filled row by row (blocks of rows); "column": column by column}
+\item{direction}{"row" (default): the plate was filled row by row (blocks of rows); "column": column by column}
 
-\item{first}{position (row or column number) at which the dispense started; NULL = the smallest position of
-the cells}
+\item{first}{position (row or column number) at which the dispense started; NULL (default) = the smallest
+position of the cells (of each value of \code{by})}
 
-\item{block}{number of rows (or columns) per block}
+\item{block}{number of rows (or columns) per block (default 8)}
 
-\item{min_cells}{blocks with fewer cells are merged into a neighbour}
+\item{min_cells}{blocks with fewer cells are merged into a neighbour (default 30)}
 
-\item{name}{name of the colData column that is written}
+\item{name}{name of the colData column that is written (default "dispense_block", the column that
+\code{cell_block_model} reads)}
 }
 \value{
 the songbird object with the colData column \code{name}: labels such as "b2_11-18" (block number and
-  the range of positions it holds; with \code{by}, the group in front), NA for cells without a position
+  the range of positions it holds; with \code{by}, the group in front, as "T:b2_11-18"), NA for cells without a
+  position or without a value of \code{by}. A warning is given when no cell has a position.
 }
 \description{
 Groups the cells of a sample by the order in which their wells were filled. Some terms of the overlap model
-drift while a plate is dispensed (the ambient DNA of tumour T1 on chip 139512A rose from 0.09 to 0.24 copies
-from the first to the last rows), so \code{cell_block_model} estimates them per block. The wells of one
-dispense are numbered in dispense order; \code{block} consecutive rows (or columns) form a block. A block
-with fewer than \code{min_cells} cells is merged into the previous block (the first one into the next).
+drift while a plate is dispensed (on the test chip the ambient DNA of the tumour sample rose from 0.09 to 0.24
+copies from the first to the last rows), so \code{cell_block_model} estimates them per block. The wells of one
+dispense are numbered in dispense order; \code{block} consecutive rows (or columns), counted from \code{first},
+form a block. A block with fewer than \code{min_cells} cells is merged into the previous block (the first one
+into the next), until no block is that small or one block is left.
+}
+\examples{
+# 80 synthetic cells in rows 1 to 40 of a chip; blocks of 8 rows
+ids <- paste0("cell-R", rep(1:40, each = 2), "-C", rep(1:2, times = 40))
+sce <- SingleCellExperiment::SingleCellExperiment(
+  assays = list(counts = matrix(0, nrow = 2, ncol = 80, dimnames = list(NULL, ids))))
+sce <- dispense_blocks(sce, min_cells = 10)
+table(sce$dispense_block)
 }
