@@ -18,7 +18,10 @@
 #'     and the bins two positions away from them, are left out. Clusters with fewer than \code{min_size} (default 5)
 #'     cells are put in cluster 0. Reads the assay \code{assay} (default \code{copy}) and the assay \code{counts}. A
 #'     cell without any value in the assay is left out, with a message, and gets NA in \code{column_name} and an NA row
-#'     in the stored changepoint matrix (reducedDim \code{<assay>_changepoint}). \code{k} cannot be larger than the
+#'     in the stored changepoint matrix (reducedDim \code{<assay>_changepoint}). NA bins of a called cell (bins without
+#'     a call: excluded arms and, from 1.21.1, the bins that QDNAseq filtered, which had copy 0 before) count as no
+#'     change; before 1.21.1 a filtered bin with enough raw counts made a dip to 0 in every cell, which could be taken
+#'     as a changepoint. \code{k} cannot be larger than the
 #'     number of cells that are clustered. On the test chip this method split an all-normal sample into 11 clusters;
 #'     \code{ploidy_correction(method = "window")} still uses it.
 #' }

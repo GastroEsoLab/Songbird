@@ -545,7 +545,8 @@ hop_donor_profile <- function(sbird_sce, fit, profiles){
 #'     the next best, and its two parts), \code{overlap_misfit} (observed / expected overlaps - 1) and
 #'     \code{qc_low_depth} (TRUE for a called cell below \code{deep_fragments});
 #'   \item the assay \code{copy_A} (as \code{cell_excess_A}: the fitted copy number of its segment for a bin of
-#'     a fitted segment, the call of its depth run for a bin outside the fit, NA on excluded arms);
+#'     a fitted segment, the call of its depth run for a bin outside the fit, NA on excluded arms and, from 1.21.1,
+#'     on the bins that QDNAseq filtered: rowData or assay \code{reads_filtered});
 #'   \item \code{metadata(sbird_sce)$block_model}: \code{constants} (per block: cells, rho_b, A_b, phi_b, whether
 #'     it lies at an end of the grid, its bootstrap range, pooled or not), \code{profile} (the log-likelihood
 #'     curves), \code{segments} (one row per fitted segment of each cell: bins, k, depth in copies, C, E, mu,
@@ -931,7 +932,8 @@ cell_block_model <- function(sbird_sce, g = NULL, block = 'dispense_block', A = 
     out <- setdiff(which(fit_chr & is.finite(run_k[rid])), rows[ok])
     copy_A[out, j] <- run_k[rid[out]]
   }
-  if('arm_excluded' %in% names(rd_all)) copy_A[rd_all$arm_excluded %in% TRUE, ] <- NA_real_
+  # no call on the excluded short arms and (1.21.1) on the bins that QDNAseq filtered
+  copy_A <- na_uncalled_bins(sbird_sce, copy_A)
   SummarizedExperiment::assay(sbird_sce, 'copy_A', withDimnames = FALSE) <- copy_A
 
   # the columns of overlap_adjacency_qc describe the segments of an earlier fit

@@ -42,7 +42,10 @@ percentiles), others as colours}
 
 \item{row_title}{title for the rows of the heatmap}
 
-\item{plot_title}{title of the heatmap}
+\item{plot_title}{title of the heatmap. From 1.21.1 the chromosome names are shown over their columns (before,
+no names were shown). When the heatmap is drawn (\code{return = FALSE}) the title goes above them; a returned
+heatmap has it as its column title, in place of the chromosome names (give it to
+\code{ComplexHeatmap::draw(column_title = )} instead to keep them)}
 
 \item{legend_title}{title of the heatmap legend}
 
@@ -55,13 +58,16 @@ a ComplexHeatmap Heatmap object if \code{return = TRUE}; otherwise the heatmap i
 \description{
 Plots one assay as a cells x bins heatmap (ComplexHeatmap), with the bins in genome order and split by
 chromosome. The chromosome of each bin is rowData \code{chr}, named without "chr" ("1" to "22", "X", "Y").
-Rows (cells) are always clustered. NA values are drawn as 0.
+Rows (cells) are always clustered.
 }
 \details{
 An assay whose name contains "copy" (\code{copy}, \code{copy_A}, ...) is drawn with fixed copy-number colours
-for 0 to 11 copies (values above 11 take the colour of 11). A cell whose values in such an assay are all NA (a
-cell without a call) is clustered as zeros but drawn as a white row, not as 0 copies. Any other assay is drawn
-on a continuous scale (scico "batlow") between its 1st and 99th percentiles.
+for 0 to 11 copies (values above 11 take the colour of 11). NA in such an assay is drawn white, not as 0
+copies: a cell without a call (a white row) and, from 1.21.1, the bins without a call (the excluded short arms
+of \code{annotate_arms} and the bins that QDNAseq filtered, most of chrY; before 1.21.1 these were drawn as 0).
+The order of the cells and of the row slices (\code{row_split}) is that of the matrix with NA counted as 0, as
+before 1.21.1 (with a \code{row_split} that is not a vector, NA is still drawn as 0). Any other assay is drawn
+on a continuous scale (scico "batlow") between its 1st and 99th percentiles, with NA drawn as 0.
 }
 \examples{
 \dontrun{

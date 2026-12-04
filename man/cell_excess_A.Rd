@@ -89,7 +89,8 @@ the songbird object with colData \code{A_cell}, \code{A_cell_se}, \code{A_prior}
   \code{overlap_bin_set}) that lies in a run of equal \code{segmented} depth with fitted bins of the same
   chromosome (arm), the copy number of that run (1.16.0); \code{round(segmented / scale_rpcn)} for every
   other bin, chrX and chrY included; NA on the excluded short arms of the acrocentric chromosomes (rowData
-  \code{arm_excluded}, \code{annotate_arms}). The colData and metadata that only \code{cell_block_model}
+  \code{arm_excluded}, \code{annotate_arms}) and, from 1.21.1, on the bins that QDNAseq filtered (rowData or
+  assay \code{reads_filtered}; most of chrY; copy 0 before). The colData and metadata that only \code{cell_block_model}
   writes are removed, since they do not describe this estimate.
 }
 \description{

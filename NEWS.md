@@ -8,6 +8,71 @@ arguments, changed defaults and results, bug fixes and known limits.
   reconstructed from the git history. 1.12.0 has no commit of its own: it was released together with 1.13.0.
 - `hmm_experimental` (1.1.0.9000, last entry) is a side branch started from 1.1.0; its code is not part of `overlap_hmm`.
 
+# Songbird 1.21.1 (2026-12-04)
+
+No call (NA) on the bins that QDNAseq filtered, a clone heatmap with QC annotation and a more complete run driver. Copy
+numbers change only on the filtered bins (0 before, NA now); no ploidy, S-phase flag or QC verdict changes, and no clone
+changes with `leiden_clones()` (default) or `consensus_clones()` (see Changed (results) for the changepoint method).
+
+## Changed (results)
+- `copyCall()` (assay `copy`, every anchor), `cell_block_model()` and `cell_excess_A()` (assay `copy_A`) give NA, no
+  call, on the bins whose depth QDNAseq could not correct (rowData `reads_filtered`, or the assay of that name when the
+  flags differ between cells): bins without reference sequence, or with a GC content and mappability outside the range
+  of its correction fit. Their `reads` and `segmented` are stored as 0 (unchanged), which gave them copy 0 up to 1.21.0,
+  drawn as a homozygous loss. On hg38 with bins of 500 kb these are 85 of the 115 chrY bins (Yq12 heterochromatin, the
+  pseudoautosomal regions, the X-transposed and ampliconic regions), 12 chrX bins and 490 autosomal bins (329 of them
+  outside the excluded short arms, which were NA already). A male normal cell (chip 139512A) is at 1 copy on the 30
+  usable chrY bins. Objects without stored flags (e.g. made before 1.17.0) keep the old values.
+- `process.batch()` stores the filter flags also when some cells had fewer than 100 fragments or an empty fragment
+  file (such a cell has no corrected reads and no flags of its own). Before, one such cell left the whole object
+  without flags, so `segment_by_arm()` had to guess them and the NA above would not apply.
+- No fit uses these bins (none is in `overlap_bin_set`), so ploidies, scales, A, clones (`leiden_clones()`,
+  `consensus_clones()`) and QC verdicts are unchanged. What changes: means of `copy` over all autosomal bins no
+  longer count them as 0, so `ploidy_summary()` `copy_mean` / `copy_mean_median` and the mean copy call of
+  `plot_cn_qc()` are about 6% higher (closer to the ploidy); `identify_subclones(method = "changepoint")` no longer
+  sees a dip to 0 at a filtered bin with enough raw counts (such a dip next to a real break could be taken as a
+  changepoint).
+
+## New
+- `plot_clone_heatmap()`: copy number by clone with the QC and cell state of each cell as row annotation (cycle
+  label, `ploidy_source`, `qc_pass`, as in `plot_cn_heatmaps()`, and the verdict `qc_overall`) and the chromosome
+  names over the columns. `high_quality = TRUE` keeps only the cells with `qc_overall` "pass", `g1_only = TRUE`
+  only the G1 cells; the four combinations give four views of a sample.
+
+## Changed (figures)
+- `plot_heatmap()` shows the chromosome names over the columns. Before, it showed none (the split titles were
+  switched off, and `plot_title` took their place); a drawn heatmap now has `plot_title` above them. A returned
+  heatmap with a `plot_title` keeps it as its column title, as before.
+- Bins without a call are drawn as no call, not as 0 copies: `plot_heatmap()` draws NA in a copy assay white (before,
+  as 0; only cells without a call were white) and orders the cells as before (NA counted as 0 for the clustering);
+  `plot_clone_heatmap()` and the copy-call panel of `plot_cn_heatmaps()` show the filtered bins white (they hold NA
+  now); the per-bin read depth of `plot_cn_heatmaps()`, `plot_cn_qc()` and `plot_cell()` (also for a cell without a
+  call, and the assay value of `plot_cell()` for other assays, e.g. `segmented`) leaves the filtered bins out (their
+  stored depth is 0). `plot_cell()` scales the reads to the copy calls over the bins with both values (before, the
+  mean of the reads also counted the bins without a call, so the reads were drawn a few per cent high); its points no
+  longer warn about missing values.
+- `plot_heatmap()` takes the order of the cells and of the clones (`row_split`) from the matrix with NA as 0, as
+  before; a clone of cells without a call (e.g. `row_split = subclone` with NA for those cells) is drawn as before.
+
+## Run driver (`inst/scripts/songbird_chip.R`)
+- Stage `call` also runs `depth_dispersion()` (after `ploidy_mode_qc()`): colData `depth_cv2`, `depth_index` and
+  `depth_cv2_bins`, as in the analyses before 1.20.1. Descriptive only; no verdict or call uses them.
+- The figures of the analyses before 1.20.1 are back, under their earlier names. `figures = "summary"` (default):
+  `01_summary` (depth, ploidy, ambient DNA and A per dispense block, profile likelihood, foreign DNA, scale lead,
+  overlap and adjacency agreement, verdicts, flags, ploidy per clone and cell-cycle label, each cell's fit and
+  compression to its clone), `02_heatmap_copy_by_subclone`, new `02a`-`02d` (`plot_clone_heatmap()`: all cells,
+  `qc_overall` pass only, G1 only, both) and `chip/10_plate_maps` (24 values again, among them the
+  called, pass, S-phase, low-depth and overlap_adjacency wells and `depth_cv2`; the clone page now shows the clones
+  matched across the samples as categories); `figures = "all"` adds
+  `03_heatmaps_six_estimates`, `04_profiles_per_cell`, `05_overlap_scatter`, `06_adjacency_scatter`,
+  `07_count_scatter`, `08_rate_scatter` and `09_plot_cell` (one page per called cell). In 1.20.1 and 1.21.0 the driver drew only
+  the heatmap by clone and plate maps of 7 values (`"summary"`) and five of these figures (`"all"`), as
+  `heatmap_by_clone_*` and `plate_maps_*`.
+- New stage `figures [sample|chip]`: redraws the figures (of one sample, only the plate maps, or all) from the saved
+  objects, without recomputing anything.
+- Figures are drawn in parallel; `results/figures_<sample>.tsv` lists each with its time, warnings and size. A figure
+  that fails no longer leaves the others undrawn; the stage stops with its name after the rest.
+
 # Songbird 1.21.0 (2026-12-03)
 
 Deprecations and one change to the default QC sets. No copy number, ploidy, S-phase flag or clone changes; QC verdicts

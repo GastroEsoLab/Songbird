@@ -40,9 +40,12 @@ cfg <- list(
   parallel_samples = 2L,                     # samples run at the same time in stages pre and call
   twins_chr_cores = 2L,
 
-  figures = "summary",                       # "none", "summary" (heatmap by clone, plate maps) or "all" (adds the
-                                             # per-cell pages: about 2 GB per sample of 1,200 wells, and they carry
-                                             # cell IDs)
+  figures = "summary",                       # "none"; "summary": 01 summary pages, 02 heatmap by clone, 02a-02d
+                                             # clone heatmaps with QC/cell-state annotation (all cells,
+                                             # qc_overall pass, G1, both), chip/10 plate maps; "all" adds 03-09
+                                             # (six estimates, profiles per cell, scatters, plot_cell per cell:
+                                             # about 2 GB per sample of 1,200 wells; the per-cell
+                                             # pages carry cell IDs). Redraw later: stage figures [sample|chip]
   chip_clones = TRUE,                        # stage final: clones matched across the samples of the chip
   reuse_batch = TRUE,                        # reuse rds/batch_<sample>.rds when made from the same files and version
   quiet = FALSE,                             # TRUE: package warnings and messages are not written to the logs (warnings

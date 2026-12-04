@@ -93,13 +93,14 @@ sce <- cell_cycle_label(sce)                          # S from sphase_score; G1 
 sce <- overlap_qc(sce)                                # missing chromosomes, karyotype checks
 sce <- overlap_adjacency_qc(sce)                      # overlaps against same-molecule neighbours, per segment
 sce <- ploidy_mode_qc(sce)                            # cells off the ploidy modes of the sample
+sce <- depth_dispersion(sce)                          # read-depth noise per cell (descriptive; no verdict uses it)
 sce <- cell_qc_score(sce)                             # contamination and library checks per well
 sce <- qc_overall(sce)                                # one verdict per cell: pass, warn or fail
 ```
 `qc_overall()` reads the checks of the QC functions run before it; a check whose function did not run is not counted instead of failing the cell (most such checks are listed as "not assessed" in `qc_overall_flags`).
 
 ### A whole chip with the run driver
-`inst/scripts/songbird_chip.R` runs these steps for every sample of a chip from one config file, in four stages (`pre` per sample, `twins` per chip, `call` per sample, `final` per chip: clones matched across samples, chip table, plate maps). It writes objects, tables, figures and one log per stage and sample, and stops on any missing input or failed step.
+`inst/scripts/songbird_chip.R` runs these steps for every sample of a chip from one config file, in four stages (`pre` per sample, `twins` per chip, `call` per sample, `final` per chip: clones matched across samples, chip table, plate maps). It writes objects, tables, figures and one log per stage and sample, and stops on any missing input or failed step. `figures = "summary"` (the default) draws the summary pages, the heatmap by clone, the clone heatmaps with QC and cell-state annotation (all cells, `qc_overall` pass only, G1 only, both) and the plate maps; `"all"` adds the six-estimate heatmaps, the per-cell profiles, the overlap, adjacency, count and rate scatters and one page per cell. The stage `figures` redraws them from the saved objects without recomputing anything (`Rscript songbird_chip.R my_chip.R figures`; add a sample name, or `chip` for the plate maps only).
 ```R
 file.copy(system.file('scripts', 'config_template.R', package = 'Songbird'), 'my_chip.R')   # then fill it in
 ```
@@ -109,7 +110,7 @@ Rscript "$(Rscript -e 'cat(system.file("scripts", "songbird_chip.R", package = "
 On a chip of 2 × 1,216 wells (34 GB of fragment files) a run took about 2 hours with 24 cores per sample, and wrote about 1 GB of objects; the per-cell figures (`figures = "all"`) add about 4 GB.
 
 ### Main outputs
-- assay `copy`: integer copy number per bin and cell (NA for cells without a call).
+- assay `copy`: integer copy number per bin and cell. NA means no call: a cell without a call, the excluded short arms of the acrocentric chromosomes (rowData `arm_excluded`) and, from 1.21.1, the bins whose depth QDNAseq could not correct (rowData `reads_filtered`: no reference sequence or too low mappability, e.g. 85 of the 115 chrY bins of 500 kb on hg38). Before 1.21.1 those bins had copy 0.
 - colData `corr.ploidy` (ploidy), `ploidy_source` (`"excess"` = called; `"too_shallow"` = below 100,000 fragments; `"no_estimate"` = enough fragments but no fit), `A_status` (`"ok"`, `"ambiguous"`, `"no_low_state"`, `"no_estimate"`), `scale_lead` (support of the chosen scale over the next best, log-likelihood units), `qc_low_depth`.
 - colData `qc_overall` (`"pass"`, `"warn"`, `"fail"`) and `qc_overall_flags` (the checks that fired, and the markers of checks not assessed).
 - colData `subclone` (0 = fits no clone), `cycle_label` (`"S"`, `"G1"`, `"between"`, `"G2"`, `">G2"`), `s_phase`.
@@ -119,6 +120,7 @@ On a chip of 2 × 1,216 wells (34 GB of fragment files) a run took about 2 hours
 ```R
 called <- sce[, !is.na(sce$subclone)]                             # cells without a call have no clone
 plot_heatmap(called, assay_name = 'copy', row_split = called$subclone)   # copy numbers, split by clone
+plot_clone_heatmap(sce, 'clones.pdf', high_quality = TRUE, g1_only = TRUE)  # by clone, with QC and cell-state annotation
 plot_cell(sce, cell = colnames(sce)[1])                             # one cell: reads and copy calls along the genome
 plot_cn_qc(sce, 'qc.pdf')                                           # per cell: depth, overlaps and neighbours in copies
 plot_cn_heatmaps(sce, 'heatmaps.pdf')                               # depth / overlap / adjacency, per bin and segmented
@@ -217,7 +219,8 @@ See the help page of each function for all arguments and outputs.
   - s_phase_core: `(Default: 'exclude')` no S-phase cell shapes a clone. seed: `(Default: 1)`.
   - column_name: `(Default: 'subclone')` also writes `<column_name>_local`, `_core`, `_nearest`, `_mismatch` and `_compression`.
 - **cell_cycle_label**: `(group = NULL, breaks = NULL, bw = 0.05, min_rel_height = 0.25, method = 'replication')`; breaks NULL = c(1.25, 1.75, 2.3). Labels only; changes no call.
-- **plot_heatmap**: `(sce, assay_name, cell_attribs = NULL, row_split = NULL, rowClust = TRUE, use_raster = TRUE, bin_attribs = NULL, return = FALSE, row_title = NULL, plot_title = NULL, legend_title = NULL, show_cellNames = FALSE)`; `row_split` splits the rows (e.g. by clone); `rowClust` is not used (rows are always clustered).
+- **plot_heatmap**: `(sce, assay_name, cell_attribs = NULL, row_split = NULL, rowClust = TRUE, use_raster = TRUE, bin_attribs = NULL, return = FALSE, row_title = NULL, plot_title = NULL, legend_title = NULL, show_cellNames = FALSE)`; `row_split` splits the rows (e.g. by clone); `rowClust` is not used (rows are always clustered). Chromosome names over the columns from 1.21.1.
+- **plot_clone_heatmap**: `(sbird_sce, file = NULL, high_quality = FALSE, g1_only = FALSE, clone = 'subclone', assay_name = 'copy', plot_title = NULL, width = 16, height = 11, use_raster = TRUE)`; 1.21.1. Rows split by clone, annotated with cycle label, ploidy source, `qc_pass` and `qc_overall`; `high_quality = TRUE` keeps only `qc_overall` "pass", `g1_only = TRUE` only G1 cells.
 - **plot_cell**: `(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot = FALSE)`.
 
 # Older methods (on request only)

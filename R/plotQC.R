@@ -142,6 +142,9 @@ cn_profile_data <- function(sbird_sce, j, window = 21L, g = 1, mu = NA_real_, km
   # calls; NA for a cell without a call
   rpcn <- call_rpcn(sbird_sce, j, seg = d$seg, copy = d$copy, hmm = d$hmm)
   d[, depth_cn := reads / rpcn]
+  # 1.21.1: a bin that QDNAseq filtered has no corrected depth (stored as 0): NA, as in the copy calls
+  fl <- filtered_bins(sbird_sce)
+  if(!is.null(fl)) d[fl[auto, j], depth_cn := NA_real_]
   # were the calls of this cell anchored on the HMM states? copy_anchor says so; objects without it (1.14.0 and
   # earlier) anchored on hmm_cn whenever the overlap HMM made the calls
   anc <- SummarizedExperiment::colData(sbird_sce)$copy_anchor

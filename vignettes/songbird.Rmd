@@ -101,6 +101,7 @@ sce <- cell_cycle_label(sce)                         # S from s_phase; G1 / betw
 sce <- overlap_qc(sce)
 sce <- overlap_adjacency_qc(sce)
 sce <- ploidy_mode_qc(sce)
+sce <- depth_dispersion(sce)                         # read-depth noise per cell (descriptive; no verdict uses it)
 sce <- cell_qc_score(sce)
 sce <- qc_overall(sce)                               # one verdict per cell: pass, warn or fail
 table(sce$qc_overall)

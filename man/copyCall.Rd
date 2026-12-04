@@ -21,7 +21,7 @@ modal states)}
 }
 \value{
 the songbird object with the assay 'copy' (NA for cells without a call and, under every anchor, on the
-  excluded short arms of \code{annotate_arms}), the per-cell noise estimate \code{bin_noise} (root of the summed
+  excluded short arms of \code{annotate_arms} and on the bins that QDNAseq filtered), the per-cell noise estimate \code{bin_noise} (root of the summed
   squares of \code{segmented - reads}) and the source of the copy numbers of each cell, \code{copy_anchor}
   ("excess", "hmm", "peak" or "none")
 }
@@ -38,6 +38,11 @@ and its overlaps support together; in a bin outside the fit that lies in the sam
 as a fitted segment (a masked or near-empty bin, for example) the copy number of that segment; in every other bin
 (short segments, chrX, chrY) \code{round(segmented / scale_rpcn)}. No search and no rounding to a preferred
 ploidy follows.
+
+Under every anchor, the bins that QDNAseq filtered (rowData or assay \code{reads_filtered}: no reference
+sequence, or GC content and mappability outside the range of its correction fit; most of chrY, about 85 of its
+115 bins of 500 kb on hg38) get NA, as do the excluded short arms of \code{annotate_arms}. Their depth is stored as
+0, which gave them copy 0 up to 1.21.0. Objects without stored flags (e.g. made before 1.17.0) keep the old values.
 
 A cell without an anchor gets no call: its copy numbers are NA and \code{copy_anchor} is "none". With the
 anchor "excess" these are the cells with \code{ploidy_source} "too_shallow" or "no_estimate"; with the anchor

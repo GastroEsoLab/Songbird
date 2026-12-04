@@ -615,6 +615,30 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
   return(wgd_cells)
 }
 
+# The bins whose depth QDNAseq could not correct (no reference sequence, or GC content / mappability outside the range of
+# its correction fit, e.g. most of chrY): stored by process.batch from 1.17.0 on as rowData or assay reads_filtered; their
+# reads and segmented depth are stored as 0. A bins x cells logical matrix, or NULL for an object without stored flags.
+filtered_bins <- function(sbird_sce){
+  n <- nrow(sbird_sce); m <- ncol(sbird_sce)
+  if('reads_filtered' %in% SummarizedExperiment::assayNames(sbird_sce)){
+    fl <- as.matrix(SummarizedExperiment::assay(sbird_sce, 'reads_filtered')) %in% TRUE
+  }else if('reads_filtered' %in% names(SummarizedExperiment::rowData(sbird_sce))){
+    fl <- rep(SummarizedExperiment::rowData(sbird_sce)$reads_filtered %in% TRUE, m)
+  }else return(NULL)
+  matrix(fl, n, m)
+}
+
+# A copy-number matrix (bins x cells of sbird_sce) with NA on the bins without a call: the excluded short arms of the
+# acrocentric chromosomes (rowData arm_excluded, 1.17.0) and the filtered bins (filtered_bins, 1.21.1; before, their
+# segmented depth of 0 gave copy 0)
+na_uncalled_bins <- function(sbird_sce, M){
+  ex <- SummarizedExperiment::rowData(sbird_sce)$arm_excluded
+  if(!is.null(ex)) M[ex %in% TRUE, ] <- NA_real_
+  fl <- filtered_bins(sbird_sce)
+  if(!is.null(fl)) M[fl] <- NA_real_
+  M
+}
+
 #' copyCall
 #'
 #' Writes the copy number of every bin of every cell (assay \code{copy}), from the estimate that
@@ -628,6 +652,11 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 #' as a fitted segment (a masked or near-empty bin, for example) the copy number of that segment; in every other bin
 #' (short segments, chrX, chrY) \code{round(segmented / scale_rpcn)}. No search and no rounding to a preferred
 #' ploidy follows.
+#'
+#' Under every anchor, the bins that QDNAseq filtered (rowData or assay \code{reads_filtered}: no reference
+#' sequence, or GC content and mappability outside the range of its correction fit; most of chrY, about 85 of its
+#' 115 bins of 500 kb on hg38) get NA, as do the excluded short arms of \code{annotate_arms}. Their depth is stored as
+#' 0, which gave them copy 0 up to 1.21.0. Objects without stored flags (e.g. made before 1.17.0) keep the old values.
 #'
 #' A cell without an anchor gets no call: its copy numbers are NA and \code{copy_anchor} is "none". With the
 #' anchor "excess" these are the cells with \code{ploidy_source} "too_shallow" or "no_estimate"; with the anchor
@@ -668,7 +697,7 @@ detect_wgd <- function(high_qPloidies, all_ploidies){
 #'   modal states)
 #'
 #' @return the songbird object with the assay 'copy' (NA for cells without a call and, under every anchor, on the
-#'   excluded short arms of \code{annotate_arms}), the per-cell noise estimate \code{bin_noise} (root of the summed
+#'   excluded short arms of \code{annotate_arms} and on the bins that QDNAseq filtered), the per-cell noise estimate \code{bin_noise} (root of the summed
 #'   squares of \code{segmented - reads}) and the source of the copy numbers of each cell, \code{copy_anchor}
 #'   ("excess", "hmm", "peak" or "none")
 #' @examples
@@ -782,9 +811,9 @@ copyCall <- function(sbird_sce, n_cpu = NULL, anchor = NULL, fallback = c('none'
     .fitMeans(segmented_matrix[,i], use, sigmas[i], corr_ploidy[i], cn_anchor = a)
   }, mc.cores = n_cpu)
   cn_matrix <- do.call(cbind, cn_matrix)
-  # short arms of the acrocentric chromosomes (annotate_arms): no call under any anchor (1.17.0)
-  ex <- SummarizedExperiment::rowData(sbird_sce)$arm_excluded
-  if(!is.null(ex)) cn_matrix[ex %in% TRUE, ] <- NA_real_
+  # no call under any anchor on the short arms of the acrocentric chromosomes (annotate_arms, 1.17.0) and on the bins
+  # that QDNAseq filtered (1.21.1; before, copy 0)
+  cn_matrix <- na_uncalled_bins(sbird_sce, cn_matrix)
 
   SummarizedExperiment::assay(sbird_sce, 'copy', withDimnames = F) <- cn_matrix
   sbird_sce$bin_noise <- sigmas
@@ -806,11 +835,21 @@ create_sce <- function(res){
 
   sbird_sce <- SingleCellExperiment::SingleCellExperiment(assays = list(counts = t(counts), reads = t(reads), segmented = t(segmented)))
   # 1.17.0: the bins that QDNAseq filtered (left out of the segmentation; their reads are stored as 0), so that
-  # segment_by_arm() can segment again: rowData when every cell has the same flags, else an assay
-  if(all(vapply(res, function(x) 'reads_filtered' %in% names(x), logical(1)))){
-    flt <- t(reads_to_matrix(res, 'reads_filtered')) %in% TRUE
+  # segment_by_arm() can segment again: rowData when every cell has the same flags, else an assay.
+  # 1.21.1: a cell with fewer than 100 fragments (or an empty fragment file) has no corrected reads and no flags; before,
+  # one such cell left the whole object without flags. Now the flags of the other cells are stored, and such a cell
+  # gets no flag (it has no reads, hence no call)
+  has_flags <- vapply(res, function(x) 'reads_filtered' %in% names(x) && any(!is.na(x$reads_filtered)), logical(1))
+  if(any(has_flags)){
+    res_fl <- lapply(seq_along(res), function(i){
+      x <- res[[i]]
+      if(!has_flags[i]) x$reads_filtered <- NA
+      x
+    })
+    flt <- t(reads_to_matrix(res_fl, 'reads_filtered')) %in% TRUE
     dim(flt) <- dim(t(reads))
-    if(all(flt == flt[, 1])){
+    if(all(flt[, has_flags] == flt[, which(has_flags)[1]])){
+      flt[, !has_flags] <- flt[, which(has_flags)[1]]
       SummarizedExperiment::rowData(sbird_sce)$reads_filtered <- flt[, 1]
     }else{
       SummarizedExperiment::assay(sbird_sce, 'reads_filtered', withDimnames = FALSE) <- flt

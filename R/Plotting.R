@@ -3,12 +3,15 @@
 #'
 #' Plots one assay as a cells x bins heatmap (ComplexHeatmap), with the bins in genome order and split by
 #' chromosome. The chromosome of each bin is rowData \code{chr}, named without "chr" ("1" to "22", "X", "Y").
-#' Rows (cells) are always clustered. NA values are drawn as 0.
+#' Rows (cells) are always clustered.
 #'
 #' An assay whose name contains "copy" (\code{copy}, \code{copy_A}, ...) is drawn with fixed copy-number colours
-#' for 0 to 11 copies (values above 11 take the colour of 11). A cell whose values in such an assay are all NA (a
-#' cell without a call) is clustered as zeros but drawn as a white row, not as 0 copies. Any other assay is drawn
-#' on a continuous scale (scico "batlow") between its 1st and 99th percentiles.
+#' for 0 to 11 copies (values above 11 take the colour of 11). NA in such an assay is drawn white, not as 0
+#' copies: a cell without a call (a white row) and, from 1.21.1, the bins without a call (the excluded short arms
+#' of \code{annotate_arms} and the bins that QDNAseq filtered, most of chrY; before 1.21.1 these were drawn as 0).
+#' The order of the cells and of the row slices (\code{row_split}) is that of the matrix with NA counted as 0, as
+#' before 1.21.1 (with a \code{row_split} that is not a vector, NA is still drawn as 0). Any other assay is drawn
+#' on a continuous scale (scico "batlow") between its 1st and 99th percentiles, with NA drawn as 0.
 #'
 #' @param sce songbird object
 #' @param assay_name the name of the assay to plot
@@ -23,7 +26,10 @@
 #'   \code{cell_attribs}
 #' @param return TRUE returns the Heatmap object; FALSE draws it
 #' @param row_title title for the rows of the heatmap
-#' @param plot_title title of the heatmap
+#' @param plot_title title of the heatmap. From 1.21.1 the chromosome names are shown over their columns (before,
+#'   no names were shown). When the heatmap is drawn (\code{return = FALSE}) the title goes above them; a returned
+#'   heatmap has it as its column title, in place of the chromosome names (give it to
+#'   \code{ComplexHeatmap::draw(column_title = )} instead to keep them)
 #' @param legend_title title of the heatmap legend
 #' @param show_cellNames show the cell names
 #'
@@ -46,10 +52,10 @@ plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
 
   # Extract the matrix and split by chromosomes
   matrix <- t(SummarizedExperiment::assay(sce, assay_name))
-  # 1.15.0: cells without any value in a copy assay (cells without a call). They are clustered as before (as
-  # zeros), but drawn in white, not as 0 copies
-  no_call <- grepl('copy', assay_name) & (rowSums(!is.na(matrix)) == 0)
-  matrix[is.na(matrix)] <- 0
+  # 1.21.1: in a copy assay, NA (a cell without a call, 1.15.0; a bin without a call: excluded arm or a bin that QDNAseq
+  # filtered) is drawn white, not as 0 copies; the rows are clustered and ordered as before, with NA as 0
+  is_copy <- grepl('copy', assay_name)
+  if(!is_copy) matrix[is.na(matrix)] <- 0
   chr_names <- SingleCellExperiment::rowData(sce)$chr
 
   #Put a new line after odd chromosome names and before even chromosome names
@@ -125,17 +131,37 @@ plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
   }
 
 
-  # white over the rows of cells without a call (NULL when there are none: the heatmap is then as before)
-  blank_rows <- if(any(no_call)) function(j, i, x, y, width, height, fill){
-    sel <- no_call[i]
-    if(any(sel)) grid::grid.rect(x[sel], y[sel], width[sel], height[sel], gp = grid::gpar(fill = 'white', col = NA))
-  } else NULL
+  # 1.21.1, copy assays: the order of the cells and of the row slices is the one of the matrix with NA as 0 (as up to
+  # 1.21.0: ComplexHeatmap orders the slices by their means, and NA would change those means or, in a slice of cells
+  # without a call, stop the clustering). It is taken from a heatmap of that matrix and then given as a fixed order.
+  row_clust <- TRUE; row_ord <- NULL
+  zero <- matrix; zero[is.na(zero)] <- 0
+  # a row_split that is not a vector (e.g. a data.frame of several columns): NA drawn as 0, as up to 1.21.0
+  if(is_copy && !(is.null(row_split) || is.atomic(row_split))) matrix <- zero
+  if(is_copy && (is.null(row_split) || is.atomic(row_split))){
+    ref <- ComplexHeatmap::prepare(ComplexHeatmap::Heatmap(zero, cluster_columns = FALSE, cluster_rows = TRUE,
+                                                           row_split = row_split, show_heatmap_legend = FALSE))
+    ro <- ComplexHeatmap::row_order(ref)
+    if(is.list(ro)){
+      # the slices in the order of the reference, named as there
+      nm <- names(ro)
+      if(is.null(nm) || anyDuplicated(nm)) nm <- as.character(seq_along(ro))
+      slice <- integer(nrow(matrix))
+      for(k in seq_along(ro)) slice[ro[[k]]] <- k
+      row_split <- factor(nm[slice], levels = unique(nm))
+      ro <- unlist(ro, use.names = FALSE)
+    }
+    row_clust <- FALSE; row_ord <- ro
+  }
 
-  # Plot the heatmap
+  # Plot the heatmap. 1.21.1: the chromosome names are drawn over their columns (character(0) keeps the split
+  # labels; NULL, as before, drew none); when the heatmap is drawn here, plot_title goes above them; a returned
+  # heatmap with a plot_title has it as its column title in their place (as before)
   p <- ComplexHeatmap::Heatmap(matrix,
-               layer_fun = blank_rows,
+               na_col = 'white',
                cluster_columns = F,
-               cluster_rows = T,
+               cluster_rows = row_clust,
+               row_order = row_ord,
                show_row_names = show_cellNames,
                show_column_names = F,
                column_split = chr_names,
@@ -146,13 +172,15 @@ plot_heatmap <- function(sce, assay_name, cell_attribs = NULL, row_split = NULL,
                col = colScale,
                use_raster = use_raster,
                row_title = row_title,
-               column_title = plot_title,
+               column_title = if(return && !is.null(plot_title)) plot_title else character(0),
                name = legend_title)
 
   if(return){
     return(p)
-  }else{
+  }else if(is.null(plot_title)){
     plot(p)
+  }else{
+    ComplexHeatmap::draw(p, column_title = plot_title)
   }
 }
 
@@ -216,9 +244,12 @@ get_binMetadata <- function(sce){
 plot_cell <- function(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot = FALSE){
   copy_mtx <- SummarizedExperiment::assay(sbird_sce, assay)
   reads_mtx <- SummarizedExperiment::assay(sbird_sce, 'reads')
+  # 1.21.1: one column per cell name (before, an unknown or repeated name failed later with an unclear error)
+  jc <- which(colnames(sbird_sce) == cell)
+  if(length(jc) != 1) stop('plot_cell: cell ', cell, if(length(jc)) ' occurs more than once in the object' else ' is not in the object')
 
-  dat <- data.frame(copy = copy_mtx[,colnames(copy_mtx)==cell,drop=T],
-                    reads = reads_mtx[,colnames(reads_mtx)==cell,drop=T],
+  dat <- data.frame(copy = as.numeric(copy_mtx[, jc]),
+                    reads = as.numeric(reads_mtx[, jc]),
                     bin_number = seq(1, nrow(reads_mtx)),
                     bin_name = if(is.null(rownames(reads_mtx))) rep(NA_character_, nrow(reads_mtx)) else rownames(reads_mtx))
   # 1.15.0: a cell without a call has no values to scale the reads to; show the reads alone
@@ -226,9 +257,18 @@ plot_cell <- function(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot =
   if(no_values){
     message('plot_cell: cell ', cell, ' has no values in the assay "', assay, '" (no call); only its reads are shown')
   }
+  # 1.21.1: a bin that QDNAseq filtered has no corrected depth (reads and segmented are stored as 0, the copy calls are
+  # NA): neither its reads nor its value in the assay are drawn
+  fl <- filtered_bins(sbird_sce)
+  if(!is.null(fl)){
+    f <- fl[, jc]
+    dat$reads[f] <- NA_real_; dat$copy[f] <- NA_real_
+  }
   dat$outlier <- dat$copy > stats::quantile(dat$copy, 0.95, na.rm = T)
-  # Scale the reads to fit on the plot grid
-  deviation <- if(no_values) 1 else mean(dat$copy, na.rm = TRUE) / mean(dat$reads, na.rm = TRUE)
+  # Scale the reads to fit on the plot grid: over the bins with both values (1.21.1; before, the mean of the reads also
+  # counted the bins without a call, whose copy is NA)
+  ok <- is.finite(dat$copy) & is.finite(dat$reads)
+  deviation <- if(no_values) 1 else sum(dat$copy[ok]) / sum(dat$reads[ok])
   dat$adj_reads <- dat$reads*deviation
 
   # The chromosome of each bin: from the row names ("<chr>_..."); an object without row names uses rowData chr
@@ -253,19 +293,20 @@ plot_cell <- function(sbird_sce, cell, assay = 'copy', chr = NULL, return_plot =
     if(!is.finite(ymax) || ymax <= 0) ymax <- 1
     p <- ggplot2::ggplot(dat, ggplot2::aes(x = bin_number, y = adj_reads)) + ggplot2::geom_point(size = 0.3, color = 'grey', na.rm = TRUE)
   }else if(use_colors){
-    ymax <- max(10,max(dat$copy[!dat$outlier], na.rm = T))
+    v <- dat$copy[!dat$outlier & is.finite(dat$copy)]                 # none on a chromosome without any call
+    ymax <- max(10, if(length(v)) max(v) else 0)
 
     colors <- c('#496bab', '#9fbdd7', '#c1c1c1', '#e9c47e',
                 '#d6804f', '#b3402e', '#821010', '#6a0936',
                 '#ab1964', '#b6519f', '#ad80b9', '#c2a9d1')
     names(colors) <- c(0:11)
     dat$copy[dat$copy>11] <- 11
-    p <- ggplot2::ggplot(dat, ggplot2::aes(x = bin_number, y = adj_reads, color = as.factor(copy))) + ggplot2::geom_point(size = 0.3) +
-      ggplot2::geom_point(ggplot2::aes(y = copy))
+    p <- ggplot2::ggplot(dat, ggplot2::aes(x = bin_number, y = adj_reads, color = as.factor(copy))) + ggplot2::geom_point(size = 0.3, na.rm = TRUE) +
+      ggplot2::geom_point(ggplot2::aes(y = copy), na.rm = TRUE)
   }else{
-    ymax <- stats::quantile(dat$copy, 0.99, na.rm = T)
-    p <- ggplot2::ggplot(dat, ggplot2::aes(x = bin_number, y = adj_reads)) + ggplot2::geom_point(size = 0.3, color = 'grey') +
-      ggplot2::geom_point(ggplot2::aes(y = copy))
+    ymax <- if(any(is.finite(dat$copy))) stats::quantile(dat$copy, 0.99, na.rm = T) else 1
+    p <- ggplot2::ggplot(dat, ggplot2::aes(x = bin_number, y = adj_reads)) + ggplot2::geom_point(size = 0.3, color = 'grey', na.rm = TRUE) +
+      ggplot2::geom_point(ggplot2::aes(y = copy), na.rm = TRUE)
   }
 
   # Get the plotting position for the chromsomes, from the bins that are drawn (bin_number is the position of a

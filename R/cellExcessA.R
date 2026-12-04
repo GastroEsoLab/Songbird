@@ -185,7 +185,8 @@ excess_fit_cell <- function(sg, g, A0, s0, states_max, phi, sigma, bounds, depth
 #'   \code{overlap_bin_set}) that lies in a run of equal \code{segmented} depth with fitted bins of the same
 #'   chromosome (arm), the copy number of that run (1.16.0); \code{round(segmented / scale_rpcn)} for every
 #'   other bin, chrX and chrY included; NA on the excluded short arms of the acrocentric chromosomes (rowData
-#'   \code{arm_excluded}, \code{annotate_arms}). The colData and metadata that only \code{cell_block_model}
+#'   \code{arm_excluded}, \code{annotate_arms}) and, from 1.21.1, on the bins that QDNAseq filtered (rowData or
+#'   assay \code{reads_filtered}; most of chrY; copy 0 before). The colData and metadata that only \code{cell_block_model}
 #'   writes are removed, since they do not describe this estimate.
 #' @export
 cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('panel', 'mask'), states_max = 9L,
@@ -319,8 +320,9 @@ cell_excess_A <- function(sbird_sce, g = NULL, group = NULL, expectation = c('pa
     out <- setdiff(which(fit_chr & is.finite(run_k[rid])), rows[ok])
     copy_A[out, j] <- run_k[rid[out]]
   }
-  # short arms of the acrocentric chromosomes (annotate_arms): no call (1.17.0)
-  if('arm_excluded' %in% names(rd_all)) copy_A[rd_all$arm_excluded %in% TRUE, ] <- NA_real_
+  # no call on the short arms of the acrocentric chromosomes (annotate_arms, 1.17.0) and on the bins that QDNAseq
+  # filtered (1.21.1; their segmented depth of 0 gave copy 0)
+  copy_A <- na_uncalled_bins(sbird_sce, copy_A)
   SummarizedExperiment::assay(sbird_sce, 'copy_A', withDimnames = FALSE) <- copy_A
   # 1.18.0: what only a block-model fit wrote on the object (cell_block_model) does not describe this estimate
   block_clear(sbird_sce)

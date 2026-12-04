@@ -1,7 +1,7 @@
 Package: Songbird
 Type: Package
 Title: Absolute Copy Numbers of Single Cells from DLP+ Fragment Overlaps
-Version: 1.21.0
+Version: 1.21.1
 Authors@R: c(
     person("Karol", "Nowicki-Osuch", email = "karol.nowicki-osuch@dkfz-heidelberg.de",
            role = c("aut", "cre")),

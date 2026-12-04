@@ -54,6 +54,8 @@ cn_estimate_matrices <- function(sbird_sce, cells = NULL, segmentation = c('dept
   C <- asy('overlap_C'); E <- asy(paste0('overlap_E_', expectation)); N <- asy('overlap_N')
   Ds <- asy('overlap_D_sig'); Db <- asy('overlap_D_bg')
   in_set <- rd$overlap_bin_set[auto] %in% TRUE
+  fl_auto <- filtered_bins(sbird_sce)
+  if(!is.null(fl_auto)) fl_auto <- fl_auto[auto, sel, drop = FALSE]
   L <- (rd$end - rd$start + 1)[auto]
   cd <- SummarizedExperiment::colData(sbird_sce)
   g_all <- if(is.null(cd$overlap_g)) rep(1, ncol(sbird_sce)) else cd$overlap_g
@@ -85,9 +87,12 @@ cn_estimate_matrices <- function(sbird_sce, cells = NULL, segmentation = c('dept
     # calls; NA for a cell without a call (copy_anchor "none"), also when the object holds HMM states for it
     rpcn <- call_rpcn(sbird_sce, j, seg = s, copy = copy[, jj], hmm = h)
     mats$depth_raw[, jj] <- reads[, jj] / rpcn
+    # 1.21.1: a bin that QDNAseq filtered has no corrected depth (stored as 0): NA, as in the copy calls
+    if(!is.null(fl_auto)) mats$depth_raw[fl_auto[, jj], jj] <- NA_real_
     # the copy calls as delivered: a cell without a call stays NA. Only an object without the assay copy
     # (copyCall not run) shows the rounded segment levels on the scale above
     mats$depth_seg[, jj] <- if('copy' %in% an) copy[, jj] else round(s / rpcn)
+    if(!is.null(fl_auto)) mats$depth_seg[fl_auto[, jj], jj] <- NA_real_   # also without the assay copy (1.21.1)
 
     ok <- in_set & is.finite(E[, jj]) & E[, jj] > 0 & is.finite(C[, jj])
     mats$overlap_raw[, jj] <- to_k(roll(C[, jj], ok, raw_window) / (g * roll(E[, jj], ok, raw_window)))
@@ -116,6 +121,45 @@ cn_estimate_matrices <- function(sbird_sce, cells = NULL, segmentation = c('dept
   }
   mats <- lapply(mats, function(x){ x[x > kmax] <- kmax; x[x < 0] <- 0; x })
   list(mats = mats, chr = chr_a, cells = sel)
+}
+
+#' cell_state_annotation
+#'
+#' Row annotation of the copy-number heatmaps (\code{plot_cn_heatmaps}, and from 1.21.1 \code{plot_clone_heatmap}):
+#' cell-cycle label, \code{ploidy_source} and \code{qc_pass} of the cells, each where the column exists;
+#' \code{verdict = TRUE} adds \code{qc_overall} (pass / warn / fail in green, amber and red).
+#'
+#' @param cd colData of the cells as a data.frame, rows in drawing order
+#' @param verdict add the column \code{qc_overall}
+#'
+#' @return a ComplexHeatmap row annotation, or NULL when none of the columns exists
+#' @noRd
+cell_state_annotation <- function(cd, verdict = FALSE){
+  ann_df <- list(); ann_col <- list()
+  if(!is.null(cd$cycle_label)){
+    ann_df$cycle <- cd$cycle_label
+    ann_col$cycle <- c(G1 = '#1b9e77', S = '#d95f02', between = '#e6ab02', G2 = '#7570b3', '>G2' = '#e7298a')
+  }
+  if(!is.null(cd$ploidy_source)){
+    ann_df$source <- cd$ploidy_source
+    src_col <- c(hmm = '#66a61e', pooled_ratio = '#e6ab02', too_shallow = '#a6761d', above_range = '#e7298a')
+    # 1.15.0: the sources of the default estimate get their own colours when they occur
+    if(any(ann_df$source %in% c('excess', 'no_estimate'))) src_col <- c(excess = '#1f78b4', src_col, no_estimate = '#525252')
+    if(any(ann_df$source %in% 'window')) src_col <- c(src_col, window = '#7570b3')
+    extra <- setdiff(unique(stats::na.omit(ann_df$source)), names(src_col))
+    ann_col$source <- c(src_col, stats::setNames(rep('#969696', length(extra)), extra))
+  }
+  if(!is.null(cd$qc_pass)){
+    ann_df$qc_pass <- as.character(cd$qc_pass)
+    ann_col$qc_pass <- c('TRUE' = '#d9d9d9', 'FALSE' = '#000000')
+  }
+  if(verdict && 'qc_overall' %in% names(cd)){
+    ann_df$qc_overall <- as.character(cd$qc_overall)
+    ann_col$qc_overall <- c(pass = '#009E73', warn = '#E69F00', fail = '#D55E00')
+  }
+  if(!length(ann_df)) return(NULL)
+  do.call(ComplexHeatmap::rowAnnotation, c(ann_df, list(col = ann_col, na_col = 'white', show_legend = TRUE,
+                                                        annotation_name_gp = grid::gpar(fontsize = 7))))
 }
 
 #' plot_cn_heatmaps
@@ -191,29 +235,8 @@ plot_cn_heatmaps <- function(sbird_sce, file, cells = NULL, segmentation = c('de
                                              '#821010', '#6a0936', '#ab1964', '#b6519f', '#ad80b9', '#c2a9d1'))
   chr_f <- factor(est$chr, levels = as.character(1:22))
 
-  ann_df <- list(); ann_col <- list()
-  if(!is.null(cd$cycle_label)){
-    ann_df$cycle <- cd$cycle_label[ord]
-    ann_col$cycle <- c(G1 = '#1b9e77', S = '#d95f02', between = '#e6ab02', G2 = '#7570b3', '>G2' = '#e7298a')
-  }
-  if(!is.null(cd$ploidy_source)){
-    ann_df$source <- cd$ploidy_source[ord]
-    src_col <- c(hmm = '#66a61e', pooled_ratio = '#e6ab02', too_shallow = '#a6761d', above_range = '#e7298a')
-    # 1.15.0: the sources of the default estimate get their own colours when they occur
-    if(any(ann_df$source %in% c('excess', 'no_estimate'))) src_col <- c(excess = '#1f78b4', src_col, no_estimate = '#525252')
-    if(any(ann_df$source %in% 'window')) src_col <- c(src_col, window = '#7570b3')
-    extra <- setdiff(unique(stats::na.omit(ann_df$source)), names(src_col))
-    ann_col$source <- c(src_col, stats::setNames(rep('#969696', length(extra)), extra))
-  }
-  if(!is.null(cd$qc_pass)){
-    ann_df$qc_pass <- as.character(cd$qc_pass[ord])
-    ann_col$qc_pass <- c('TRUE' = '#d9d9d9', 'FALSE' = '#000000')
-  }
-  make_ann <- function(){
-    if(!length(ann_df)) return(NULL)
-    do.call(ComplexHeatmap::rowAnnotation, c(ann_df, list(col = ann_col, na_col = 'white', show_legend = TRUE,
-                                                          annotation_name_gp = grid::gpar(fontsize = 7))))
-  }
+  cd_ord <- cd[ord, , drop = FALSE]
+  make_ann <- function() cell_state_annotation(cd_ord)
   titles <- c(depth_raw = 'read depth, per bin', depth_seg = 'read depth, copy calls',
               overlap_raw = if(raw_window > 1) sprintf('overlaps, %d-bin windows', raw_window) else 'overlaps, per bin',
               overlap_seg = if(segmentation == 'hmm') 'overlaps, HMM states' else 'overlaps, per read-depth segment',
